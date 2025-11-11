@@ -28,6 +28,7 @@ struct Args {
   bool stress_test = false;
   bool terminate_on_data = false;
   bool drain_test = false;
+  bool reject_partition_test = false;
 
   // For a publisher, 'second_pub' means this is the second publisher instance.
   // For a subscriber, 'second_pub' means the subscriber should read from both publisher instances before exiting.
@@ -39,7 +40,7 @@ struct Args {
 inline int
 Args::parse(int argc, ACE_TCHAR* argv[])
 {
-  ACE_Get_Opt get_opts(argc, argv, ACE_TEXT("lep:b:sdr"));
+  ACE_Get_Opt get_opts(argc, argv, ACE_TEXT("lep:b:sdrc"));
 
   int c;
   while ((c = get_opts()) != -1) {
@@ -63,10 +64,13 @@ Args::parse(int argc, ACE_TCHAR* argv[])
       drain_test = true;
       break;
     case 'r':
+      reject_partition_test = true;
+      break;
+    case 'c':
       second_pub = true;
       break;
     case '?':
-      ACE_ERROR_RETURN((LM_ERROR, "usage: %s [-lesdr] [-p partition] [-b particpant_bit_expected_instances]\n", argv[0]), EXIT_FAILURE);
+      ACE_ERROR_RETURN((LM_ERROR, "usage: %s [-lesdrc] [-p partition] [-b particpant_bit_expected_instances]\n", argv[0]), EXIT_FAILURE);
     }
   }
 
