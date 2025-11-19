@@ -28,7 +28,7 @@ struct Args {
   bool stress_test = false;
   bool terminate_on_data = false;
   bool drain_test = false;
-  bool reject_partition_test = false;
+  bool deny_partitions_test = false;
 
   // For a publisher, 'second_pub' means this is the second publisher instance.
   // For a subscriber, 'second_pub' means the subscriber should read from both publisher instances before exiting.
@@ -64,7 +64,7 @@ Args::parse(int argc, ACE_TCHAR* argv[])
       drain_test = true;
       break;
     case 'r':
-      reject_partition_test = true;
+      deny_partitions_test = true;
       break;
     case 'c':
       second_pub = true;
