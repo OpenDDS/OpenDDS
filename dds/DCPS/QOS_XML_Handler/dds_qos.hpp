@@ -2225,7 +2225,7 @@ namespace dds
     base_name_type base_name_;
 
     public:
-    explicit qosProfile (::XMLSchema::string<ACE_TCHAR> const& name__);
+    qosProfile (::XMLSchema::string<ACE_TCHAR> const& name__);
 
     explicit qosProfile (::XSCRT::XML::Element<ACE_TCHAR> const&);
     qosProfile (qosProfile const& s);

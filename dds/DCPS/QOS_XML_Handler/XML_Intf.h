@@ -101,7 +101,7 @@ namespace DCPS {
       if (profile) {
         return *profile;
       } else {
-        return ::dds::qosProfile(::XMLSchema::string<ACE_TCHAR>(ACE_TEXT("")));
+        return ::dds::qosProfile(::XMLSchema::string<ACE_TCHAR>());
       }
     }
 
