@@ -44,8 +44,8 @@
 #include <limits>
 #include <string>
 
-// ACE_CDR::LongDouble holds x87 extended precision, which is converted to and from
-// binary128 (CDR float128), or IBM double-double, which isn't converted
+// OPENDDS_X87_LONG_DOUBLE: ACE_CDR::LongDouble is x87 extended precision, converted to and from binary128 (CDR float128)
+// OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE: ACE_CDR::LongDouble is IBM double-double, which is sent unconverted
 #if LDBL_MANT_DIG == 64 && !defined ACE_BIG_ENDIAN
 #  if !defined NONNATIVE_LONGDOUBLE || !defined ACE_CDR_IMPLEMENT_WITH_NATIVE_DOUBLE
 #    define OPENDDS_X87_LONG_DOUBLE
