@@ -10,6 +10,7 @@
 #include "CommonUtilities.h"
 #include "TokenReader.h"
 #include "TokenWriter.h"
+#include "SSL/SubjectName.h"
 #include "SSL/Utils.h"
 
 #include "dds/DCPS/GuidUtils.h"
@@ -256,8 +257,11 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
 
   std::string local_identity_ca;
   if (local_data->credentials && local_data->credentials->get_ca_cert().subject_name_to_str(local_identity_ca) == 0) {
+    // Implementations format dds.ca.sn differently, so compare parsed names and leave unparsable ones to the handshake
     const char* const remote_identity_ca = TokenReader(remote_identity_token).get_property_value(dds_ca_sn);
-    if (remote_identity_ca && remote_identity_ca != local_identity_ca) {
+    SSL::SubjectName remote_sn, local_sn;
+    if (remote_identity_ca && remote_sn.parse(remote_identity_ca) == 0 &&
+        local_sn.parse(local_identity_ca) == 0 && remote_sn != local_sn) {
       set_security_error(ex, -1, 0, "Remote identity token's dds.ca.sn doesn't match local");
       return DDS::Security::VALIDATION_FAILED;
     }

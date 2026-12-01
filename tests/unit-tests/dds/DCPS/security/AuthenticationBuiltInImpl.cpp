@@ -324,6 +324,52 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_Using
   ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_REQUEST, r);
 }
 
+TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSubjectNameFormats)
+{
+  const struct {
+    const char* ca_sn;
+    bool rejected;
+  } cases[] = {
+    // Same CA in the format other implementations use (OpenSSL X509_NAME_oneline)
+    {"/C=US/ST=MO/L=Saint Louis/O=Object Computing (Test Identity CA)/CN=Object Computing (Test Identity CA)"
+     "/emailAddress=info@objectcomputing.com", false},
+    {"C = US, ST = MO, L = Saint Louis, O = Object Computing (Test Identity CA), CN = Object Computing (Test Identity CA)"
+     ", emailAddress = info@objectcomputing.com", false},
+    {"/C=US/ST=MO/L=Saint Louis/O=Some Other CA/CN=Some Other CA", true},
+    {"C = US, ST = MO, L = Saint Louis, O = Some Other CA, CN = Some Other CA", true},
+    // Unparsable names are left to the handshake
+    {"not a subject name", false},
+  };
+
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    SCOPED_TRACE(cases[i].ca_sn);
+    AuthenticationBuiltInImpl auth;
+    SecurityException ex;
+
+    ValidationResult_t r = auth.validate_local_identity(mp1.id_handle, mp1.guid_adjusted, mp1.domain_id, mp1.qos, mp1.guid, mp1.ex);
+    ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+    r = auth.validate_local_identity(mp2.id_handle, mp2.guid_adjusted, mp2.domain_id, mp2.qos, mp2.guid, mp2.ex);
+    ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+    ASSERT_TRUE(auth.get_identity_token(mp2.id_token, mp2.id_handle, mp2.ex));
+
+    PropertySeq& props = mp2.id_token.properties;
+    for (CORBA::ULong j = 0; j < props.length(); ++j) {
+      if (std::strcmp(props[j].name, "dds.ca.sn") == 0) {
+        props[j].value = cases[i].ca_sn;
+      }
+    }
+
+    r = auth.validate_remote_identity(mp2.id_handle,
+                                      mp1.auth_request_message_token,
+                                      mp2.auth_request_message_token,
+                                      mp1.id_handle,
+                                      mp2.id_token,
+                                      mp2.guid_adjusted,
+                                      ex);
+    EXPECT_EQ(cases[i].rejected, r == DDS::Security::VALIDATION_FAILED);
+  }
+}
+
 TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_LocalAuthRequestTokenNil_PendingHandshakeMessage)
 {
   AuthenticationBuiltInImpl auth;
