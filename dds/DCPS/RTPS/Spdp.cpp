@@ -1119,7 +1119,11 @@ Spdp::data_received(const DataSubmessage& data,
                     const ParameterList& plist,
                     const DCPS::NetworkAddress& from)
 {
-  ACE_Guard<ACE_Thread_Mutex> guard(lock_);
+  // This function doesn't take lock_.  It reads only members that are set in
+  // the constructor (domain_, guid_, sedp_, check_source_ip_, security_enabled_)
+  // or are atomic (initialized_flag_, shutdown_flag_), and RtpsDiscoveryCore
+  // has its own lock.  handle_participant_data and process_participant_ice
+  // take lock_ and check initialized_flag_ and shutdown_flag_ again.
   if (!initialized_flag_ || shutdown_flag_) {
     return;
   }
@@ -1165,15 +1169,11 @@ Spdp::data_received(const DataSubmessage& data,
     return;
   }
 
-  const bool security_enabled = is_security_enabled();
-  guard.release();
-
-  if (!security_enabled) {
+  if (!is_security_enabled()) {
     process_participant_ice(plist, pdata, guid);
   }
 #elif !defined OPENDDS_SAFETY_PROFILE
   const bool from_relay = sedp_->core().from_relay(from);
-  guard.release();
 
   if (check_source_ip_ && msg_id == DCPS::SAMPLE_DATA && !from_relay && !ip_in_locator_list(from, pdata.participantProxy.metatrafficUnicastLocatorList)) {
     if (DCPS::DCPS_debug_level >= 8) {
@@ -1181,8 +1181,6 @@ Spdp::data_received(const DataSubmessage& data,
     }
     return;
   }
-#else
-  guard.release();
 #endif
 
   handle_participant_data(msg_id, pdata, now, to_opendds_seqnum(data.writerSN), from, false);
