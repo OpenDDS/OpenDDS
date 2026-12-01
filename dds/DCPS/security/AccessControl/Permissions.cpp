@@ -255,27 +255,21 @@ bool Permissions::Action::topic_matches(const char* topic) const
 bool Permissions::Action::partitions_match(const DDS::StringSeq& entity_partitions, AllowDeny_t allow_or_deny) const
 {
   const unsigned int n_entity_names = entity_partitions.length();
-  if (partitions.empty()) {
-    if (allow_or_deny == DENY) {
-      // DDS-Security v1.1 9.4.1.3.2.3.2.4
-      // If there is no <partitions> section ... the deny action would
-      // apply independent of the partition associated with the DDS Endpoint
-      return true;
-    }
-    // DDS-Security v1.1 9.4.1.3.2.3.1.4
-    // If there is no <partitions> Section within an allow rule, then the default "empty string" partition is
-    // assumed. ... This means that the allow rule would only allow a DataWriter to publish on
-    // the "empty string" partition.
-    // DDS v1.4 2.2.3 "PARTITION"
-    // The zero-length sequence is treated as a special value equivalent to a sequence containing a single
-    // element consisting of the empty string.
-    return n_entity_names == 0 || (n_entity_names == 1 && entity_partitions[0].in()[0] == 0);
+  if (partitions.empty() && allow_or_deny == DENY) {
+    // DDS-Security v1.1 9.4.1.3.2.3.2.4
+    // If there is no <partitions> section ... the deny action would
+    // apply independent of the partition associated with the DDS Endpoint
+    return true;
   }
 
-  for (unsigned int i = 0; i < n_entity_names; ++i) {
-    bool found = false;
+  // An allow rule without <partitions> allows only the "" partition (DDS-Security v1.1 9.4.1.3.2.3.1.4),
+  // and an empty entity partition list means [""] (DDS v1.4 2.2.3).
+  const unsigned int n_names = n_entity_names ? n_entity_names : 1;
+  for (unsigned int i = 0; i < n_names; ++i) {
+    const char* const name = n_entity_names ? entity_partitions[i].in() : "";
+    bool found = partitions.empty() && !*name;
     for (vsiter_t perm_it = partitions.begin(); !found && perm_it != partitions.end(); ++perm_it) {
-      if (AccessControlBuiltInImpl::pattern_match(entity_partitions[i], perm_it->c_str())) {
+      if (AccessControlBuiltInImpl::pattern_match(name, perm_it->c_str())) {
         found = true;
       }
     }

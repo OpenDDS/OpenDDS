@@ -807,6 +807,104 @@ TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_datareader_Parti
   ASSERT_STREQ("", ex.message);
 }
 
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_DefaultNotGranted)
+{
+  static const DDS::Security::DomainId_t domain_id = 0;
+  static const char topic_name[] = "Square";
+
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::perm_two_partitions_p7s_);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // The grant allows only "foo" and "bar", so the default partition is denied.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datareader(permissions_handle, domain_id, topic_name,
+    DDS::DataReaderQos(), partition, DDS::Security::DataTags(), ex));
+
+  partition.name.length(1);
+  partition.name[0] = "";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+
+  partition.name.length(2);
+  partition.name[1] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_NoPartitionsInRule)
+{
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::perm_topic_p7s_);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // The allow rule for Triangle has no <partitions>, so it allows only the "" partition.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(2);
+  partition.name[0] = "";
+  partition.name[1] = "";
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(1);
+  partition.name[0] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_DefaultRules)
+{
+  static const DDS::Security::DomainId_t domain_id = 0;
+
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  Property_t perm;
+  perm.name = DDS::Security::Properties::AccessPermissions;
+  perm.value = "file:../security/permissions/permissions_test_participant_01_Partitions_DefaultRules_signed.p7s";
+  perm.propagate = false;
+  add_or_replace_property(perm);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // A deny rule for partition "*" also covers the default partition.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Square",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datareader(permissions_handle, domain_id, "Square",
+    DDS::DataReaderQos(), partition, DDS::Security::DataTags(), ex));
+
+  // An empty <partition> allows the default partition and nothing else.
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(2);
+  partition.name[0] = "";
+  partition.name[1] = "";
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name[1] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(1);
+  partition.name[0] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Square",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
 //TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_permissions_timer_Success)
 //{
 //

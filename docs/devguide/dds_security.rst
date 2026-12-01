@@ -828,7 +828,8 @@ partitions
 
 The partitions list contains the set of partition names for which the parent PSR rule applies.
 Similarly to topics, partition names and expressions are matched using :ref:`fnmatch-exprs`.
-For "allow" PSR rules, the DDS entity of the associated triggering operation must be using a strict subset of the partitions listed for the rule to apply.
+For "allow" PSR rules, every partition the DDS entity of the associated triggering operation uses must match the partitions listed for the rule to apply.
+An entity using the default partition (an empty partition list) is checked as using the "empty string" partition, so an "allow" rule that lists partitions must include an empty ``<partition>`` or a pattern that matches it, such as ``*``, to allow the default partition.
 When no partition list is given for an "allow" PSR rule, the "empty string" partition is used as the default value.
 For "deny" PSR rules, the rule will apply if the associated DDS entity is using any of the partitions listed.
 When no partition list is given for a "deny" PSR rule, the wildcard expression "*" is used as the default value.
