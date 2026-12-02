@@ -52,6 +52,41 @@ bool AccessControlBuiltInImpl::pattern_match(const char* string, const char* pat
   return ACE::wild_match(string, pattern, true, true);
 }
 
+namespace {
+
+// Only the first domain rule that includes the domain applies to it.
+const Governance::DomainRule* find_domain_rule(Governance& gov, DDS::Security::DomainId_t domain_id)
+{
+  for (gov_iter giter = gov.access_rules().begin(); giter != gov.access_rules().end(); ++giter) {
+    if (giter->domains.has(domain_id)) {
+      return &*giter;
+    }
+  }
+  return 0;
+}
+
+// Only the first topic rule in that domain rule that matches the topic applies to it.
+const Governance::TopicAccessRule* find_topic_rule(const Governance::DomainRule* rule, const char* topic_name)
+{
+  if (rule) {
+    for (Governance::TopicAccessRules::const_iterator tr_iter = rule->topic_rules.begin();
+         tr_iter != rule->topic_rules.end(); ++tr_iter) {
+      if (AccessControlBuiltInImpl::pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
+        return &*tr_iter;
+      }
+    }
+  }
+  return 0;
+}
+
+const Governance::TopicAccessRule* find_topic_rule(Governance& gov, DDS::Security::DomainId_t domain_id,
+                                                   const char* topic_name)
+{
+  return find_topic_rule(find_domain_rule(gov, domain_id), topic_name);
+}
+
+}
+
 AccessControlBuiltInImpl::AccessControlBuiltInImpl()
   : handle_mutex_()
   , gen_handle_mutex_()
@@ -322,23 +357,17 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
       "Domain does not match validated permissions handle");
   }
 
-  gov_iter begin = piter->second.gov->access_rules().begin();
-  gov_iter end = piter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (!tr_iter->topic_attrs.is_read_protected || !tr_iter->topic_attrs.is_write_protected) {
-          return true;
-        }
-      }
-
-      if (!giter->domain_attrs.is_access_protected) {
+  const Governance::DomainRule* const rule = find_domain_rule(*piter->second.gov, domain_id);
+  if (rule) {
+    for (Governance::TopicAccessRules::const_iterator tr_iter = rule->topic_rules.begin();
+         tr_iter != rule->topic_rules.end(); ++tr_iter) {
+      if (!tr_iter->topic_attrs.is_read_protected || !tr_iter->topic_attrs.is_write_protected) {
         return true;
       }
+    }
+
+    if (!rule->domain_attrs.is_access_protected) {
+      return true;
     }
   }
 
@@ -371,22 +400,10 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::check_create_datawriter: No matching permissions handle present");
   }
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_write_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_id, topic_name);
+  if (topic_rule && !topic_rule->topic_attrs.is_write_protected) {
+    return true;
   }
 
   // Check the Permissions file
@@ -436,22 +453,10 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::check_create_datareader: No matching permissions handle present");
   }
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_read_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_id, topic_name);
+  if (topic_rule && !topic_rule->topic_attrs.is_read_protected) {
+    return true;
   }
 
   // Check the Permissions file
@@ -506,22 +511,11 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
 
   ::DDS::Security::DomainId_t domain_to_find = ac_iter->second.domain_id;
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_to_find)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_read_protected || !tr_iter->topic_attrs.is_write_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_to_find, topic_name);
+  if (topic_rule &&
+      (!topic_rule->topic_attrs.is_read_protected || !topic_rule->topic_attrs.is_write_protected)) {
+    return true;
   }
 
   const Permissions::Grant_rch grant = ac_iter->second.perm->find_grant(ac_iter->second.subject);
@@ -627,13 +621,9 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return CommonUtilities::set_security_error(ex,-1, 0, "AccessControlBuiltInImpl::check_remote_participant: No matching permissions handle present");
   }
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-    if (giter->domains.has(domain_id) && !giter->domain_attrs.is_access_protected) {
-      return true;
-    }
+  const Governance::DomainRule* const domain_rule = find_domain_rule(*ac_iter->second.gov, domain_id);
+  if (domain_rule && !domain_rule->domain_attrs.is_access_protected) {
+    return true;
   }
 
   // Check the PluginClassName and MajorVersion of the local permissions vs. remote  See Table 63 of spec
@@ -713,22 +703,10 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::check_remote_datawriter: No matching permissions handle present");
   }
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(publication_data.base.base.topic_name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_write_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_id, publication_data.base.base.topic_name);
+  if (topic_rule && !topic_rule->topic_attrs.is_write_protected) {
+    return true;
   }
 
   const Permissions::Grant_rch grant = ac_iter->second.perm->find_grant(ac_iter->second.subject);
@@ -769,28 +747,16 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
   ACPermsMap::iterator ac_iter = local_ac_perms_.find(permissions_handle);
 
   if (ac_iter == local_ac_perms_.end()) {
-    return CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::check_create_datareader: No matching permissions handle present");
+    return CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::check_remote_datareader: No matching permissions handle present");
   }
 
   // Default this to false for now
   relay_only = false;
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(subscription_data.base.base.topic_name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_read_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_id, subscription_data.base.base.topic_name);
+  if (topic_rule && !topic_rule->topic_attrs.is_read_protected) {
+    return true;
   }
 
   const Permissions::Grant_rch grant = ac_iter->second.perm->find_grant(ac_iter->second.subject);
@@ -878,22 +844,11 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
 
   // Check the Governance file for allowable topic attributes
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_data.name, tr_iter->topic_expression.c_str())) {
-          if (!tr_iter->topic_attrs.is_read_protected || !tr_iter->topic_attrs.is_write_protected) {
-            return true;
-          }
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*ac_iter->second.gov, domain_id, topic_data.name);
+  if (topic_rule &&
+      (!topic_rule->topic_attrs.is_read_protected || !topic_rule->topic_attrs.is_write_protected)) {
+    return true;
   }
 
   const Permissions::Grant_rch grant = ac_iter->second.perm->find_grant(ac_iter->second.subject);
@@ -1148,15 +1103,10 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return false;
   }
 
-  gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  gov_iter end = ac_iter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(ac_iter->second.domain_id)) {
-      attributes = giter->domain_attrs;
-      return true;
-    }
+  const Governance::DomainRule* const rule = find_domain_rule(*ac_iter->second.gov, ac_iter->second.domain_id);
+  if (rule) {
+    attributes = rule->domain_attrs;
+    return true;
   }
 
   CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::get_participant_sec_attributes: No matching domain in governance");
@@ -1189,21 +1139,11 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return false;
   }
 
-  gov_iter begin = piter->second.gov->access_rules().begin();
-  gov_iter end = piter->second.gov->access_rules().end();
-
-  for (gov_iter giter = begin; giter != end; ++giter) {
-
-    if (giter->domains.has(piter->second.domain_id)) {
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
-          attributes = tr_iter->topic_attrs;
-          return true;
-        }
-      }
-    }
+  const Governance::TopicAccessRule* const topic_rule =
+    find_topic_rule(*piter->second.gov, piter->second.domain_id, topic_name);
+  if (topic_rule) {
+    attributes = topic_rule->topic_attrs;
+    return true;
   }
 
   CommonUtilities::set_security_error(ex,-1, 0, "AccessControlBuiltInImpl::get_topic_sec_attributes: No matching domain/topic in governance");
@@ -1363,128 +1303,121 @@ CORBA::Boolean AccessControlBuiltInImpl::get_sec_attributes(::DDS::Security::Per
     return false;
   }
 
-  const gov_iter begin = ac_iter->second.gov->access_rules().begin();
-  const gov_iter end = ac_iter->second.gov->access_rules().end();
-  for (gov_iter giter = begin; giter != end; ++giter) {
-    if (giter->domains.has(ac_iter->second.domain_id)) {
-      if (std::strcmp(topic_name, "DCPSParticipantVolatileMessageSecure") == 0) {
-        attributes.base.is_write_protected = false;
-        attributes.base.is_read_protected = false;
-        attributes.base.is_liveliness_protected = false;
-        attributes.base.is_discovery_protected = false;
-        attributes.is_submessage_protected = true;
-        attributes.is_payload_protected = false;
-        attributes.is_key_protected = false;
-        return true;
+  const Governance::DomainRule* const rule = find_domain_rule(*ac_iter->second.gov, ac_iter->second.domain_id);
+  if (rule) {
+    if (std::strcmp(topic_name, "DCPSParticipantVolatileMessageSecure") == 0) {
+      attributes.base.is_write_protected = false;
+      attributes.base.is_read_protected = false;
+      attributes.base.is_liveliness_protected = false;
+      attributes.base.is_discovery_protected = false;
+      attributes.is_submessage_protected = true;
+      attributes.is_payload_protected = false;
+      attributes.is_key_protected = false;
+      return true;
+    }
+
+    if (std::strcmp(topic_name, "DCPSParticipantStatelessMessage") == 0) {
+      attributes.base.is_write_protected = false;
+      attributes.base.is_read_protected = false;
+      attributes.base.is_liveliness_protected = false;
+      attributes.base.is_discovery_protected = false;
+      attributes.is_submessage_protected = false;
+      attributes.is_payload_protected = false;
+      attributes.is_key_protected = false;
+      return true;
+    }
+
+    if (std::strcmp(topic_name, "DCPSParticipantMessageSecure") == 0) {
+      attributes.base.is_write_protected = false;
+      attributes.base.is_read_protected = false;
+      attributes.base.is_liveliness_protected = false;
+      attributes.base.is_discovery_protected = false;
+      attributes.is_submessage_protected = rule->domain_attrs.is_liveliness_protected;
+      attributes.is_payload_protected = false;
+      attributes.is_key_protected = false;
+
+      if (rule->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_ENCRYPTED) {
+        attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
       }
 
-      if (std::strcmp(topic_name, "DCPSParticipantStatelessMessage") == 0) {
-        attributes.base.is_write_protected = false;
-        attributes.base.is_read_protected = false;
-        attributes.base.is_liveliness_protected = false;
-        attributes.base.is_discovery_protected = false;
+      if (rule->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_ORIGIN_AUTHENTICATED) {
+        attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ORIGIN_AUTHENTICATED;
+      }
+
+      return true;
+    }
+
+    if (std::strcmp(topic_name, "DCPSParticipantSecure") == 0 ||
+        std::strcmp(topic_name, "DCPSPublicationsSecure") == 0 ||
+        std::strcmp(topic_name, "DCPSSubscriptionsSecure") == 0 ||
+        std::strcmp(topic_name, "TypeLookupServiceRequestSecure") == 0 ||
+        std::strcmp(topic_name, "TypeLookupServiceReplySecure") == 0) {
+      attributes.base.is_write_protected = false;
+      attributes.base.is_read_protected = false;
+      attributes.base.is_liveliness_protected = false;
+      attributes.base.is_discovery_protected = false;
+      attributes.is_submessage_protected = rule->domain_attrs.is_discovery_protected;
+      attributes.is_payload_protected = false;
+      attributes.is_key_protected = false;
+
+      if (rule->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_BUILTIN_IS_DISCOVERY_ENCRYPTED) {
+        attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
+      }
+
+      if (rule->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_ORIGIN_AUTHENTICATED) {
+        attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ORIGIN_AUTHENTICATED;
+      }
+
+      return true;
+    }
+
+    const Governance::TopicAccessRule* const topic_rule = find_topic_rule(rule, topic_name);
+    if (topic_rule) {
+      // Process the TopicSecurityAttributes base
+      attributes.base.is_write_protected = topic_rule->topic_attrs.is_write_protected;
+      attributes.base.is_read_protected = topic_rule->topic_attrs.is_read_protected;
+      attributes.base.is_liveliness_protected = topic_rule->topic_attrs.is_liveliness_protected;
+      attributes.base.is_discovery_protected = topic_rule->topic_attrs.is_discovery_protected;
+
+      // Process metadata protection attributes
+      if (topic_rule->metadata_protection_kind == "NONE") {
         attributes.is_submessage_protected = false;
-        attributes.is_payload_protected = false;
-        attributes.is_key_protected = false;
-        return true;
       }
+      else {
+        attributes.is_submessage_protected = true;
 
-      if (std::strcmp(topic_name, "DCPSParticipantMessageSecure") == 0) {
-        attributes.base.is_write_protected = false;
-        attributes.base.is_read_protected = false;
-        attributes.base.is_liveliness_protected = false;
-        attributes.base.is_discovery_protected = false;
-        attributes.is_submessage_protected = giter->domain_attrs.is_liveliness_protected;
-        attributes.is_payload_protected = false;
-        attributes.is_key_protected = false;
-
-        if (giter->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_ENCRYPTED) {
+        if (topic_rule->metadata_protection_kind == "ENCRYPT" ||
+          topic_rule->metadata_protection_kind == "ENCRYPT_WITH_ORIGIN_AUTHENTICATION") {
           attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
         }
 
-        if (giter->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_LIVELINESS_ORIGIN_AUTHENTICATED) {
+        if (topic_rule->metadata_protection_kind == "SIGN_WITH_ORIGIN_AUTHENTICATION" ||
+          topic_rule->metadata_protection_kind == "ENCRYPT_WITH_ORIGIN_AUTHENTICATION") {
           attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ORIGIN_AUTHENTICATED;
         }
-
-        return true;
       }
 
-      if (std::strcmp(topic_name, "DCPSParticipantSecure") == 0 ||
-          std::strcmp(topic_name, "DCPSPublicationsSecure") == 0 ||
-          std::strcmp(topic_name, "DCPSSubscriptionsSecure") == 0 ||
-          std::strcmp(topic_name, "TypeLookupServiceRequestSecure") == 0 ||
-          std::strcmp(topic_name, "TypeLookupServiceReplySecure") == 0) {
-        attributes.base.is_write_protected = false;
-        attributes.base.is_read_protected = false;
-        attributes.base.is_liveliness_protected = false;
-        attributes.base.is_discovery_protected = false;
-        attributes.is_submessage_protected = giter->domain_attrs.is_discovery_protected;
+      // Process data protection attributes
+
+      if (topic_rule->data_protection_kind == "NONE") {
         attributes.is_payload_protected = false;
         attributes.is_key_protected = false;
-
-        if (giter->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_BUILTIN_IS_DISCOVERY_ENCRYPTED) {
-          attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
-        }
-
-        if (giter->domain_attrs.plugin_participant_attributes & ::DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_DISCOVERY_ORIGIN_AUTHENTICATED) {
-          attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ORIGIN_AUTHENTICATED;
-        }
-
-        return true;
+      }
+      else if (topic_rule->data_protection_kind == "SIGN") {
+        attributes.is_payload_protected = true;
+        attributes.is_key_protected = false;
+      }
+      else if (topic_rule->data_protection_kind == "ENCRYPT") {
+        attributes.is_payload_protected = true;
+        attributes.is_key_protected = true;
+        attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_PAYLOAD_ENCRYPTED;
       }
 
-      Governance::TopicAccessRules::iterator tr_iter;
-
-      for (tr_iter = giter->topic_rules.begin(); tr_iter != giter->topic_rules.end(); ++tr_iter) {
-        if (pattern_match(topic_name, tr_iter->topic_expression.c_str())) {
-
-          // Process the TopicSecurityAttributes base
-          attributes.base.is_write_protected = tr_iter->topic_attrs.is_write_protected;
-          attributes.base.is_read_protected = tr_iter->topic_attrs.is_read_protected;
-          attributes.base.is_liveliness_protected = tr_iter->topic_attrs.is_liveliness_protected;
-          attributes.base.is_discovery_protected = tr_iter->topic_attrs.is_discovery_protected;
-
-          // Process metadata protection attributes
-          if (tr_iter->metadata_protection_kind == "NONE") {
-            attributes.is_submessage_protected = false;
-          }
-          else {
-            attributes.is_submessage_protected = true;
-
-            if (tr_iter->metadata_protection_kind == "ENCRYPT" ||
-              tr_iter->metadata_protection_kind == "ENCRYPT_WITH_ORIGIN_AUTHENTICATION") {
-              attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
-            }
-
-            if (tr_iter->metadata_protection_kind == "SIGN_WITH_ORIGIN_AUTHENTICATION" ||
-              tr_iter->metadata_protection_kind == "ENCRYPT_WITH_ORIGIN_AUTHENTICATION") {
-              attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ORIGIN_AUTHENTICATED;
-            }
-          }
-
-          // Process data protection attributes
-
-          if (tr_iter->data_protection_kind == "NONE") {
-            attributes.is_payload_protected = false;
-            attributes.is_key_protected = false;
-          }
-          else if (tr_iter->data_protection_kind == "SIGN") {
-            attributes.is_payload_protected = true;
-            attributes.is_key_protected = false;
-          }
-          else if (tr_iter->data_protection_kind == "ENCRYPT") {
-            attributes.is_payload_protected = true;
-            attributes.is_key_protected = true;
-            attributes.plugin_endpoint_attributes |= ::DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_PAYLOAD_ENCRYPTED;
-          }
-
-          return true;
-        }
-      }
+      return true;
     }
   }
 
-  CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::get_sec_attributes: Invalid topic name");
+  CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::get_sec_attributes: No matching domain/topic in governance");
   return false;
 }
 
