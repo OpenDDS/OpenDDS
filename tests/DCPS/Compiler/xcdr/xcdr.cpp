@@ -712,6 +712,25 @@ TEST(BasicTests, MutableXcdr1UnionLE)
   baseline_checks_union<MutableUnion>(xcdr1_le, mutable_xcdr1_union_long_long_le, UnionDisc::E_LONG_LONG_FIELD);
 }
 
+TEST(BasicTests, MutableUnionUnalignedCdr)
+{
+  // Plain CDR has no member headers, so reading must not limit members to their size
+  const Encoding unaligned(Encoding::KIND_UNALIGNED_CDR, ENDIAN_BIG);
+  const UnionDisc discs[] = {UnionDisc::E_SHORT_FIELD, UnionDisc::E_LONG_FIELD,
+    UnionDisc::E_OCTET_FIELD, UnionDisc::E_LONG_LONG_FIELD};
+  for (size_t i = 0; i < sizeof discs / sizeof discs[0]; ++i) {
+    MutableUnion value;
+    set_values_union(value, discs[i]);
+    ACE_Message_Block buffer(serialized_size(unaligned, value));
+    Serializer writer(&buffer, unaligned);
+    ASSERT_TRUE(writer << value);
+    MutableUnion result;
+    Serializer reader(&buffer, unaligned);
+    ASSERT_TRUE(reader >> result);
+    expect_values_equal_base_union(value, result);
+  }
+}
+
 void expect_mutable_union_rejects_wrong_discriminator_id(const Encoding& encoding)
 {
   ACE_Message_Block buffer(64);
