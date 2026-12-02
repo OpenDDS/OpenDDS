@@ -680,8 +680,9 @@ metaclass_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
       "  }\n";
     if (generateSwitchForUnion(node, "disc", gen_union_branch, branches, discriminator, "", "", "",
                                false, true, false)) {
+      // No branch matched, so the sentinel is next
       be_global->impl_ <<
-        "  return true;\n";
+        "  return is_mutable ? strm.read_list_end_parameter_id() : true;\n";
     }
   }
   return true;

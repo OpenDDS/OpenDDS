@@ -3567,7 +3567,8 @@ marshal_generator::gen_field_getValueFromSerialized(AST_Structure* node, const s
   if (is_mutable) {
     be_global->impl_ <<
       "    if (encoding.xcdr_version() != Encoding::XCDR_VERSION_NONE) {\n"
-      "      unsigned field_id = map_name_to_id(base_field.c_str());\n"
+      "      // An empty field means skip the whole struct\n"
+      "      const unsigned field_id = field[0] ? map_name_to_id(base_field.c_str()) : XTypes::MEMBER_ID_INVALID;\n"
       "      ACE_UNUSED_ARG(field_id);\n"
       "      unsigned member_id;\n"
       "      size_t field_size;\n"
@@ -3584,6 +3585,9 @@ marshal_generator::gen_field_getValueFromSerialized(AST_Structure* node, const s
       "        }\n"
       "        if (encoding.xcdr_version() == Encoding::XCDR_VERSION_1 &&\n"
       "            member_id == Serializer::pid_list_end) {\n"
+      "          if (!field[0]) {\n"
+      "            break;\n"
+      "          }\n"
       "          throw std::runtime_error(\"Field \" + OPENDDS_STRING(field) + \" not "
       "valid for struct " << clazz << "\");\n"
       "        }\n"

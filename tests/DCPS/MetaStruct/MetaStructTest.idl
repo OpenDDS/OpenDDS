@@ -32,6 +32,18 @@ case ss: StructSeq u_ss;
 default: float u_f;
 };
 
+// No default branch, so a discriminator can match no branch
+@mutable
+union NoDefaultMutableUnion switch (long) {
+case 1: short u_s;
+};
+
+@mutable
+struct NestedMutableStruct {
+  long l;
+  string s;
+};
+
 @topic
 @final
 struct FinalStruct {
@@ -45,6 +57,8 @@ struct FinalStruct {
   sequence<A_t> anon_seq;
   StringArray stra;
   string astra[3];
+  NoDefaultMutableUnion ndu;
+  NestedMutableStruct nms;
   string s;
 };
 
@@ -61,6 +75,8 @@ struct AppenableStruct {
   sequence<A_t> anon_seq;
   StringArray stra;
   string astra[3];
+  NoDefaultMutableUnion ndu;
+  NestedMutableStruct nms;
   string s;
 };
 
@@ -77,5 +93,7 @@ struct MutableStruct {
   sequence<A_t> anon_seq;
   StringArray stra;
   string astra[3];
+  NoDefaultMutableUnion ndu;
+  NestedMutableStruct nms;
   string s;
 };

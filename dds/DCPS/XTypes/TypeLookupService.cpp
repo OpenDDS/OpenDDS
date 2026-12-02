@@ -1146,52 +1146,6 @@ bool TypeLookupService::type_object_in_cache(const TypeIdentifier& ti) const
   return type_map_.find(ti) != type_map_.end();
 }
 
-bool TypeLookupService::extensibility(TypeFlag extensibility_mask, const TypeIdentifier& type_id) const
-{
-  ACE_GUARD_RETURN(ACE_Thread_Mutex, g, mutex_, false);
-  bool result = false;
-  const TypeObject& to = get_type_object_i(type_id);
-  TypeKind tk = to.kind == EK_MINIMAL ? to.minimal.kind : to.complete.kind;
-
-  if (TK_UNION == tk) {
-    result = to.kind == EK_MINIMAL ?
-      (to.minimal.union_type.union_flags & extensibility_mask) :
-      (to.complete.union_type.union_flags & extensibility_mask);
-  } else if (TK_STRUCTURE == tk) {
-    result = to.kind == EK_MINIMAL ?
-      (to.minimal.struct_type.struct_flags & extensibility_mask) :
-      (to.complete.struct_type.struct_flags & extensibility_mask);
-  }
-
-  if (result) {
-    return true;
-  }
-
-  TypeIdentifierWithSizeSeq dependencies;
-  TypeIdentifierSeq type_ids;
-  type_ids.append(type_id);
-  get_type_dependencies_i(type_ids, dependencies);
-
-  for (unsigned i = 0; i < dependencies.length(); ++i) {
-    const TypeObject& dep_to = get_type_object_i(dependencies[i].type_id);
-    tk = dep_to.kind == EK_MINIMAL ? dep_to.minimal.kind : dep_to.complete.kind;
-
-    if (TK_UNION == tk) {
-      result = dep_to.kind == EK_MINIMAL ?
-        (dep_to.minimal.union_type.union_flags & extensibility_mask) :
-        (dep_to.complete.union_type.union_flags & extensibility_mask);
-    } else if (TK_STRUCTURE == tk) {
-      result = dep_to.kind == EK_MINIMAL ?
-        (dep_to.minimal.struct_type.struct_flags & extensibility_mask) :
-        (dep_to.complete.struct_type.struct_flags & extensibility_mask);
-    }
-    if (result) {
-      return true;
-    }
-  }
-  return false;
-}
-
 #ifndef OPENDDS_SAFETY_PROFILE
 void TypeLookupService::remove_guid_from_dynamic_map(const DCPS::GUID_t& guid)
 {

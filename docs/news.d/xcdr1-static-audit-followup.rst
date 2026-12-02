@@ -2,6 +2,7 @@
 
 .. news-start-section: Fixes
 - Fixed XCDR1 content filters, multitopics, and query conditions misreading fields after a ``@mutable`` union nested in a ``@final`` or ``@appendable`` type.
+- Fixed content filters, multitopics, and query conditions failing on fields after a nested ``@mutable`` struct.
 .. news-end-section
 
 .. news-start-section: Removals
