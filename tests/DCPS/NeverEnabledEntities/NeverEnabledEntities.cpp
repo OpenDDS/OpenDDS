@@ -40,7 +40,7 @@ namespace {
     return dp->create_topic(name, type_name, TOPIC_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
   }
 
-  DDS::Publisher_ptr create_disabled_publisher(DDS::DomainParticipant_ptr dp)
+  DDS::Publisher_ptr create_manual_enable_publisher(DDS::DomainParticipant_ptr dp)
   {
     DDS::PublisherQos qos;
     dp->get_default_publisher_qos(qos);
@@ -48,7 +48,7 @@ namespace {
     return dp->create_publisher(qos, 0, DEFAULT_STATUS_MASK);
   }
 
-  DDS::Subscriber_ptr create_disabled_subscriber(DDS::DomainParticipant_ptr dp)
+  DDS::Subscriber_ptr create_manual_enable_subscriber(DDS::DomainParticipant_ptr dp)
   {
     DDS::SubscriberQos qos;
     dp->get_default_subscriber_qos(qos);
@@ -96,7 +96,7 @@ protected:
 
 TEST_F(NeverEnabledEntities, DeleteWriter)
 {
-  DDS::Publisher_var pub = create_disabled_publisher(participant_);
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
   ASSERT_TRUE(pub);
   DDS::DataWriter_var dw = create_writer(pub, topic_);
   ASSERT_TRUE(dw);
@@ -109,7 +109,7 @@ TEST_F(NeverEnabledEntities, DeleteWriter)
 
 TEST_F(NeverEnabledEntities, DeleteWriterWithoutCallerReference)
 {
-  DDS::Publisher_var pub = create_disabled_publisher(participant_);
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
   ASSERT_TRUE(pub);
   DDS::DataWriter_ptr dw = create_writer(pub, topic_);
   ASSERT_TRUE(dw);
@@ -119,11 +119,11 @@ TEST_F(NeverEnabledEntities, DeleteWriterWithoutCallerReference)
 
 TEST_F(NeverEnabledEntities, EnableAfterDelete)
 {
-  DDS::Publisher_var pub = create_disabled_publisher(participant_);
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
   ASSERT_TRUE(pub);
   DDS::DataWriter_var dw = create_writer(pub, topic_);
   ASSERT_TRUE(dw);
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, topic_);
   ASSERT_TRUE(dr);
@@ -138,7 +138,7 @@ TEST_F(NeverEnabledEntities, EnableAfterDelete)
 
 TEST_F(NeverEnabledEntities, DeleteReader)
 {
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, topic_);
   ASSERT_TRUE(dr);
@@ -168,7 +168,7 @@ TEST_F(NeverEnabledEntities, Topic)
 
 TEST_F(NeverEnabledEntities, WriterOperations)
 {
-  DDS::Publisher_var pub = create_disabled_publisher(participant_);
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
   ASSERT_TRUE(pub);
   DDS::DataWriter_var dw = create_writer(pub, topic_);
   ASSERT_TRUE(dw);
@@ -211,7 +211,7 @@ TEST_F(NeverEnabledEntities, WriterOperations)
 
 TEST_F(NeverEnabledEntities, ReaderOperations)
 {
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, topic_);
   ASSERT_TRUE(dr);
@@ -259,7 +259,7 @@ TEST_F(NeverEnabledEntities, SetCftParameters)
   DDS::ContentFilteredTopic_var cft = participant_->create_contentfilteredtopic(
     "NeverEnabledParamCft", topic_, "value > %0", params);
   ASSERT_TRUE(cft);
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, cft);
   ASSERT_TRUE(dr);
@@ -274,14 +274,14 @@ TEST_F(NeverEnabledEntities, SetCftParameters)
 
 TEST_F(NeverEnabledEntities, DeleteContainedEntities)
 {
-  DDS::Publisher_var pub = create_disabled_publisher(participant_);
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
   ASSERT_TRUE(pub);
   DDS::DataWriter_var dw1 = create_writer(pub, topic_);
   ASSERT_TRUE(dw1);
   DDS::DataWriter_var dw2 = create_writer(pub, topic_);
   ASSERT_TRUE(dw2);
 
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, topic_);
   ASSERT_TRUE(dr);
@@ -315,7 +315,7 @@ TEST_F(NeverEnabledEntities, DeleteMultiTopicReader)
     "NeverEnabledMultiTopic", type_name, "SELECT * FROM NeverEnabledTopic", DDS::StringSeq());
   ASSERT_TRUE(mt);
 
-  DDS::Subscriber_var sub = create_disabled_subscriber(participant_);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
   ASSERT_TRUE(sub);
   DDS::DataReader_var dr = create_reader(sub, mt);
   ASSERT_TRUE(dr);
@@ -355,6 +355,38 @@ TEST(NeverEnabledChildren, FailedEnableStaysTracked)
   EXPECT_EQ(DDS::RETCODE_OK, sub->delete_datareader(dr));
   EXPECT_EQ(DDS::RETCODE_OK, dp->delete_publisher(pub));
   EXPECT_EQ(DDS::RETCODE_OK, dp->delete_subscriber(sub));
+  EXPECT_EQ(DDS::RETCODE_OK, dp->delete_contained_entities());
+  EXPECT_EQ(DDS::RETCODE_OK, dpf->delete_participant(dp));
+}
+
+TEST(NeverEnabledChildren, EnableDisabledParent)
+{
+  DDS::DomainParticipantFactory_var dpf = TheParticipantFactory;
+  DDS::DomainParticipantQos dp_qos;
+  dpf->get_default_participant_qos(dp_qos);
+  dp_qos.entity_factory.autoenable_created_entities = false;
+  DDS::DomainParticipant_var dp = dpf->create_participant(domain, dp_qos, 0, DEFAULT_STATUS_MASK);
+  ASSERT_TRUE(dp);
+  DDS::Topic_var topic = create_topic(dp);
+  ASSERT_TRUE(topic);
+  ASSERT_EQ(DDS::RETCODE_OK, topic->enable());
+  DDS::Publisher_var pub = dp->create_publisher(PUBLISHER_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
+  ASSERT_TRUE(pub);
+  DDS::Subscriber_var sub = dp->create_subscriber(SUBSCRIBER_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
+  ASSERT_TRUE(sub);
+  DDS::DataWriter_var dw = create_writer(pub, topic);
+  ASSERT_TRUE(dw);
+  DDS::DataReader_var dr = create_reader(sub, topic);
+  ASSERT_TRUE(dr);
+
+  // Enabling the parents enables the children, which then take the normal delete path
+  ASSERT_EQ(DDS::RETCODE_OK, pub->enable());
+  ASSERT_EQ(DDS::RETCODE_OK, sub->enable());
+  DDS::InstanceHandleSeq handles;
+  EXPECT_EQ(DDS::RETCODE_OK, dw->get_matched_subscriptions(handles));
+  EXPECT_EQ(DDS::RETCODE_OK, dr->get_matched_publications(handles));
+  EXPECT_EQ(DDS::RETCODE_OK, pub->delete_datawriter(dw));
+  EXPECT_EQ(DDS::RETCODE_OK, sub->delete_datareader(dr));
   EXPECT_EQ(DDS::RETCODE_OK, dp->delete_contained_entities());
   EXPECT_EQ(DDS::RETCODE_OK, dpf->delete_participant(dp));
 }

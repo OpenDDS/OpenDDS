@@ -307,11 +307,17 @@ SubscriberImpl::delete_datareader(::DDS::DataReader_ptr a_datareader)
     bool not_enabled = false;
     {
       ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
-      not_enabled = readers_not_enabled_.erase(dr_servant) > 0;
+      const DataReaderSet::iterator it = readers_not_enabled_.find(dr_servant);
+      if (it != readers_not_enabled_.end()) {
+        if (!dr_servant->set_deleted_unless_enabling()) {
+          return DDS::RETCODE_PRECONDITION_NOT_MET;
+        }
+        readers_not_enabled_.erase(it);
+        not_enabled = true;
+      }
     }
     if (not_enabled) {
       // Never enabled, or its enable failed; only local cleanup is done.
-      dr_servant->set_deleted(true);
       dr_servant->cleanup();
       return DDS::RETCODE_OK;
     }

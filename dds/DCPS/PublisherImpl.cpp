@@ -230,11 +230,17 @@ PublisherImpl::delete_datawriter(DDS::DataWriter_ptr a_datawriter)
   bool not_enabled = false;
   {
     ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, DDS::RETCODE_ERROR);
-    not_enabled = writers_not_enabled_.erase(dw_rch) > 0;
+    const DataWriterSet::iterator it = writers_not_enabled_.find(dw_rch);
+    if (it != writers_not_enabled_.end()) {
+      if (!dw_servant->set_deleted_unless_enabling()) {
+        return DDS::RETCODE_PRECONDITION_NOT_MET;
+      }
+      writers_not_enabled_.erase(it);
+      not_enabled = true;
+    }
   }
   if (not_enabled) {
     // Never enabled, or its enable failed; only local cleanup is done.
-    dw_servant->set_deleted(true);
     dw_servant->cleanup();
     return DDS::RETCODE_OK;
   }

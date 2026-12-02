@@ -1337,7 +1337,8 @@ DataWriterImpl::enable()
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
 
-  if (get_deleted()) {
+  const EnableScope enable_scope(*this);
+  if (!enable_scope.ok()) {
     return DDS::RETCODE_ALREADY_DELETED;
   }
 
