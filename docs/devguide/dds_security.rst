@@ -833,6 +833,7 @@ An entity using the default partition (an empty partition list) is checked as us
 When no partition list is given for an "allow" PSR rule, the "empty string" partition is used as the default value.
 For "deny" PSR rules, the rule will apply if the associated DDS entity is using any of the partitions listed.
 When no partition list is given for a "deny" PSR rule, the wildcard expression "*" is used as the default value.
+Permissions are checked again when a Publisher or Subscriber changes its partition and when a discovered remote DataWriter or DataReader changes its QoS.
 
 .. _dds_security--data-tags:
 

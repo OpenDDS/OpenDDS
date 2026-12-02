@@ -224,6 +224,14 @@ public:
     const DDS::DataWriterQos& qos,
     const DDS::PublisherQos& publisherQos) = 0;
 
+  /// Returns false if security would deny this QoS in update_publication_qos.
+  virtual bool check_publication_qos(
+    DDS::DomainId_t /*domainId*/,
+    const GUID_t& /*partId*/,
+    const GUID_t& /*dwId*/,
+    const DDS::DataWriterQos& /*qos*/,
+    const DDS::PublisherQos& /*publisherQos*/) { return true; }
+
   virtual void update_publication_locators(
     DDS::DomainId_t domainId,
     const GUID_t& partId,
@@ -268,6 +276,14 @@ public:
     const GUID_t& drId,
     const DDS::DataReaderQos& qos,
     const DDS::SubscriberQos& subscriberQos) = 0;
+
+  /// Returns false if security would deny this QoS in update_subscription_qos.
+  virtual bool check_subscription_qos(
+    DDS::DomainId_t /*domainId*/,
+    const GUID_t& /*partId*/,
+    const GUID_t& /*drId*/,
+    const DDS::DataReaderQos& /*qos*/,
+    const DDS::SubscriberQos& /*subscriberQos*/) { return true; }
 
   virtual bool update_subscription_params(
     DDS::DomainId_t domainId,

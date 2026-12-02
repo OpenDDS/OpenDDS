@@ -241,6 +241,8 @@ struct DiscoveredSubscription : DCPS::PoolAllocationBase {
     security_attribs_.is_payload_protected = 0;
     security_attribs_.is_submessage_protected = 0;
     security_attribs_.plugin_endpoint_attributes = 0;
+    security_info_.endpoint_security_attributes = 0;
+    security_info_.plugin_endpoint_security_attributes = 0;
 #endif
   }
 
@@ -260,6 +262,8 @@ struct DiscoveredSubscription : DCPS::PoolAllocationBase {
     security_attribs_.is_payload_protected = 0;
     security_attribs_.is_submessage_protected = 0;
     security_attribs_.plugin_endpoint_attributes = 0;
+    security_info_.endpoint_security_attributes = 0;
+    security_info_.plugin_endpoint_security_attributes = 0;
 #endif
   }
 
@@ -272,6 +276,8 @@ struct DiscoveredSubscription : DCPS::PoolAllocationBase {
 
 #if OPENDDS_CONFIG_SECURITY
   DDS::Security::EndpointSecurityAttributes security_attribs_;
+  /// From the last announcement received on the secure SEDP topic
+  DDS::Security::EndpointSecurityInfo security_info_;
   bool have_ice_agent_info_;
   ICE::AgentInfo ice_agent_info_;
 #endif
@@ -302,6 +308,8 @@ struct DiscoveredPublication : DCPS::PoolAllocationBase {
     security_attribs_.is_payload_protected = 0;
     security_attribs_.is_submessage_protected = 0;
     security_attribs_.plugin_endpoint_attributes = 0;
+    security_info_.endpoint_security_attributes = 0;
+    security_info_.plugin_endpoint_security_attributes = 0;
 #endif
   }
 
@@ -320,6 +328,8 @@ struct DiscoveredPublication : DCPS::PoolAllocationBase {
     security_attribs_.is_payload_protected = 0;
     security_attribs_.is_submessage_protected = 0;
     security_attribs_.plugin_endpoint_attributes = 0;
+    security_info_.endpoint_security_attributes = 0;
+    security_info_.plugin_endpoint_security_attributes = 0;
 #endif
   }
 
@@ -332,6 +342,8 @@ struct DiscoveredPublication : DCPS::PoolAllocationBase {
 
 #if OPENDDS_CONFIG_SECURITY
   DDS::Security::EndpointSecurityAttributes security_attribs_;
+  /// From the last announcement received on the secure SEDP topic
+  DDS::Security::EndpointSecurityInfo security_info_;
   bool have_ice_agent_info_;
   ICE::AgentInfo ice_agent_info_;
 #endif

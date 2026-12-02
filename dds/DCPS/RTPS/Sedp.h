@@ -64,6 +64,8 @@
 #  pragma once
 #endif
 
+class DDS_TEST;
+
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -399,11 +401,17 @@ public:
   bool update_publication_qos(const DCPS::GUID_t& publicationId,
                               const DDS::DataWriterQos& qos,
                               const DDS::PublisherQos& publisherQos);
+  bool check_publication_qos(const DCPS::GUID_t& publicationId,
+                             const DDS::DataWriterQos& qos,
+                             const DDS::PublisherQos& publisherQos);
 
   // Subscription
   bool update_subscription_qos(const DCPS::GUID_t& subscriptionId,
                                const DDS::DataReaderQos& qos,
                                const DDS::SubscriberQos& subscriberQos);
+  bool check_subscription_qos(const DCPS::GUID_t& subscriptionId,
+                              const DDS::DataReaderQos& qos,
+                              const DDS::SubscriberQos& subscriberQos);
   bool update_subscription_params(const DCPS::GUID_t& subId,
                                   const DDS::StringSeq& params);
 
@@ -1082,6 +1090,30 @@ private:
                      const ParameterListConverter::DiscoveredSubscription_SecurityWrapper& wrapper);
 #endif
 
+  void forget_discovered_publication(const DCPS::GUID_t& guid);
+  void forget_discovered_subscription(const DCPS::GUID_t& guid);
+
+#if OPENDDS_CONFIG_SECURITY
+  bool check_remote_writer_access(const DCPS::GUID_t& guid,
+                                  const DDS::PublicationBuiltinTopicData& data,
+                                  const DDS::Security::EndpointSecurityInfo* security_info);
+  bool check_remote_reader_access(const DCPS::GUID_t& guid,
+                                  const DDS::SubscriptionBuiltinTopicData& data,
+                                  const DDS::Security::EndpointSecurityInfo* security_info);
+  bool check_local_writer_access(const String& topic_name,
+                                 const DDS::DataWriterQos& qos,
+                                 const DDS::PublisherQos& publisher_qos);
+  bool check_local_reader_access(const String& topic_name,
+                                 const DDS::DataReaderQos& qos,
+                                 const DDS::SubscriberQos& subscriber_qos);
+  bool local_writer_update_allowed(LocalPublication& pb,
+                                   const DDS::DataWriterQos& qos,
+                                   const DDS::PublisherQos& publisher_qos);
+  bool local_reader_update_allowed(LocalSubscription& sb,
+                                   const DDS::DataReaderQos& qos,
+                                   const DDS::SubscriberQos& subscriber_qos);
+#endif
+
   /// This is a function to unify the notification of liveliness within RTPS
   /// The local participant map is checked for associated entities and then they are notified
   /// of liveliness if their QoS is compatible
@@ -1573,6 +1605,7 @@ protected:
   SecurityWriter_rch participant_volatile_message_secure_writer_;
 #endif
   friend class Spdp;
+  friend class ::DDS_TEST;
   TypeLookupRequestWriter_rch type_lookup_request_writer_;
   TypeLookupReplyWriter_rch type_lookup_reply_writer_;
 #if OPENDDS_CONFIG_SECURITY

@@ -21,6 +21,10 @@
 #include "transport/framework/DataLinkSet.h"
 #include "transport/framework/TransportImpl.h"
 
+#if OPENDDS_CONFIG_SECURITY
+#  include <dds/DdsSecurityCoreC.h>
+#endif
+
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -493,8 +497,6 @@ PublisherImpl::set_qos(const DDS::PublisherQos & qos)
       return DDS::RETCODE_IMMUTABLE_POLICY;
 
     } else {
-      qos_ = qos;
-
       DwIdToQosMap idToQosMap;
       {
         ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex,
@@ -524,13 +526,35 @@ PublisherImpl::set_qos(const DDS::PublisherQos & qos)
         }
       }
 
+      Discovery_rch disco = TheServiceParticipant->get_discovery(this->domain_id_);
+      RcHandle<DomainParticipantImpl> participant = this->participant_.lock();
+
+      // Check every writer before updating any, so a denied QoS has no visible effect
+      if (participant) {
+        for (DwIdToQosMap::iterator i = idToQosMap.begin(); i != idToQosMap.end(); ++i) {
+          if (!disco->check_publication_qos(participant->get_domain_id(), participant->get_id(),
+                                            i->first, i->second, qos)) {
+            if (log_level >= LogLevel::Notice) {
+              ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: PublisherImpl::set_qos: "
+                         "QoS not allowed for writer %C\n", LogGuid(i->first).c_str()));
+            }
+#if OPENDDS_CONFIG_SECURITY
+            return DDS::Security::RETCODE_NOT_ALLOWED_BY_SECURITY;
+#else
+            return DDS::RETCODE_ERROR;
+#endif
+          }
+        }
+      }
+
+      const DDS::PublisherQos old_qos = qos_;
+      qos_ = qos;
+
       DwIdToQosMap::iterator iter = idToQosMap.begin();
 
       while (iter != idToQosMap.end()) {
-        Discovery_rch disco = TheServiceParticipant->get_discovery(this->domain_id_);
         bool status = false;
 
-        RcHandle<DomainParticipantImpl> participant = this->participant_.lock();
         if (participant)
           status = disco->update_publication_qos(
               participant->get_domain_id(),
@@ -544,6 +568,18 @@ PublisherImpl::set_qos(const DDS::PublisherQos & qos)
             ACE_ERROR((LM_ERROR,
                 ACE_TEXT("(%P|%t) PublisherImpl::set_qos, ")
                 ACE_TEXT("failed.\n")));
+          }
+          // Restore the old QoS on writers that were already updated
+          qos_ = old_qos;
+          if (participant) {
+            for (DwIdToQosMap::iterator i = idToQosMap.begin(); i != iter; ++i) {
+              if (!disco->update_publication_qos(participant->get_domain_id(), participant->get_id(),
+                                                 i->first, i->second, qos_) &&
+                  log_level >= LogLevel::Error) {
+                ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: PublisherImpl::set_qos: "
+                           "failed to restore QoS of writer %C\n", LogGuid(i->first).c_str()));
+              }
+            }
           }
           return DDS::RETCODE_ERROR;
         }
