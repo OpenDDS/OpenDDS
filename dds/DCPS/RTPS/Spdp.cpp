@@ -2415,6 +2415,9 @@ Spdp::SpdpTransport::SpdpTransport(DCPS::RcHandle<Spdp> outer)
   data_.writerId = ENTITYID_SPDP_BUILTIN_PARTICIPANT_WRITER;
   data_.writerSN.high = 0;
   data_.writerSN.low = 0;
+#ifndef DDS_HAS_MINIMUM_BIT
+  last_thread_status_harvest_ = 0;
+#endif
 
 #ifdef ACE_HAS_MAC_OSX
   multicast_socket_.opts(ACE_SOCK_Dgram_Mcast::OPT_BINDADDR_NO |
@@ -4642,10 +4645,9 @@ void Spdp::SpdpTransport::thread_status_task()
   typedef DCPS::ThreadStatusManager::List List;
   List running;
   List removed;
-  // Take now before harvesting so updates made during the harvest are picked up next time.
+  last_thread_status_harvest_ =
+    TheServiceParticipant->get_thread_status_manager().harvest(last_thread_status_harvest_, running, removed);
   const MonotonicTimePoint now = MonotonicTimePoint::now();
-  TheServiceParticipant->get_thread_status_manager().harvest(last_thread_status_harvest_, running, removed);
-  last_thread_status_harvest_ = now;
   for (List::const_iterator i = removed.begin(); i != removed.end(); ++i) {
     DCPS::InternalThreadBuiltinTopicData data;
     data.thread_id = i->bit_key().c_str();

@@ -9,6 +9,7 @@
 #define OPENDDS_DCPS_THREADSTATUSMANAGER_H
 
 #include "dcps_export.h"
+#include "Atomic.h"
 #include "RcEventHandler.h"
 #include "TimeTypes.h"
 
@@ -54,12 +55,13 @@ public:
       ThreadStatus_Idle,
     };
 
-    Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle);
+    Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle, ACE_UINT64 sequence);
 
     const ThreadInfo& info() const { return info_; }
     const String& bit_key() const { return bit_key_; }
     const SystemTimePoint& timestamp() const { return timestamp_; }
     const MonotonicTimePoint& last_update() const { return last_update_; }
+    ACE_UINT64 sequence() const { return sequence_; }
     int detail1() const { return detail1_; }
     int detail2() const { return detail2_; }
 
@@ -67,7 +69,8 @@ public:
                 const SystemTimePoint& s_now,
                 ThreadStatus next_status,
                 const TimeDuration& bucket_limit,
-                bool nested, int detail1, int detail2);
+                bool nested, int detail1, int detail2,
+                ACE_UINT64 sequence);
     double utilization(const MonotonicTimePoint& now) const;
 
     static const size_t BUCKET_COUNT = 8;
@@ -77,6 +80,7 @@ public:
     const String bit_key_;
     SystemTimePoint timestamp_;
     MonotonicTimePoint last_update_, last_status_change_;
+    ACE_UINT64 sequence_;
     ThreadStatus status_;
     size_t nesting_depth_;
     int detail1_, detail2_;
@@ -177,11 +181,15 @@ public:
     }
   };
 
-  /// Copy active and idle threads to running and finished threads to
-  /// finished.  Only threads updated after start are considered.
-  void harvest(const MonotonicTimePoint& start,
-               List& running,
-               List& finished) const;
+  ThreadStatusManager()
+    : sequence_(0)
+  {}
+
+  /// Copy active and idle threads to running and finished threads to finished.
+  /// Only updates after the sequence number after are considered. Returns the value to pass next time.
+  ACE_UINT64 harvest(ACE_UINT64 after,
+                     List& running,
+                     List& finished) const;
 
 private:
   static ThreadId get_thread_id();
@@ -243,10 +251,11 @@ private:
   class ThreadContainer {
   public:
     void set_manager_info(const ManagerInfo& manager_info);
-    void add_thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle);
+    void add_thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle,
+      Atomic<ACE_UINT64>& sequence);
     void update(Thread::ThreadStatus status, bool finished, bool nested, int detail1, int detail2,
-      const ThreadId& thread_id);
-    void harvest(const MonotonicTimePoint& start, List& running, List& finished) const;
+      const ThreadId& thread_id, Atomic<ACE_UINT64>& sequence);
+    void harvest(ACE_UINT64 after, ACE_UINT64 through, List& running, List& finished) const;
 
   protected:
     ManagerInfo manager_info_;
@@ -284,6 +293,7 @@ private:
 
   ManagerInfo manager_info_;
   mutable ACE_Thread_Mutex lock_;
+  Atomic<ACE_UINT64> sequence_;
 
   static const size_t NUM_CONTAINERS = 11;
   ThreadContainer containers_[NUM_CONTAINERS];

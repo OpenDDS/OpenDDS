@@ -584,7 +584,7 @@ private:
 #ifndef DDS_HAS_MINIMUM_BIT
     void thread_status_task();
     DCPS::PeriodicEvent_rch thread_status_event_;
-    DCPS::MonotonicTimePoint last_thread_status_harvest_;
+    ACE_UINT64 last_thread_status_harvest_;
 #endif
     DCPS::RcHandle<DCPS::InternalDataReader<DCPS::NetworkInterfaceAddress> > network_interface_address_reader_;
 #if OPENDDS_CONFIG_SECURITY
