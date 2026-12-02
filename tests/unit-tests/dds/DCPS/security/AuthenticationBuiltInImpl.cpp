@@ -571,6 +571,110 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl_BeginHandshakeReplyTest, Begi
   ASSERT_EQ(mp2_handshake_handle, mp2.handshake_handle);
 }
 
+namespace {
+  // Copy of request with c.kagree_algo set to algo, or removed if algo is null
+  HandshakeMessageToken with_kagree_algo(const HandshakeMessageToken& request, const char* algo)
+  {
+    HandshakeMessageToken token(request);
+    BinaryPropertySeq& props = token.binary_properties;
+    CORBA::ULong out = 0;
+    for (CORBA::ULong i = 0; i < props.length(); ++i) {
+      if (std::strcmp(props[i].name, "c.kagree_algo") == 0) {
+        if (!algo) {
+          continue;
+        }
+        const CORBA::ULong len = static_cast<CORBA::ULong>(std::strlen(algo) + 1);
+        props[i].value.length(len);
+        std::memcpy(props[i].value.get_buffer(), algo, len);
+      }
+      if (out != i) {
+        props[out] = props[i];
+      }
+      ++out;
+    }
+    props.length(out);
+    return token;
+  }
+}
+
+TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl_BeginHandshakeReplyTest, BeginHandshakeReply_UnknownOrMissingKagreeAlgo_Failed)
+{
+  SecurityException ex;
+
+  ValidationResult_t r = mp2.auth.validate_local_identity(mp2.id_handle, mp2.guid_adjusted, mp2.domain_id, mp2.qos, mp2.guid, mp2.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp2.auth.get_identity_token(mp2.id_token, mp2.id_handle, mp2.ex));
+
+  r = mp1.auth.validate_local_identity(mp1.id_handle, mp1.guid_adjusted, mp1.domain_id, mp1.qos, mp1.guid, mp1.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp1.auth.get_identity_token(mp1.id_token, mp1.id_handle, mp1.ex));
+
+  mp1.id_token_remote = mp2.id_token;
+  mp1.guid_adjusted_remote = mp2.guid_adjusted;
+  r = mp1.auth.validate_remote_identity(mp1.id_handle_remote,
+                                        mp1.auth_request_message_token,
+                                        mp1.auth_request_message_token_remote,
+                                        mp1.id_handle,
+                                        mp1.id_token_remote,
+                                        mp1.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_REQUEST, r);
+
+  DDS::Security::HandshakeMessageToken request_token;
+  r = mp1.auth.begin_handshake_request(mp1.handshake_handle,
+                                       request_token,
+                                       mp1.id_handle,
+                                       mp1.id_handle_remote,
+                                       mp1.mock_participant_builtin_topic_data,
+                                       ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  mp2.id_token_remote = mp1.id_token;
+  mp2.guid_adjusted_remote = mp1.guid_adjusted;
+  mp2.auth_request_message_token_remote = mp1.auth_request_message_token;
+  r = mp2.auth.validate_remote_identity(mp2.id_handle_remote,
+                                        mp2.auth_request_message_token,
+                                        mp2.auth_request_message_token_remote,
+                                        mp2.id_handle,
+                                        mp2.id_token_remote,
+                                        mp2.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  DDS::Security::HandshakeMessageToken unknown_token = with_kagree_algo(request_token, "DH+Unknown");
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     unknown_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("Unsupported or missing 'c.kagree_algo' property supplied", ex.message.in());
+  EXPECT_EQ(DDS::HANDLE_NIL, mp2.handshake_handle);
+
+  DDS::Security::HandshakeMessageToken missing_token = with_kagree_algo(request_token, 0);
+  ASSERT_EQ(request_token.binary_properties.length() - 1, missing_token.binary_properties.length());
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     missing_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("Unsupported or missing 'c.kagree_algo' property supplied", ex.message.in());
+  EXPECT_EQ(DDS::HANDLE_NIL, mp2.handshake_handle);
+
+  // The unmodified request still succeeds
+  DDS::Security::HandshakeMessageToken reply_token(request_token);
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     reply_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+}
+
 TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, BeginHandshakeRequest_BeginHandshakeReply_ProcessHandshake_Success)
 {
   AuthenticationBuiltInImpl auth;

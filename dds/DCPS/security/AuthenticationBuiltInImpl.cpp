@@ -713,6 +713,10 @@ static void make_final_signature_sequence(const DDS::OctetSeq& hash_c1,
 
   const DDS::OctetSeq& dh_algo = message_in.get_bin_property_value("c.kagree_algo");
   diffie_hellman.reset(SSL::DiffieHellman::factory(dh_algo));
+  if (!diffie_hellman) {
+    set_security_error(ex, -1, 0, "Unsupported or missing 'c.kagree_algo' property supplied");
+    return Failure;
+  }
 
   /* Compute hash_c1 and store for later */
 
