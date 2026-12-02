@@ -254,8 +254,12 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
       return false;
     }
   }
+  // Unescaping is quadratic, so don't parse oversized names from unauthenticated peers
+  if (std::strlen(remote) > 4096) {
+    return false;
+  }
   SSL::SubjectName remote_sn, local_sn;
-  return remote_sn.parse(remote) == 0 && local_sn.parse(local) == 0 && remote_sn != local_sn;
+  return local_sn.parse(local) == 0 && remote_sn.parse(remote) == 0 && remote_sn != local_sn;
 }
 
 ::DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::validate_remote_identity(

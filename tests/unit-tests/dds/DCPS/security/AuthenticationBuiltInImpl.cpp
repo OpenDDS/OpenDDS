@@ -326,6 +326,7 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_Using
 
 TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSubjectNameFormats)
 {
+  const std::string oversized = "C = US, O = " + std::string(5000, 'x');
   const struct {
     const char* ca_sn;
     bool rejected;
@@ -346,6 +347,8 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
     {"CN=", false},
     {"CN= ", false},
     {"C=US,O=", false},
+    // Oversized names aren't parsed
+    {oversized.c_str(), false},
   };
 
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
