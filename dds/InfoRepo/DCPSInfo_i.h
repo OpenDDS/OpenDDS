@@ -438,9 +438,8 @@ private:
   long dispatch_check_timer_id_;
 
 #ifndef DDS_HAS_MINIMUM_BIT
-  /// Clean up BITs for a domain (or ANY_DOMAIN for all) on the Service Participant's
-  /// reactor thread with lock_ held, so lock_ is always taken before participant locks.
-  /// The caller must hold lock_.
+  /// Clean up BITs for a domain (or ANY_DOMAIN) on the reactor thread with lock_ held.
+  /// The caller must hold lock_ and must not be on the reactor thread.
   void run_bit_cleanup(DDS::DomainId_t domain);
 
   struct BIT_Cleanup_Handler : ACE_Event_Handler
