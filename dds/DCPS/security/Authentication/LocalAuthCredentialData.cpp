@@ -45,15 +45,11 @@ int CredentialHash::operator()(DDS::OctetSeq& dst) const
   cpdata.propagate = true;
 
   cdsign_algo.name = "c.dsign_algo";
-  const char* cdsign_algo_str = pubcert_.dsign_algo();
-  cdsign_algo.value.length(static_cast<unsigned int>(std::strlen(cdsign_algo_str)) + 1);
-  std::memcpy(cdsign_algo.value.get_buffer(), cdsign_algo_str, cdsign_algo.value.length());
+  cdsign_algo.value = dsign_algo_;
   cdsign_algo.propagate = true;
 
   ckagree_algo.name = "c.kagree_algo";
-  const char* ckagree_algo_str = dh_.kagree_algo();
-  ckagree_algo.value.length(static_cast<unsigned int>(std::strlen(ckagree_algo_str)) + 1);
-  std::memcpy(ckagree_algo.value.get_buffer(), ckagree_algo_str, ckagree_algo.value.length());
+  ckagree_algo.value = kagree_algo_;
   ckagree_algo.propagate = true;
 
   *inserter = cid;
