@@ -2791,7 +2791,7 @@ This transport has the following restrictions:
     Used to set the port number when not specifying a group address.
     When a group address is specified, the port number within it is used.
     If no group address is specified, the port offset is used as a port number.
-    Avoid ports in the operating system's ephemeral range (``49152`` and up on Windows and macOS, ``32768`` and up on Linux), since they can be reserved or already in use.
+    Avoid ports in the operating system's ephemeral range (by default ``49152``-``65535`` on Windows and macOS and ``32768``-``60999`` on Linux), since they can be reserved or already in use.
 
   .. prop:: rcv_buffer_size=<n>
     :default: ``0`` (system default buffer size)
