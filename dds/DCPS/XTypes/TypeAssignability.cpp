@@ -14,8 +14,6 @@ namespace OpenDDS {
 namespace XTypes {
 
 namespace {
-  const size_t MAX_ALIAS_CHAIN_LENGTH = 64;
-
   bool bound_assignable(LBound a, LBound b)
   {
     return a == 0 || (b != 0 && b <= a);

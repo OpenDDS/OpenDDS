@@ -230,6 +230,15 @@ TEST(dds_DCPS_XTypes_DynamicTypeImpl_GetBaseType, CyclicAlias)
 
   EXPECT_FALSE(XTypes::get_base_type(alias_a));
 
+  XTypes::DynamicTypeImpl* const alias_self = new XTypes::DynamicTypeImpl();
+  DDS::DynamicType_var alias_self_var = alias_self;
+  DDS::TypeDescriptor_var td_self = new XTypes::TypeDescriptorImpl();
+  td_self->kind(XTypes::TK_ALIAS);
+  td_self->base_type(alias_self);
+  alias_self->set_descriptor(td_self);
+  EXPECT_FALSE(XTypes::get_base_type(alias_self));
+  alias_self->clear();
+
   // Acyclic chains still resolve
   DDS::DynamicType_var int32 = new XTypes::DynamicTypeImpl();
   DDS::TypeDescriptor_var td_int32 = new XTypes::TypeDescriptorImpl();

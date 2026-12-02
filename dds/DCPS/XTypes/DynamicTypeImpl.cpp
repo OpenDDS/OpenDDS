@@ -189,9 +189,8 @@ void DynamicTypeImpl::clear()
 DDS::DynamicType_var get_base_type(DDS::DynamicType_ptr type)
 {
   // Bound the walk, since a remote alias cycle yields a cyclic DynamicType
-  const size_t max_alias_chain_length = 64;
   DDS::DynamicType_var t = DDS::DynamicType::_duplicate(type);
-  for (size_t i = 0; t && i <= max_alias_chain_length; ++i) {
+  for (size_t i = 0; t && i <= MAX_ALIAS_CHAIN_LENGTH; ++i) {
     if (t->get_kind() != TK_ALIAS) {
       return t;
     }
