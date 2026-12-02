@@ -66,6 +66,19 @@ namespace {
     {
     }
   };
+
+  struct DoctypeNotAllowed {};
+
+  // Security documents never need a DTD, so stop at a DOCTYPE before
+  // any entity is declared or loaded.
+  class Parser : public xercesc::XercesDOMParser {
+  public:
+    virtual void doctypeDecl(const xercesc::DTDElementDecl&, const XMLCh* const, const XMLCh* const,
+                             const bool, const bool)
+    {
+      throw DoctypeNotAllowed();
+    }
+  };
 }
 
 bool get_parser(ParserPtr& parser, const std::string& filename, const std::string& xml)
@@ -83,11 +96,16 @@ bool get_parser(ParserPtr& parser, const std::string& filename, const std::strin
     return false;
   }
 
-  parser.reset(new xercesc::XercesDOMParser());
+  parser.reset(new Parser());
 
   parser->setDoNamespaces(true);
   parser->setIncludeIgnorableWhitespace(false);
   parser->setCreateCommentNodes(false);
+  parser->setLoadExternalDTD(false);
+  parser->setDisableDefaultEntityResolution(true);
+  parser->setDoSchema(false);
+  parser->setLoadSchema(false);
+  parser->setDoXInclude(false);
 
   ErrorHandler error_handler;
   parser->setErrorHandler(&error_handler);
@@ -107,6 +125,15 @@ bool get_parser(ParserPtr& parser, const std::string& filename, const std::strin
     parser.reset();
     return false;
 
+  } catch (const DoctypeNotAllowed&) {
+    if (security_debug.access_error) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: {access_error} get_parser: "
+        "DOCTYPE is not allowed in \"%C\"\n",
+        filename.c_str()));
+    }
+    parser.reset();
+    return false;
+
   } catch (const xercesc::DOMException& ex) {
     if (security_debug.access_error) {
       ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: {access_error} get_parser: "
@@ -120,6 +147,16 @@ bool get_parser(ParserPtr& parser, const std::string& filename, const std::strin
     if (security_debug.access_error) {
       ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: {access_error} get_parser: "
         "Unexpected exception while parsing \"%C\"",
+        filename.c_str()));
+    }
+    parser.reset();
+    return false;
+  }
+
+  if (parser->getErrorCount()) {
+    if (security_debug.access_error) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: {access_error} get_parser: "
+        "Errors while parsing \"%C\"\n",
         filename.c_str()));
     }
     parser.reset();
