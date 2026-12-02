@@ -1337,6 +1337,10 @@ DataWriterImpl::enable()
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
 
+  if (get_deleted()) {
+    return DDS::RETCODE_ALREADY_DELETED;
+  }
+
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
   }

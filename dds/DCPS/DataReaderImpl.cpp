@@ -1115,6 +1115,10 @@ DataReaderImpl::enable()
   // - Calling enable on an Entity whose factory is not enabled will fail
   //   and return PRECONDITION_NOT_MET.
 
+  if (get_deleted()) {
+    return DDS::RETCODE_ALREADY_DELETED;
+  }
+
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
   }
@@ -3098,6 +3102,10 @@ DataReaderImpl::enable_multi_topic(MultiTopicImpl* mt)
 void
 DataReaderImpl::update_subscription_params(const DDS::StringSeq& params) const
 {
+  // enable() sends the current parameters
+  if (!enabled_) {
+    return;
+  }
   Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
   disco->update_subscription_params(domain_id_,
       dp_id_,

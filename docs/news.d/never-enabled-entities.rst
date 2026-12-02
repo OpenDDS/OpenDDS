@@ -5,7 +5,8 @@
 
   - Deleting a never-enabled ``DataWriter``, ``DataReader`` (including a ``MultiTopic`` reader), ``Topic``, or ``DomainParticipant``, or calling ``delete_contained_entities`` on their parents, now succeeds and cleans them up.
     ``delete_publisher`` and ``delete_subscriber`` now count never-enabled writers and readers as contained entities.
-  - ``DataWriter`` and ``DataReader`` operations such as ``write``, ``register_instance``, ``assert_liveliness``, ``wait_for_acknowledgments``, ``read``, ``take``, and ``wait_for_historical_data`` now return ``RETCODE_NOT_ENABLED`` on a disabled entity.
+  - ``DataWriter`` and ``DataReader`` operations such as ``write``, ``assert_liveliness``, ``wait_for_acknowledgments``, ``read``, ``take``, ``get_key_value``, and ``wait_for_historical_data`` now return ``RETCODE_NOT_ENABLED`` on a disabled entity.
   - ``set_qos`` on a never-enabled ``DomainParticipant`` or ``Topic`` no longer crashes or fails.
+  - ``get_builtin_subscriber`` on a never-enabled ``DomainParticipant`` returns nil instead of crashing.
 
 .. news-end-section

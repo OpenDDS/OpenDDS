@@ -378,7 +378,7 @@ DDS::Subscriber_ptr
 DomainParticipantImpl::get_builtin_subscriber()
 {
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, g, subscribers_protector_, DDS::Subscriber_ptr());
-  return bit_subscriber_->get();
+  return bit_subscriber_ ? bit_subscriber_->get() : DDS::Subscriber::_nil();
 }
 
 RcHandle<BitSubscriber>

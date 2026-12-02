@@ -646,6 +646,10 @@ namespace OpenDDS {
                                            MessageSequenceType & received_data,
                                            DDS::SampleInfoSeq & info_seq)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     // Some incomplete tests to see that the data and info are from the
     // same read.
     if (received_data.length() != info_seq.length())
@@ -669,6 +673,10 @@ namespace OpenDDS {
   virtual DDS::ReturnCode_t get_key_value(MessageType& key_holder,
                                           DDS::InstanceHandle_t handle)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     ACE_Guard<ACE_Recursive_Thread_Mutex> guard(sample_lock_);
 
     const typename ReverseInstanceMap::const_iterator pos = reverse_instance_map_.find(handle);

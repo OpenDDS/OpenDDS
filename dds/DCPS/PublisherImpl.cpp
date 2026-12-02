@@ -233,7 +233,8 @@ PublisherImpl::delete_datawriter(DDS::DataWriter_ptr a_datawriter)
     not_enabled = writers_not_enabled_.erase(dw_rch) > 0;
   }
   if (not_enabled) {
-    // The writer was never added to discovery, so only local cleanup is needed.
+    // Never enabled, or its enable failed; only local cleanup is done.
+    dw_servant->set_deleted(true);
     dw_servant->cleanup();
     return DDS::RETCODE_OK;
   }
@@ -913,9 +914,9 @@ PublisherImpl::enable()
 
   if (qos_.entity_factory.autoenable_created_entities) {
     ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, DDS::RETCODE_ERROR);
-    DataWriterSet writers;
-    writers_not_enabled_.swap(writers);
-    for (DataWriterSet::iterator it = writers.begin(); it != writers.end(); ++it) {
+    // writer_enabled removes each writer that enables; failures stay tracked
+    const DataWriterSet writers = writers_not_enabled_;
+    for (DataWriterSet::const_iterator it = writers.begin(); it != writers.end(); ++it) {
       (*it)->enable();
     }
   }

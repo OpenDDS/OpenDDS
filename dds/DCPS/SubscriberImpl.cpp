@@ -184,7 +184,7 @@ SubscriberImpl::create_datareader(
           return DDS::DataReader::_nil();
         }
       }
-      multitopic_reader_enabled(dr);
+      add_multitopic_reader(dr);
       return dr._retn();
     } catch (const std::exception& e) {
       if (DCPS_debug_level > 0) {
@@ -310,7 +310,8 @@ SubscriberImpl::delete_datareader(::DDS::DataReader_ptr a_datareader)
       not_enabled = readers_not_enabled_.erase(dr_servant) > 0;
     }
     if (not_enabled) {
-      // The reader was never added to discovery, so only local cleanup is needed.
+      // Never enabled, or its enable failed; only local cleanup is done.
+      dr_servant->set_deleted(true);
       dr_servant->cleanup();
       return DDS::RETCODE_OK;
     }
@@ -911,10 +912,11 @@ SubscriberImpl::enable()
   this->set_enabled();
 
   if (qos_.entity_factory.autoenable_created_entities) {
+    // reader_enabled removes each reader that enables; failures stay tracked
     DataReaderSet readers;
     {
       ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
-      readers_not_enabled_.swap(readers);
+      readers = readers_not_enabled_;
     }
     for (DataReaderSet::iterator it = readers.begin(); it != readers.end(); ++it) {
       (*it)->enable();
@@ -930,6 +932,7 @@ bool SubscriberImpl::is_clean(String* leftover_entities) const
     leftover_entities->clear();
   }
 
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, false);
   size_t reader_count = datareader_map_.size();
   if (reader_count && !TheTransientKludge->is_enabled()) {
     // BIT datareaders.
@@ -978,10 +981,11 @@ SubscriberImpl::reader_enabled(const char*     topic_name,
 
 #ifndef OPENDDS_NO_MULTI_TOPIC
 DDS::ReturnCode_t
-SubscriberImpl::multitopic_reader_enabled(DDS::DataReader_ptr reader)
+SubscriberImpl::add_multitopic_reader(DDS::DataReader_ptr reader)
 {
   DDS::TopicDescription_var td = reader->get_topicdescription();
   CORBA::String_var topic = td->get_name();
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
   multitopic_reader_map_[topic.in()] = DDS::DataReader::_duplicate(reader);
   return DDS::RETCODE_OK;
 }
