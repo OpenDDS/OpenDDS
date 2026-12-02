@@ -21,6 +21,9 @@
 #include "dds/DCPS/RcEventHandler.h"
 
 #include <dds/OpenDDSConfigWrapper.h>
+#if OPENDDS_CONFIG_SECURITY
+#  include "dds/DCPS/security/framework/HandleRegistry.h"
+#endif
 
 #include "ace/SOCK_Dgram.h"
 
@@ -93,6 +96,20 @@ public:
 
   static StatisticSeq stats_template();
   void fill_stats(StatisticSeq& stats, DDS::UInt32& idx) const;
+
+#if OPENDDS_CONFIG_SECURITY
+  /// True if encoded_submsg decodes to plain_submsg with the key of the endpoint that plain names.
+  static bool decoded_with_sender_key(DDS::Security::CryptoTransform_ptr crypto,
+                                      const Security::HandleRegistry& registry,
+                                      const GuidPrefix_t& local_prefix,
+                                      const GuidPrefix_t& source_prefix,
+                                      const RTPS::Submessage& plain,
+                                      DDS::Security::SecureSubmessageCategory_t category,
+                                      DDS::Security::DatawriterCryptoHandle dwch,
+                                      DDS::Security::DatareaderCryptoHandle drch,
+                                      const DDS::OctetSeq& encoded_submsg,
+                                      const DDS::OctetSeq& plain_submsg);
+#endif
 
 private:
   bool getDirectedWriteReaders(RepoIdSet& directedWriteReaders, const RTPS::DataSubmessage& ds) const;

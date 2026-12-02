@@ -1964,14 +1964,25 @@ Spdp::process_handshake_resends(const DCPS::MonotonicTimePoint& now)
 }
 
 bool
-Spdp::handle_participant_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg)
+Spdp::handle_participant_crypto_tokens(const GUID_t& sender,
+                                       const DDS::Security::ParticipantVolatileMessageSecure& msg)
 {
-  const GUID_t src_participant = make_id(msg.message_identity.source_guid, DCPS::ENTITYID_PARTICIPANT);
+  const GUID_t src_participant = make_id(sender, DCPS::ENTITYID_PARTICIPANT);
 
   if (DCPS::security_debug.auth_debug) {
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("(%P|%t) Spdp::handle_participant_crypto_tokens() from %C\n"),
                DCPS::LogGuid(src_participant).c_str()));
+  }
+
+  if (!DCPS::equal_guid_prefixes(msg.message_identity.source_guid, sender)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING,
+        ACE_TEXT("(%P|%t) {auth_warn} Spdp::handle_participant_crypto_tokens() - ")
+        ACE_TEXT("received tokens for participant %C from %C. Ignoring.\n"),
+        DCPS::LogGuid(msg.message_identity.source_guid).c_str(), DCPS::LogGuid(sender).c_str()));
+    }
+    return false;
   }
 
   DDS::Security::SecurityException se = {"", 0, 0};
