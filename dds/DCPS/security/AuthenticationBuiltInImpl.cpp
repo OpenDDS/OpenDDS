@@ -27,6 +27,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
@@ -232,6 +233,31 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
   return local_data->credentials->load_access_permissions(permissions_credential, ex);
 }
 
+// Implementations format dds.ca.sn differently, so accept any common rendering of the CA's name,
+// then compare parsed names. Unparsable names are left to the handshake.
+static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* remote)
+{
+  std::string local;
+  if (ca.subject_name_to_str(local) != 0 || local == remote) {
+    return false;
+  }
+  std::string rfc2253;
+  if (ca.subject_name_to_str(rfc2253, XN_FLAG_RFC2253) == 0 && rfc2253 == remote) {
+    return false;
+  }
+  X509_NAME* const name = ca.x509() ? X509_get_subject_name(ca.x509()) : 0;
+  char* const oneline = name ? X509_NAME_oneline(name, 0, 0) : 0;
+  if (oneline) {
+    const bool match = std::strcmp(oneline, remote) == 0;
+    OPENSSL_free(oneline);
+    if (match) {
+      return false;
+    }
+  }
+  SSL::SubjectName remote_sn, local_sn;
+  return remote_sn.parse(remote) == 0 && local_sn.parse(local) == 0 && remote_sn != local_sn;
+}
+
 ::DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::validate_remote_identity(
   ::DDS::Security::IdentityHandle & remote_identity_handle,
   ::DDS::Security::AuthRequestMessageToken & local_auth_request_token,
@@ -255,13 +281,9 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
     return DDS::Security::VALIDATION_FAILED;
   }
 
-  std::string local_identity_ca;
-  if (local_data->credentials && local_data->credentials->get_ca_cert().subject_name_to_str(local_identity_ca) == 0) {
-    // Implementations format dds.ca.sn differently, so compare parsed names and leave unparsable ones to the handshake
+  if (local_data->credentials) {
     const char* const remote_identity_ca = TokenReader(remote_identity_token).get_property_value(dds_ca_sn);
-    SSL::SubjectName remote_sn, local_sn;
-    if (remote_identity_ca && remote_sn.parse(remote_identity_ca) == 0 &&
-        local_sn.parse(local_identity_ca) == 0 && remote_sn != local_sn) {
+    if (remote_identity_ca && ca_subject_name_mismatch(local_data->credentials->get_ca_cert(), remote_identity_ca)) {
       set_security_error(ex, -1, 0, "Remote identity token's dds.ca.sn doesn't match local");
       return DDS::Security::VALIDATION_FAILED;
     }

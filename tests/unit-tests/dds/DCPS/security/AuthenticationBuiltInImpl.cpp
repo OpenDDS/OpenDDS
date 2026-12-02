@@ -337,8 +337,15 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
      ", emailAddress = info@objectcomputing.com", false},
     {"/C=US/ST=MO/L=Saint Louis/O=Some Other CA/CN=Some Other CA", true},
     {"C = US, ST = MO, L = Saint Louis, O = Some Other CA, CN = Some Other CA", true},
+    // RFC 2253 order
+    {"emailAddress=info@objectcomputing.com,CN=Object Computing (Test Identity CA)"
+     ",O=Object Computing (Test Identity CA),L=Saint Louis,ST=MO,C=US", false},
+    {"", true},
     // Unparsable names are left to the handshake
     {"not a subject name", false},
+    {"CN=", false},
+    {"CN= ", false},
+    {"C=US,O=", false},
   };
 
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -367,6 +374,9 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
                                       mp2.guid_adjusted,
                                       ex);
     EXPECT_EQ(cases[i].rejected, r == DDS::Security::VALIDATION_FAILED);
+    if (cases[i].rejected) {
+      EXPECT_NE(std::string(ex.message.in()).find("dds.ca.sn"), std::string::npos);
+    }
   }
 }
 
