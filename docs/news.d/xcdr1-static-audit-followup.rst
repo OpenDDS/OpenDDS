@@ -7,5 +7,4 @@
 
 .. news-start-section: Removals
 - Removed the stale "unsupported combination of XCDR1 encoding and appendable extensibility" discovery warning.
-  :ref:`xtypes--xcdr1-support` now describes XCDR1's actual limitation for nested ``@appendable`` types.
 .. news-end-section
