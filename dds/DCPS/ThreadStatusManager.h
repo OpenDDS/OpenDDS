@@ -9,7 +9,6 @@
 #define OPENDDS_DCPS_THREADSTATUSMANAGER_H
 
 #include "dcps_export.h"
-#include "Atomic.h"
 #include "RcEventHandler.h"
 #include "TimeTypes.h"
 
@@ -181,15 +180,24 @@ public:
     }
   };
 
-  ThreadStatusManager()
-    : sequence_(0)
-  {}
+  static const size_t NUM_CONTAINERS = 11;
+
+  /// Where a caller's previous harvest stopped in each container.
+  struct HarvestPosition {
+    HarvestPosition()
+    {
+      for (size_t i = 0; i < NUM_CONTAINERS; ++i) {
+        sequence[i] = 0;
+      }
+    }
+    ACE_UINT64 sequence[NUM_CONTAINERS];
+  };
 
   /// Copy active and idle threads to running and finished threads to finished.
-  /// Only updates after the sequence number after are considered. Returns the value to pass next time.
-  ACE_UINT64 harvest(ACE_UINT64 after,
-                     List& running,
-                     List& finished) const;
+  /// Only updates since the previous harvest at position are considered, and position is advanced.
+  void harvest(HarvestPosition& position,
+               List& running,
+               List& finished) const;
 
 private:
   static ThreadId get_thread_id();
@@ -250,15 +258,19 @@ private:
 
   class ThreadContainer {
   public:
+    ThreadContainer()
+      : sequence_(0)
+    {}
+
     void set_manager_info(const ManagerInfo& manager_info);
-    void add_thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle,
-      Atomic<ACE_UINT64>& sequence);
+    void add_thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle);
     void update(Thread::ThreadStatus status, bool finished, bool nested, int detail1, int detail2,
-      const ThreadId& thread_id, Atomic<ACE_UINT64>& sequence);
-    void harvest(ACE_UINT64 after, ACE_UINT64 through, List& running, List& finished) const;
+      const ThreadId& thread_id);
+    void harvest(ACE_UINT64& after, List& running, List& finished) const;
 
   protected:
     ManagerInfo manager_info_;
+    ACE_UINT64 sequence_;
     Map map_;
     List finished_;
     mutable ACE_Thread_Mutex mutex_;
@@ -293,9 +305,6 @@ private:
 
   ManagerInfo manager_info_;
   mutable ACE_Thread_Mutex lock_;
-  Atomic<ACE_UINT64> sequence_;
-
-  static const size_t NUM_CONTAINERS = 11;
   ThreadContainer containers_[NUM_CONTAINERS];
 };
 

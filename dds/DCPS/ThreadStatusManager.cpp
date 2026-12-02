@@ -161,14 +161,13 @@ void ThreadStatusManager::ThreadContainer::set_manager_info(const ManagerInfo& m
 }
 
 void ThreadStatusManager::ThreadContainer::add_thread(const String& name, const ThreadId& thread_id,
-                                                      ACE_thread_t handle, Atomic<ACE_UINT64>& sequence)
+                                                      ACE_thread_t handle)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   if (!manager_info_.update_thread_status()) {
     return;
   }
-  // Number the update under the lock, see harvest.
-  const Thread thread(name, thread_id, handle, ++sequence);
+  const Thread thread(name, thread_id, handle, ++sequence_);
   if (DCPS_debug_level > 4) {
     ACE_DEBUG((LM_DEBUG, "(%P|%t) ThreadStatusManager::add_thread: "
                "adding thread %C\n", thread.bit_key().c_str()));
@@ -179,7 +178,7 @@ void ThreadStatusManager::ThreadContainer::add_thread(const String& name, const 
 
 void ThreadStatusManager::ThreadContainer::update(
   Thread::ThreadStatus status, bool finished, bool nested, int detail1, int detail2,
-  const ThreadId& thread_id, Atomic<ACE_UINT64>& sequence)
+  const ThreadId& thread_id)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   if (!manager_info_.update_thread_status()) {
@@ -201,8 +200,7 @@ void ThreadStatusManager::ThreadContainer::update(
   if (pos != map_.end()) {
     Thread& thread = pos->second;
     if (update_thread_details) {
-      // Number the update under the lock, see harvest.
-      thread.update(m_now, s_now, status, manager_info_.bucket_limit(), nested, detail1, detail2, ++sequence);
+      thread.update(m_now, s_now, status, manager_info_.bucket_limit(), nested, detail1, detail2, ++sequence_);
     }
     if (finished) {
       manager_info_.on_thread_finished(thread);
@@ -221,23 +219,23 @@ void ThreadStatusManager::ThreadContainer::update(
   }
 }
 
-// Updates are numbered under mutex_ and through is read before any container is scanned,
-// so each update is in exactly one harvest: the one whose (after, through] holds its number.
-void ThreadStatusManager::ThreadContainer::harvest(ACE_UINT64 after, ACE_UINT64 through,
+// Updates are numbered by sequence_ under mutex_, so a harvest sees every update since after.
+void ThreadStatusManager::ThreadContainer::harvest(ACE_UINT64& after,
   ThreadStatusManager::List& running, ThreadStatusManager::List& finished) const
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   for (Map::const_iterator pos = map_.begin(), limit = map_.end(); pos != limit; ++pos) {
-    if (pos->second.sequence() > after && pos->second.sequence() <= through) {
+    if (pos->second.sequence() > after) {
       running.push_back(pos->second);
     }
   }
 
   for (List::const_iterator pos = finished_.begin(), limit = finished_.end(); pos != limit; ++pos) {
-    if (pos->sequence() > after && pos->sequence() <= through) {
+    if (pos->sequence() > after) {
       finished.push_back(*pos);
     }
   }
+  after = sequence_;
 }
 
 ThreadStatusManager::ThreadContainer& ThreadStatusManager::get_container(const ThreadId& tid)
@@ -262,25 +260,23 @@ void ThreadStatusManager::update_manager_info(const ManagerInfo& copy)
 void ThreadStatusManager::add_thread(const String& name)
 {
   const ThreadId thread_id = get_thread_id();
-  get_container(thread_id).add_thread(name, thread_id, ACE_OS::thr_self(), sequence_);
+  get_container(thread_id).add_thread(name, thread_id, ACE_OS::thr_self());
 }
 
 void ThreadStatusManager::update_i(Thread::ThreadStatus status, bool finished,
                                    bool nested, int detail1, int detail2)
 {
   const ThreadId thread_id = get_thread_id();
-  get_container(thread_id).update(status, finished, nested, detail1, detail2, thread_id, sequence_);
+  get_container(thread_id).update(status, finished, nested, detail1, detail2, thread_id);
 }
 
-ACE_UINT64 ThreadStatusManager::harvest(ACE_UINT64 after,
-                                        ThreadStatusManager::List& running,
-                                        ThreadStatusManager::List& finished) const
+void ThreadStatusManager::harvest(HarvestPosition& position,
+                                  ThreadStatusManager::List& running,
+                                  ThreadStatusManager::List& finished) const
 {
-  const ACE_UINT64 through = sequence_.load();
   for (size_t i = 0; i < NUM_CONTAINERS; ++i) {
-    containers_[i].harvest(after, through, running, finished);
+    containers_[i].harvest(position.sequence[i], running, finished);
   }
-  return through;
 }
 
 
