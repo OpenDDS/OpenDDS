@@ -34,9 +34,12 @@ void check_attributes_outlive_erase(CORBA::Octet kind, Insert insert, Get get, E
   // Callers use the result after the lock is released, so it must survive an erase.
   const EndpointSecurityAttributes& attributes = ((*registry).*get)(id);
   ((*registry).*erase)(id);
+  // Reuse the freed entry so a dangling reference would see different values.
+  ((*registry).*insert)(id, 2, registry->default_endpoint_security_attributes());
   EXPECT_TRUE(attributes.is_submessage_protected);
   EXPECT_TRUE(attributes.is_payload_protected);
 
+  ((*registry).*erase)(id);
   EXPECT_FALSE(((*registry).*get)(id).is_submessage_protected);
 }
 
