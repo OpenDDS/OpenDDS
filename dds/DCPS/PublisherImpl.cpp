@@ -903,6 +903,7 @@ PublisherImpl::enable()
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
 
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, enable_guard, enable_writers_lock_, DDS::RETCODE_ERROR);
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
   }

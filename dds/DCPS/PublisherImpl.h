@@ -210,6 +210,8 @@ private:
   /// The recursive lock to protect datawriter map and suspend count.
   mutable lock_type                   pi_lock_;
   reverse_lock_type                   reverse_pi_lock_;
+  /// Serializes enable(), which enables writers without pi_lock_
+  ACE_Thread_Mutex                    enable_writers_lock_;
   mutable lock_type                   pi_suspended_lock_;
 
   /// Monitor object for this entity

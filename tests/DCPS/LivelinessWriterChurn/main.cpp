@@ -19,10 +19,12 @@ namespace {
 const DDS::DomainId_t domain = 42;
 const size_t writer_count = 16;
 
+// Asserts through the participant or a MANUAL_BY_PARTICIPANT writer
 class AssertThread : public ACE_Task_Base {
 public:
-  explicit AssertThread(DDS::DomainParticipant_ptr participant)
+  AssertThread(DDS::DomainParticipant_ptr participant, DDS::DataWriter_ptr writer)
     : participant_(DDS::DomainParticipant::_duplicate(participant))
+    , writer_(DDS::DataWriter::_duplicate(writer))
     , stop_(false)
     , calls_(0)
     , errors_(0)
@@ -31,11 +33,15 @@ public:
   int svc()
   {
     while (!stop_.load()) {
-      if (participant_->assert_liveliness() != DDS::RETCODE_OK) {
-        ++errors_;
+      // Bursts with gaps longer than the 5 ms lease, so the timers also find no recent activity
+      for (int i = 0; i < 200 && !stop_.load(); ++i) {
+        const DDS::ReturnCode_t ret = writer_ ? writer_->assert_liveliness() : participant_->assert_liveliness();
+        if (ret != DDS::RETCODE_OK) {
+          ++errors_;
+        }
+        ++calls_;
       }
-      ++calls_;
-      ACE_OS::sleep(ACE_Time_Value(0, 100));
+      ACE_OS::sleep(ACE_Time_Value(0, 20000));
     }
     return 0;
   }
@@ -51,6 +57,7 @@ public:
 
 private:
   DDS::DomainParticipant_var participant_;
+  DDS::DataWriter_var writer_;
   Atomic<bool> stop_;
   size_t calls_;
   size_t errors_;
@@ -67,7 +74,28 @@ DDS::DataWriter_ptr create_writer(DDS::Publisher_ptr publisher, DDS::Topic_ptr t
   return publisher->create_datawriter(topic, qos, 0, DEFAULT_STATUS_MASK);
 }
 
+class EnableThread : public ACE_Task_Base {
+public:
+  explicit EnableThread(DDS::Publisher_ptr publisher)
+    : publisher_(DDS::Publisher::_duplicate(publisher))
+    , ret_(DDS::RETCODE_ERROR)
+  {}
+
+  int svc()
+  {
+    ret_ = publisher_->enable();
+    return 0;
+  }
+
+  DDS::ReturnCode_t ret() const { return ret_; }
+
+private:
+  DDS::Publisher_var publisher_;
+  DDS::ReturnCode_t ret_;
+};
+
 // PublisherImpl::enable enables the writer, which adjusts the liveliness timers.
+// Two threads enable the publisher at once.
 bool enable_writer_from_publisher(DDS::DomainParticipant_ptr participant, DDS::Topic_ptr topic)
 {
   DDS::Publisher_var publisher =
@@ -78,7 +106,13 @@ bool enable_writer_from_publisher(DDS::DomainParticipant_ptr participant, DDS::T
   bool enabled;
   {
     DDS::DataWriter_var writer = create_writer(publisher, topic, DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS);
+    EnableThread enable_thread(publisher);
+    if (enable_thread.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0) {
+      return false;
+    }
     enabled = writer && publisher->enable() == DDS::RETCODE_OK;
+    enable_thread.wait();
+    enabled = enabled && enable_thread.ret() == DDS::RETCODE_OK;
   }
   const bool deleted = publisher->delete_contained_entities() == DDS::RETCODE_OK &&
     participant->delete_publisher(publisher) == DDS::RETCODE_OK;
@@ -126,9 +160,20 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
     ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: create_topic or create_publisher failed\n"), 1);
   }
 
-  AssertThread assert_thread(participant);
-  if (assert_thread.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0) {
-    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: failed to start assert thread\n"), 1);
+  DDS::DataWriter_var manual_writers[2];
+  for (size_t i = 0; i < 2; ++i) {
+    manual_writers[i] = create_writer(publisher, topic, DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS);
+    if (!manual_writers[i]) {
+      ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: create_datawriter failed\n"), 1);
+    }
+  }
+  AssertThread assert_thread(participant, 0);
+  AssertThread writer_assert_thread0(participant, manual_writers[0]);
+  AssertThread writer_assert_thread1(participant, manual_writers[1]);
+  if (assert_thread.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0 ||
+      writer_assert_thread0.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0 ||
+      writer_assert_thread1.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0) {
+    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: failed to start assert threads\n"), 1);
   }
 
   // Replace writers on one publisher and enable writers from new publishers
@@ -164,12 +209,15 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
   }
 
   assert_thread.stop();
-  if (assert_thread.errors()) {
-    ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: %B assert_liveliness calls failed\n", assert_thread.errors()));
+  writer_assert_thread0.stop();
+  writer_assert_thread1.stop();
+  const size_t errors = assert_thread.errors() + writer_assert_thread0.errors() + writer_assert_thread1.errors();
+  if (errors) {
+    ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: %B assert_liveliness calls failed\n", errors));
     status = 1;
   }
-  ACE_DEBUG((LM_INFO, "(%P|%t) replaced %B writers, called assert_liveliness %B times\n",
-             iterations, assert_thread.calls()));
+  ACE_DEBUG((LM_INFO, "(%P|%t) replaced %B writers, called assert_liveliness %B times\n", iterations,
+             assert_thread.calls() + writer_assert_thread0.calls() + writer_assert_thread1.calls()));
 
   if (participant->delete_contained_entities() != DDS::RETCODE_OK) {
     ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: delete_contained_entities failed\n"));

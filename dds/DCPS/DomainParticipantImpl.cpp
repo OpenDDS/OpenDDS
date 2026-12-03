@@ -1814,16 +1814,31 @@ DomainParticipantImpl::enable()
   }
 
   if (qos_.entity_factory.autoenable_created_entities) {
-
-    for (TopicMap::iterator it = topics_.begin(); it != topics_.end(); ++it) {
+    // Enable copies, without the protectors, which the liveliness timers take
+    TopicMap topics;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, topics_protector_, DDS::RETCODE_ERROR);
+      topics = topics_;
+    }
+    for (TopicMap::iterator it = topics.begin(); it != topics.end(); ++it) {
       it->second.pair_.svt_->enable();
     }
 
-    for (PublisherSet::iterator it = publishers_.begin(); it != publishers_.end(); ++it) {
+    PublisherSet publishers;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, publishers_protector_, DDS::RETCODE_ERROR);
+      publishers = publishers_;
+    }
+    for (PublisherSet::iterator it = publishers.begin(); it != publishers.end(); ++it) {
       it->svt_->enable();
     }
 
-    for (SubscriberSet::iterator it = subscribers_.begin(); it != subscribers_.end(); ++it) {
+    SubscriberSet subscribers;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, subscribers_protector_, DDS::RETCODE_ERROR);
+      subscribers = subscribers_;
+    }
+    for (SubscriberSet::iterator it = subscribers.begin(); it != subscribers.end(); ++it) {
       it->svt_->enable();
     }
   }
