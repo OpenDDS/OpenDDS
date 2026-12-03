@@ -10,6 +10,7 @@
 #include "TokenWriter.h"
 #include "SSL/SubjectName.h"
 
+#include <dds/DCPS/DCPS_Utils.h>
 #include <dds/DCPS/Service_Participant.h>
 
 #include <dds/DdsDcpsInfrastructureC.h>
@@ -49,7 +50,7 @@ static const std::string PermissionsCredentialTokenClassId("DDS:Access:Permissio
 
 bool AccessControlBuiltInImpl::pattern_match(const char* string, const char* pattern)
 {
-  return ACE::wild_match(string, pattern, true, true);
+  return DCPS::wild_match(string, pattern);
 }
 
 AccessControlBuiltInImpl::AccessControlBuiltInImpl()

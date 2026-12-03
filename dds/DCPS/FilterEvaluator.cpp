@@ -892,7 +892,8 @@ Value::like(const Value& v) const
       i = pattern.find_first_of("_%", i + 1)) {
     pattern[i] = (pattern[i] == '_') ? '?' : '*';
   }
-  return ACE::wild_match(s_, pattern.c_str(), true, true);
+  // LIKE has no character classes
+  return ACE::wild_match(s_, pattern.c_str(), true, false);
 }
 
 namespace {

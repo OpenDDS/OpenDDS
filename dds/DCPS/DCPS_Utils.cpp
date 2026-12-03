@@ -12,7 +12,7 @@
 #include "Definitions.h"
 #include "SafetyProfileStreams.h"
 
-#include <ace/ACE.h> /* For ACE::wild_match() */
+#include <ace/ACE.h>
 #include <ace/OS_NS_string.h>
 
 #if OPENDDS_CONFIG_SECURITY
@@ -114,6 +114,41 @@ is_wildcard(const char *str)
   return false;
 }
 
+namespace {
+  // Follows ACE::wild_match: a class starts at an unescaped '[', its first
+  // character (after an optional '!') is literal, and it ends at the next ']'.
+  bool has_unclosed_class(const char* p)
+  {
+    while (*p) {
+      if (*p == '\\') {
+        if (!*++p) {
+          return false;
+        }
+      } else if (*p == '[') {
+        if (*++p == '!') {
+          ++p;
+        }
+        if (!*p) {
+          return true;
+        }
+        p = std::strchr(p + 1, ']');
+        if (!p) {
+          return true;
+        }
+      }
+      ++p;
+    }
+    return false;
+  }
+}
+
+bool
+wild_match(const char* str, const char* pattern)
+{
+  // ACE reads past the end of an unclosed class.
+  return ACE::wild_match(str, pattern, true, pattern && !has_unclosed_class(pattern));
+}
+
 class PartitionName {
 public:
   PartitionName(const char* name)
@@ -125,10 +160,10 @@ public:
       return false; // wildcards never match
 
     if (wildcard_)
-      return ACE::wild_match(n.name_, name_, true, true);
+      return wild_match(n.name_, name_);
 
     else if (n.wildcard_)
-      return ACE::wild_match(name_, n.name_, true, true);
+      return wild_match(name_, n.name_);
 
     else
       return ACE_OS::strcmp(name_, n.name_) == 0;
