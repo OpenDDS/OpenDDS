@@ -17,6 +17,7 @@
 #include <ace/Process_Manager.h>
 #include <ace/OS_NS_stdlib.h>
 #include <ace/OS_NS_fcntl.h>
+#include <ace/OS_NS_signal.h>
 #ifdef ACE_WIN32
 #include <ace/WFMO_Reactor.h>
 #endif
@@ -51,6 +52,17 @@ using Bench::TestController::AllocatedScenarioDataReader;
 using Bench::TestController::AllocatedScenarioDataReader_var;
 
 using ProcessManagerPtr = std::shared_ptr<ACE_Process_Manager>;
+
+// Ignored signals stay ignored across exec, so undo ignore_sigpipe in spawned processes
+class DefaultSigpipeProcess : public ACE_Managed_Process {
+public:
+  void child(pid_t) override
+  {
+#if defined SIGPIPE && !defined ACE_LACKS_UNIX_SIGNALS
+    ACE_OS::signal(SIGPIPE, (ACE_SignalHandler) SIG_DFL);
+#endif
+  }
+};
 
 std::string bench_root;
 std::string temp_dir;
@@ -364,7 +376,8 @@ public:
       int index = 0;
       for (auto spawned_process_i : all_spawned_processes_) {
         auto& spawned_process = spawned_process_i.second;
-        const pid_t pid = process_manager_->spawn(*spawned_proc_opts[index]);
+        DefaultSigpipeProcess* const proc = new DefaultSigpipeProcess;
+        const pid_t pid = process_manager_->spawn(proc, *spawned_proc_opts[index]);
         if (log_handles[index] != ACE_INVALID_HANDLE) {
           ACE_OS::close(log_handles[index]);
         }
@@ -374,6 +387,7 @@ public:
           spawned_process_process_stat_collectors_[pid] = std::make_shared<ProcessStatsCollector>(pid);
           spawned_process->log_process_creation();
         } else {
+          proc->unmanage();
           std::cerr << "Failed to run spawned process " << spawned_process->id() << std::endl;
           spawned_process_is_finished(spawned_process);
         }
