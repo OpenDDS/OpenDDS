@@ -2373,8 +2373,6 @@ DomainParticipantImpl::LivelinessTimer::add_adjust(OpenDDS::DCPS::DataWriterImpl
 void
 DomainParticipantImpl::LivelinessTimer::remove_adjust()
 {
-  ACE_GUARD(ACE_Thread_Mutex, guard, lock_);
-
   recalculate_interval_ = true;
 }
 
@@ -2445,11 +2443,12 @@ DomainParticipantImpl::liveliness_check_interval(DDS::LivelinessQosPolicyKind ki
 bool
 DomainParticipantImpl::participant_liveliness_activity_after(const MonotonicTimePoint& tv)
 {
+  // assert_liveliness sets last_liveliness_activity_ under publishers_protector_
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, tao_mon, this->publishers_protector_, !tv.is_zero());
+
   if (last_liveliness_activity_ > tv) {
     return true;
   }
-
-  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, tao_mon, this->publishers_protector_, !tv.is_zero());
 
   for (PublisherSet::iterator it(publishers_.begin());
        it != publishers_.end(); ++it) {

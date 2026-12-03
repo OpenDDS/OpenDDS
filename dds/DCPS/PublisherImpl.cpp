@@ -919,9 +919,13 @@ PublisherImpl::enable()
   this->set_enabled();
 
   if (qos_.entity_factory.autoenable_created_entities) {
-    ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, DDS::RETCODE_ERROR);
-    // writer_enabled removes each writer that enables; failures stay tracked
-    const DataWriterSet writers = writers_not_enabled_;
+    DataWriterSet writers;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, DDS::RETCODE_ERROR);
+      writers = writers_not_enabled_;
+    }
+    // Enable without pi_lock_, since enabling takes the participant's liveliness timer locks,
+    // and the timers take pi_lock_. writer_enabled removes each writer that enables.
     for (DataWriterSet::const_iterator it = writers.begin(); it != writers.end(); ++it) {
       (*it)->enable();
     }
@@ -1012,14 +1016,30 @@ PublisherImpl::listener_for(DDS::StatusKind kind)
   }
 }
 
+void
+PublisherImpl::get_writers(DataWriterVec& writers) const
+{
+  ACE_GUARD(ACE_Recursive_Thread_Mutex, guard, pi_lock_);
+  writers.reserve(datawriter_map_.size());
+  for (DataWriterMap::const_iterator it = datawriter_map_.begin();
+      it != datawriter_map_.end(); ++it) {
+    writers.push_back(it->second);
+  }
+}
+
 DDS::ReturnCode_t
 PublisherImpl::assert_liveliness_by_participant()
 {
   DDS::ReturnCode_t ret = DDS::RETCODE_OK;
 
-  for (DataWriterMap::iterator it(datawriter_map_.begin());
-      it != datawriter_map_.end(); ++it) {
-    const DDS::ReturnCode_t dw_ret = it->second->assert_liveliness_by_participant();
+  // Send without pi_lock_
+  DataWriterVec writers;
+  get_writers(writers);
+  for (DataWriterVec::iterator it = writers.begin(); it != writers.end(); ++it) {
+    if ((*it)->get_deleted()) {
+      continue;
+    }
+    const DDS::ReturnCode_t dw_ret = (*it)->assert_liveliness_by_participant();
 
     if (dw_ret != DDS::RETCODE_OK) {
       ret = dw_ret;
@@ -1033,8 +1053,8 @@ TimeDuration
 PublisherImpl::liveliness_check_interval(DDS::LivelinessQosPolicyKind kind)
 {
   TimeDuration tv = TimeDuration::max_value;
-  for (DataWriterMap::iterator it(datawriter_map_.begin());
-      it != datawriter_map_.end(); ++it) {
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, tv);
+  for (DataWriterMap::const_iterator it = datawriter_map_.begin(); it != datawriter_map_.end(); ++it) {
     tv = std::min(tv, it->second->liveliness_check_interval(kind));
   }
   return tv;
@@ -1043,8 +1063,8 @@ PublisherImpl::liveliness_check_interval(DDS::LivelinessQosPolicyKind kind)
 bool
 PublisherImpl::participant_liveliness_activity_after(const MonotonicTimePoint& tv)
 {
-  for (DataWriterMap::iterator it(datawriter_map_.begin());
-      it != datawriter_map_.end(); ++it) {
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, false);
+  for (DataWriterMap::const_iterator it = datawriter_map_.begin(); it != datawriter_map_.end(); ++it) {
     if (it->second->participant_liveliness_activity_after(tv)) {
       return true;
     }
