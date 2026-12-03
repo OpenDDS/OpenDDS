@@ -1,4 +1,4 @@
-.. news-prs: none
+.. news-prs: 5364
 
 .. news-start-section: Fixes
 - Partition names and permissions patterns with a ``[`` that has no closing ``]`` now match ``[`` as a plain character instead of reading past the end of the pattern.
