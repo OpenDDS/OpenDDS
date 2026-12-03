@@ -680,9 +680,11 @@ For example:
 
     Only cache a ``TypeObject`` received through the TypeLookup service if hashing it gives the ``TypeIdentifier`` it was sent with.
     The members of a strongly connected component are only cached together, after hashing all of them gives the component's ``TypeIdentifier``.
-    A ``TypeObject`` that doesn't match is dropped and can be requested again later.
+    A mapping from a complete to a minimal ``TypeIdentifier`` is only cached if converting the complete ``TypeObject`` gives that minimal ``TypeIdentifier``.
+    A ``TypeObject`` or mapping that doesn't match is dropped, and a match waiting on it fails.
     When :prop:`DCPSTypeObjectEncoding` isn't ``Normal``, hashes of the incorrect encoding are also accepted.
-    Setting this to ``0`` caches ``TypeObject``\s as they are received, which might be needed for peers that compute ``TypeIdentifier``\s differently.
+    Setting this to ``0`` skips these hash checks, which might be needed for peers that compute ``TypeIdentifier``\s differently.
+    Incomplete strongly connected components are still dropped.
 
   .. prop:: ORBLogFile=<path>
     :default: Output to standard error stream on most platforms
