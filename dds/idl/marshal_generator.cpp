@@ -2376,10 +2376,10 @@ namespace {
       extraction.endArgs();
       be_global->impl_ <<
         "  if ((strm >> stru.bitmapBase) && (strm >> stru.numBits)) {\n"
-        "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
-        "    if (M > 8) {\n"
+        "    if (stru.numBits > 256) { // RTPS 9.4.2.6/9.4.2.8, bitmap is at most 8 longs\n"
         "      return false;\n"
         "    }\n"
+        "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
         "    stru.bitmap.length(M);\n"
         "    for (CORBA::ULong i = 0; i < M; ++i) {\n"
         "      if (!(strm >> stru.bitmap[i])) {\n"
