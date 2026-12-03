@@ -36,7 +36,8 @@ namespace {
   bool is_keyword_at(const char* begin, const char* pos, const char* keyword)
   {
     const size_t len = std::strlen(keyword);
-    if (pos != begin && is_ident_char(pos[-1])) {
+    // A keyword can directly follow a number, as in "x = 1AND y = 2"
+    if (pos != begin && (std::isalpha(static_cast<unsigned char>(pos[-1])) || pos[-1] == '_')) {
       return false;
     }
     for (size_t i = 0; i < len; ++i) {

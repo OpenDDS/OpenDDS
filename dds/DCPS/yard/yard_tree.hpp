@@ -62,10 +62,15 @@ namespace yard
 
             virtual ~AbstractNode()
             {
-                if (mpNext)
-                    delete mpNext;
-                if (mpChild)
-                    delete mpChild;
+                delete mpChild;
+                // Delete siblings in a loop so a long list doesn't recurse
+                AbstractNode* next = mpNext;
+                while (next) {
+                    AbstractNode* const after = next->mpNext;
+                    next->mpNext = NULL;
+                    delete next;
+                    next = after;
+                }
             }
 
             // adds a new abstract child node to the tree
