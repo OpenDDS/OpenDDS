@@ -1648,6 +1648,15 @@ Sedp::disassociate(DiscoveredParticipant& participant)
   if (type_lookup_service_) {
     type_lookup_service_->remove_participant(part);
   }
+  // Drop requests to this participant so a late reply can't cache types for it again
+  for (OrigSeqNumberMap::iterator it = orig_seq_numbers_.begin(); it != orig_seq_numbers_.end();) {
+    if (it->second.participant == part) {
+      cleanup_type_lookup_data(it->second.participant, it->second.type_id, it->second.secure);
+      orig_seq_numbers_.erase(it++);
+    } else {
+      ++it;
+    }
+  }
 
   for (OPENDDS_VECTOR(DiscoveredPublication)::iterator it = pubs_to_remove_from_bit.begin(); it != pubs_to_remove_from_bit.end(); ++it) {
     remove_from_bit_i(*it);
