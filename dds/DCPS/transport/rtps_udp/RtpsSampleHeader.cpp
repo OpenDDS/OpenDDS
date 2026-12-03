@@ -275,6 +275,10 @@ bool
 RtpsSampleHeader::into_received_data_sample(ReceivedDataSample& rds)
 {
   using namespace OpenDDS::RTPS;
+  // The sample ends with its submessage, not with the datagram.
+  if (!rds.truncate(message_length())) {
+    return false;
+  }
   DataSampleHeader& opendds = rds.header_;
 
   switch (submessage_._d()) {
