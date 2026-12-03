@@ -40,6 +40,7 @@ static void extract_participant_guid_from_cpdata(const DDS::OctetSeq& cpdata, DC
 
 static bool validate_topic_data_guid(const DDS::OctetSeq& cpdata,
                                      const std::vector<unsigned char>& subject_name_hash,
+                                     const DCPS::GUID_t& remote_participant_guid,
                                      DDS::Security::SecurityException& ex);
 
 const std::string Auth_Plugin_Name("DDS:Auth:PKI-DH");
@@ -459,14 +460,15 @@ void extract_participant_guid_from_cpdata(const DDS::OctetSeq& cpdata, DCPS::GUI
 
 bool validate_topic_data_guid(const DDS::OctetSeq& cpdata,
                               const std::vector<unsigned char>& subject_name_hash,
+                              const DCPS::GUID_t& remote_participant_guid,
                               DDS::Security::SecurityException& ex)
 {
   if (cpdata.length() > 5u) { /* Enough to withstand the hash-comparison below */
 
-    DCPS::GUID_t remote_participant_guid;
-    extract_participant_guid_from_cpdata(cpdata, remote_participant_guid);
+    DCPS::GUID_t cpdata_guid;
+    extract_participant_guid_from_cpdata(cpdata, cpdata_guid);
 
-    const DCPS::GuidPrefix_t& prefix = remote_participant_guid.guidPrefix;
+    const DCPS::GuidPrefix_t& prefix = cpdata_guid.guidPrefix;
 
     /* Make sure first bit is set */
 
@@ -487,6 +489,12 @@ bool validate_topic_data_guid(const DDS::OctetSeq& cpdata,
         set_security_error(ex, -1, 0, "Bits 2 - 48 of 'c.pdata' participant_guid does not match first 47 bits of subject-name hash in 'c.id'");
         return false;
       }
+    }
+
+    // The handshake must authenticate the participant that was discovered.
+    if (!DCPS::equal_guid_prefixes(cpdata_guid, remote_participant_guid)) {
+      set_security_error(ex, -1, 0, "Participant GUID in 'c.pdata' does not match the remote participant GUID");
+      return false;
     }
 
   } else {
@@ -705,7 +713,7 @@ static void make_final_signature_sequence(const DDS::OctetSeq& hash_c1,
     return Failure;
   }
 
-  if (! validate_topic_data_guid(cpdata, hash, ex)) {
+  if (! validate_topic_data_guid(cpdata, hash, remote_data.participant_guid, ex)) {
     return Failure;
   }
 
@@ -1153,7 +1161,7 @@ DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::process_handshake_r
     return Failure;
   }
 
-  if (! validate_topic_data_guid(cpdata, hash, ex)) {
+  if (! validate_topic_data_guid(cpdata, hash, remote_data.participant_guid, ex)) {
     return Failure;
   }
 

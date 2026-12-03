@@ -643,7 +643,14 @@ RtpsUdpDataLink::associated(const GUID_t& local_id, const GUID_t& remote_id,
   const GuidConverter conv(local_id);
 
   if (!local_reliable) {
-    if (conv.isReader()) {
+#if OPENDDS_CONFIG_SECURITY
+    // Stateless messages have their own sequencing, and a spoofed writerSN
+    // must not make later ones from the same writer look old.
+    const bool filter_by_seq = local_id.entityId != RTPS::ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER;
+#else
+    const bool filter_by_seq = true;
+#endif
+    if (conv.isReader() && filter_by_seq) {
       ACE_GUARD_RETURN(ACE_Thread_Mutex, g, readers_lock_, true);
       WriterToSeqReadersMap::iterator i = writer_to_seq_best_effort_readers_.find(remote_id);
       if (i == writer_to_seq_best_effort_readers_.end()) {

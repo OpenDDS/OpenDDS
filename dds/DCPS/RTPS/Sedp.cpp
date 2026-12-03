@@ -4341,6 +4341,22 @@ static bool decode_parameter_list(
   return true;
 }
 
+#if OPENDDS_CONFIG_SECURITY
+// Secure discovery data may only describe the participant that sent it.
+static bool from_owner(const DCPS::ReceivedDataSample& sample, const GUID_t& guid)
+{
+  if (DCPS::equal_guid_prefixes(sample.header_.publication_id_, guid)) {
+    return true;
+  }
+  if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp from_owner: "
+               "dropping data for %C from %C\n",
+               DCPS::LogGuid(guid).c_str(), DCPS::LogGuid(sample.header_.publication_id_).c_str()));
+  }
+  return false;
+}
+#endif
+
 void
 Sedp::Reader::data_received(const DCPS::ReceivedDataSample& sample)
 {
@@ -4459,6 +4475,9 @@ Sedp::LivelinessReader::data_received_i(const DCPS::ReceivedDataSample& sample,
         ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp::LivelinessReader::data_received_i: "
                    "failed to deserialize PARTICIPANT_MESSAGE_SECURE_WRITER data\n"));
       }
+      return;
+    }
+    if (!from_owner(sample, data.participantGuid)) {
       return;
     }
     sedp_.received_participant_message_data_secure(id, data);
@@ -4592,6 +4611,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
+    if (!from_owner(sample, wdata_secure.data.writerProxy.remoteWriterGuid)) {
+      return;
+    }
 
     wdata_secure.have_ice_agent_info = false;
     ICE::AgentInfoMap ai_map;
@@ -4689,6 +4711,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
+    if (!from_owner(sample, rdata_secure.data.readerProxy.remoteReaderGuid)) {
+      return;
+    }
 
     rdata_secure.have_ice_agent_info = false;
     ICE::AgentInfoMap ai_map;
@@ -4740,6 +4765,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       return;
     }
     const GUID_t guid = make_part_guid(sample.header_.publication_id_);
+    if (!from_owner(sample, DCPS::make_part_guid(pdata.participantProxy.guidPrefix))) {
+      return;
+    }
     sedp_.spdp_.process_participant_ice(data, pdata, guid);
     sedp_.spdp_.handle_participant_data(id, pdata, DCPS::MonotonicTimePoint::now(), DCPS::SequenceNumber::ZERO(), DCPS::NetworkAddress(), true);
 

@@ -65,7 +65,7 @@ struct DiscoveredParticipant {
     , auth_state_(AUTH_STATE_HANDSHAKE)
     , handshake_state_(HANDSHAKE_STATE_BEGIN_HANDSHAKE_REQUEST)
     , is_requester_(false)
-    , auth_req_sequence_number_(0)
+    , reauth_retried_(false)
     , handshake_sequence_number_(0)
     , identity_handle_(DDS::HANDLE_NIL)
     , handshake_handle_(DDS::HANDLE_NIL)
@@ -99,7 +99,7 @@ struct DiscoveredParticipant {
     , auth_state_(AUTH_STATE_HANDSHAKE)
     , handshake_state_(HANDSHAKE_STATE_BEGIN_HANDSHAKE_REQUEST)
     , is_requester_(false)
-    , auth_req_sequence_number_(0)
+    , reauth_retried_(false)
     , handshake_sequence_number_(0)
     , identity_handle_(DDS::HANDLE_NIL)
     , handshake_handle_(DDS::HANDLE_NIL)
@@ -185,7 +185,7 @@ struct DiscoveredParticipant {
   AuthState auth_state_;
   HandshakeState handshake_state_;
   bool is_requester_;
-  CORBA::LongLong auth_req_sequence_number_;
+  bool reauth_retried_;
   CORBA::LongLong handshake_sequence_number_;
 
   DDS::Security::IdentityToken identity_token_;

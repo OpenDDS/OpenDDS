@@ -463,6 +463,7 @@ private:
                                            DiscoveredParticipant& dp,
                                            const DDS::Security::ParticipantStatelessMessage& msg);
   DCPS::MonotonicTimePoint schedule_handshake_resend(const DCPS::TimeDuration& time, const DCPS::GUID_t& guid);
+  bool validate_remote_access(DiscoveredParticipant& dp, DDS::Security::PermissionsHandle& permissions_handle);
   bool match_authenticated(const DCPS::GUID_t& guid, DiscoveredParticipantIter& iter);
   DDS::Security::ValidationResult_t pre_check_auth(const DiscoveredParticipantIter& iter,
                                                    DDS::Security::SecurityException& se);
@@ -697,6 +698,7 @@ private:
                  const ICE::AgentInfo& agent_info);
   void stop_ice(DCPS::WeakRcHandle<ICE::Endpoint> endpoint, DCPS::GUID_t remote, BuiltinEndpointSet_t avail,
                 DDS::Security::ExtendedBuiltinEndpointSet_t extended_avail);
+  void stop_participant_ice(DiscoveredParticipantIter iter);
 
   void purge_handshake_deadlines(DiscoveredParticipantIter iter);
   TimeQueue handshake_deadlines_;

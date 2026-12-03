@@ -1090,6 +1090,8 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
     return false;
   }
 
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, guard, handle_mutex_, false);
+
   ACPermsMap::iterator ac_iter = local_ac_perms_.find(handle);
 
   if (ac_iter == local_ac_perms_.end()) {
