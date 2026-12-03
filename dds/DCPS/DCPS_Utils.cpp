@@ -117,36 +117,49 @@ is_wildcard(const char *str)
 namespace {
   // Follows ACE::wild_match: a class starts at an unescaped '[', its first
   // character (after an optional '!') is literal, and it ends at the next ']'.
-  bool has_unclosed_class(const char* p)
+  const char* find_unclosed_class(const char* p)
   {
     while (*p) {
       if (*p == '\\') {
         if (!*++p) {
-          return false;
+          return 0;
         }
       } else if (*p == '[') {
+        const char* const open = p;
         if (*++p == '!') {
           ++p;
         }
         if (!*p) {
-          return true;
+          return open;
         }
         p = std::strchr(p + 1, ']');
         if (!p) {
-          return true;
+          return open;
         }
       }
       ++p;
     }
-    return false;
+    return 0;
   }
 }
 
 bool
 wild_match(const char* str, const char* pattern)
 {
-  // ACE reads past the end of an unclosed class.
-  return ACE::wild_match(str, pattern, true, pattern && !has_unclosed_class(pattern));
+  const char* open = pattern ? find_unclosed_class(pattern) : 0;
+  if (!open) {
+    return ACE::wild_match(str, pattern, true, true);
+  }
+  // ACE reads past the end of an unclosed class, so escape its '['
+  OPENDDS_STRING escaped;
+  while (open) {
+    escaped.append(pattern, open - pattern);
+    escaped += "\\[";
+    pattern = open + 1;
+    open = find_unclosed_class(pattern);
+  }
+  escaped += pattern;
+  return ACE::wild_match(str, escaped.c_str(), true, true);
 }
 
 class PartitionName {

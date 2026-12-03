@@ -147,6 +147,7 @@ bool testEval() {
     static const char* filters_fail[] = {"name LIKE 'ZZ%'",
                                          "name LIKE '[A]%'",
                                          "name LIKE '[!x%'",
+                                         "name LIKE 'A\\dam'",
                                          "durability.kind = 'TRANSIENT_DURABILITY_QOS'",
                                          "durability_service.history_depth < %0",
                                          "durability_service.service_cleanup_delay.sec = 0 AND durability_service.service_cleanup_delay.nanosec BETWEEN 3 AND 5",
