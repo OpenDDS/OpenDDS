@@ -90,7 +90,7 @@ struct SimpleTC: TransportClient {
 
 struct SimpleDataReader: SimpleTC, TransportReceiveListener {
   explicit SimpleDataReader(const GUID_t& sub_id)
-    : SimpleTC(sub_id), have_frag_(false) {
+    : SimpleTC(sub_id), have_frag_(false), fragment_error_(false) {
 
       // The reference count is explicited incremented to avoid been explcitly deleted
       // via the RcHandle<TransportClient> because the object is always been created
@@ -110,9 +110,11 @@ struct SimpleDataReader: SimpleTC, TransportReceiveListener {
       if (sample.header_.message_length_ != 3 * 1024
           || sample.data_length() != 3 * 1024) {
         ACE_ERROR((LM_ERROR, "ERROR: unexpected reassembled sample length\n"));
+        fragment_error_ = true;
       }
       if (have_frag_) {
         ACE_ERROR((LM_ERROR, "ERROR: duplicate delivery from DATA_FRAG\n"));
+        fragment_error_ = true;
       }
       have_frag_ = true;
     }
@@ -125,6 +127,7 @@ struct SimpleDataReader: SimpleTC, TransportReceiveListener {
 
   DisjointSequence recvd_;
   bool have_frag_;
+  bool fragment_error_;
 };
 
 class DDS_TEST
@@ -941,7 +944,7 @@ bool run_test()
   sdr2.disassociate(writer1);
   sdw2.transport_stop();
   sdr2.transport_stop();
-  return true;
+  return sdr2.have_frag_ && !sdr2.fragment_error_;
 }
 
 int ACE_TMAIN(int /*argc*/, ACE_TCHAR* /*argv*/[])
