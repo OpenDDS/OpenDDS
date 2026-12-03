@@ -654,7 +654,7 @@ private:
     OPENDDS_STRING get_instance_name(const DCPS::GUID_t& id) const
     {
       const DCPS::GUID_t participant = make_id(id, ENTITYID_PARTICIPANT);
-      return OPENDDS_STRING("dds.builtin.TOS.") +
+      return OPENDDS_STRING(TYPE_LOOKUP_INSTANCE_NAME_PREFIX) +
         DCPS::to_hex_dds_string(&participant.guidPrefix[0], sizeof(DCPS::GuidPrefix_t)) +
         DCPS::to_hex_dds_string(&participant.entityId.entityKey[0], sizeof(DCPS::EntityKey_t)) +
         DCPS::to_dds_string(participant.entityId.entityKind, true);
@@ -945,9 +945,7 @@ private:
   public:
     TypeLookupRequestReader(const DCPS::GUID_t& sub_id, Sedp& sedp)
       : Reader(sub_id, sedp)
-    {
-      instance_name_ = get_instance_name(sub_id);
-    }
+    {}
 
     virtual ~TypeLookupRequestReader();
 
@@ -962,7 +960,7 @@ private:
     RequestResult process_type_lookup_request(DCPS::Serializer& ser,
       XTypes::TypeLookup_Reply& type_lookup_reply);
 
-    bool is_for_this_participant(const char* instance_name) const;
+    bool has_any_type(const XTypes::TypeIdentifierSeq& type_ids) const;
 
     bool process_get_types_request(const XTypes::TypeLookup_Request& type_lookup_request,
       XTypes::TypeLookup_Reply& type_lookup_reply);
@@ -973,7 +971,6 @@ private:
     void gen_continuation_point(XTypes::OctetSeq32& cont_point) const;
 
     // The instance name of the local participant
-    OPENDDS_STRING instance_name_;
   };
 
   typedef DCPS::RcHandle<TypeLookupRequestReader> TypeLookupRequestReader_rch;

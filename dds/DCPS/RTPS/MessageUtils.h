@@ -132,6 +132,20 @@ DCPS::TimeDuration rtps_duration_to_time_duration(const Duration_t& rtps_duratio
 OpenDDS_Rtps_Export
 bool bitmapNonEmpty(const SequenceNumberSet& snSet);
 
+/// TypeLookup instance names (XTypes 1.3 7.6.3.3.4) are this followed by a GUID in hex
+const char TYPE_LOOKUP_INSTANCE_NAME_PREFIX[] = "dds.builtin.TOS.";
+
+enum TypeLookupInstanceMatch {
+  TYPE_LOOKUP_INSTANCE_OTHER, ///< Not for this participant
+  TYPE_LOOKUP_INSTANCE_THIS, ///< Names this participant's GUID prefix
+  TYPE_LOOKUP_INSTANCE_ANY ///< Names the unknown (all-zero) GUID
+};
+
+/// Only the GUID prefix is compared, since implementations differ in what follows it.
+OpenDDS_Rtps_Export
+TypeLookupInstanceMatch match_type_lookup_instance_name(const char* instance_name,
+                                                        const DCPS::GuidPrefix_t& prefix);
+
 inline DCPS::SequenceNumber to_opendds_seqnum(const RTPS::SequenceNumber_t& rtps_seqnum)
 {
   DCPS::SequenceNumber opendds_seqnum;
