@@ -31,8 +31,8 @@ OpenDDS_Dcps_Export
 bool
 is_wildcard(const char *str);
 
-/// ACE::wild_match with character classes, except that they are disabled
-/// for a pattern with a '[' that has no closing ']'.
+/// ACE::wild_match with character classes, except that a '[' with no
+/// closing ']' is a plain character.
 OpenDDS_Dcps_Export
 bool
 wild_match(const char* str, const char* pattern);

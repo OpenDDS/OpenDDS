@@ -30,9 +30,20 @@ TEST(dds_DCPS_DCPS_Utils, wild_match_unclosed_class)
   EXPECT_FALSE(wild_match("b", "[a-c"));
   EXPECT_FALSE(wild_match("secret", "[s*"));
   EXPECT_TRUE(wild_match("[secret", "[s*"));
+  EXPECT_TRUE(wild_match("[a-c", "[a-c"));
+  EXPECT_FALSE(wild_match("x", "[!]"));
+  EXPECT_TRUE(wild_match("[!]", "[!]"));
+  EXPECT_TRUE(wild_match("][", "]["));
+  EXPECT_TRUE(wild_match("[a[b", "[a[b"));
+  // Other classes in the pattern still work.
   EXPECT_TRUE(wild_match("b[a", "[ab]\\[a"));
-  EXPECT_FALSE(wild_match("b", "[ab]["));
-  EXPECT_TRUE(wild_match("[ab][", "[ab]["));
+  EXPECT_TRUE(wild_match("b[", "[ab]["));
+  EXPECT_FALSE(wild_match("[ab][", "[ab]["));
+  EXPECT_TRUE(wild_match("ax[", "[ab]x["));
+  EXPECT_TRUE(wild_match("p1[", "p[0-9]["));
+  EXPECT_FALSE(wild_match("px[", "p[0-9]["));
+  EXPECT_TRUE(wild_match("[", "[[]"));
+  EXPECT_FALSE(wild_match("a", "a\\"));
 }
 
 TEST(dds_DCPS_DCPS_Utils, matching_partitions_unclosed_class)
