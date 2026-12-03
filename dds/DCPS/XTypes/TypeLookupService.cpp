@@ -307,6 +307,84 @@ void TypeLookupService::update_type_identifier_map(const TypeIdentifierPairSeq& 
   }
 }
 
+namespace {
+  typedef OPENDDS_VECTOR(TypeIdentifier) TypeIdentifierVec;
+  typedef OPENDDS_MAP(TypeIdentifier, const TypeIdentifier*) PendingMap;
+
+  struct Visit {
+    PendingMap::const_iterator pair;
+    TypeIdentifierVec deps;
+    size_t next;
+  };
+
+  // Hashed complete identifiers in ti, including a plain collection's element and key
+  void add_complete_deps(const TypeIdentifier& ti, TypeIdentifierVec& deps)
+  {
+    switch (ti.kind()) {
+    case TI_PLAIN_SEQUENCE_SMALL:
+      add_complete_deps(*ti.seq_sdefn().element_identifier, deps);
+      break;
+    case TI_PLAIN_SEQUENCE_LARGE:
+      add_complete_deps(*ti.seq_ldefn().element_identifier, deps);
+      break;
+    case TI_PLAIN_ARRAY_SMALL:
+      add_complete_deps(*ti.array_sdefn().element_identifier, deps);
+      break;
+    case TI_PLAIN_ARRAY_LARGE:
+      add_complete_deps(*ti.array_ldefn().element_identifier, deps);
+      break;
+    case TI_PLAIN_MAP_SMALL:
+      add_complete_deps(*ti.map_sdefn().element_identifier, deps);
+      add_complete_deps(*ti.map_sdefn().key_identifier, deps);
+      break;
+    case TI_PLAIN_MAP_LARGE:
+      add_complete_deps(*ti.map_ldefn().element_identifier, deps);
+      add_complete_deps(*ti.map_ldefn().key_identifier, deps);
+      break;
+    case EK_COMPLETE:
+      deps.push_back(ti);
+      break;
+    }
+  }
+
+  // The identifiers complete_to_minimal_type_object looks up for cto
+  void complete_deps(const CompleteTypeObject& cto, TypeIdentifierVec& deps)
+  {
+    switch (cto.kind) {
+    case TK_STRUCTURE:
+      add_complete_deps(cto.struct_type.header.base_type, deps);
+      for (CORBA::ULong i = 0; i < cto.struct_type.member_seq.length(); ++i) {
+        add_complete_deps(cto.struct_type.member_seq[i].common.member_type_id, deps);
+      }
+      break;
+    case TK_UNION:
+      add_complete_deps(cto.union_type.discriminator.common.type_id, deps);
+      for (CORBA::ULong i = 0; i < cto.union_type.member_seq.length(); ++i) {
+        add_complete_deps(cto.union_type.member_seq[i].common.type_id, deps);
+      }
+      break;
+    case TK_ANNOTATION:
+      for (CORBA::ULong i = 0; i < cto.annotation_type.member_seq.length(); ++i) {
+        add_complete_deps(cto.annotation_type.member_seq[i].common.member_type_id, deps);
+      }
+      break;
+    case TK_ALIAS:
+      add_complete_deps(cto.alias_type.body.common.related_type, deps);
+      break;
+    case TK_SEQUENCE:
+      add_complete_deps(cto.sequence_type.element.common.type, deps);
+      break;
+    case TK_ARRAY:
+      add_complete_deps(cto.array_type.element.common.type, deps);
+      break;
+    case TK_MAP:
+      add_complete_deps(cto.map_type.key.common.type, deps);
+      add_complete_deps(cto.map_type.element.common.type, deps);
+      break;
+    }
+  }
+}
+
 void TypeLookupService::add_remote_type_identifier_map(const TypeIdentifierPairSeq& tid_pairs)
 {
   const bool validate = TheServiceParticipant->validate_type_objects();
@@ -314,7 +392,7 @@ void TypeLookupService::add_remote_type_identifier_map(const TypeIdentifierPairS
     TheServiceParticipant->type_object_encoding() != DCPS::Service_Participant::Encoding_Normal;
 
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
-  OPENDDS_VECTOR(const TypeIdentifierPair*) pending;
+  PendingMap pending;
   for (ACE_CDR::ULong i = 0; i < tid_pairs.length(); ++i) {
     const TypeIdentifierPair& pair = tid_pairs[i];
     if (complete_to_minimal_ti_map_.count(pair.type_identifier1)) {
@@ -323,29 +401,48 @@ void TypeLookupService::add_remote_type_identifier_map(const TypeIdentifierPairS
     if (!validate) {
       complete_to_minimal_ti_map_.insert(std::make_pair(pair.type_identifier1, pair.type_identifier2));
     } else if (pair.type_identifier1.kind() == EK_COMPLETE && pair.type_identifier2.kind() == EK_MINIMAL) {
-      pending.push_back(&pair);
+      pending.insert(std::make_pair(pair.type_identifier1, &pair.type_identifier2));
     }
   }
 
   // Accept a pair only if converting the cached complete TypeObject gives the minimal TypeIdentifier.
-  // Dependencies may be converted on a later pass.
-  for (bool progress = true; progress && !pending.empty();) {
-    progress = false;
-    for (size_t i = 0; i < pending.size();) {
-      const TypeIdentifierPair& pair = *pending[i];
-      const TypeObject& cto = get_type_object_i(pair.type_identifier1);
-      TypeObject mto;
-      if (cto.kind != EK_COMPLETE) {
-        pending.erase(pending.begin() + i);
-      } else if (complete_to_minimal_type_object_i(cto, mto)) {
-        if (hash_matches(pair.type_identifier2, mto, old_format)) {
-          complete_to_minimal_ti_map_.insert(std::make_pair(pair.type_identifier1, pair.type_identifier2));
-          progress = true;
+  // Each pending dependency is tried first, without recursion, so each pair is tried once.
+  OPENDDS_SET(TypeIdentifier) visited;
+  for (PendingMap::const_iterator root = pending.begin(); root != pending.end(); ++root) {
+    if (!visited.insert(root->first).second) {
+      continue;
+    }
+    OPENDDS_VECTOR(Visit) stack(1);
+    stack.back().pair = root;
+    stack.back().next = 0;
+    const TypeObject& root_to = get_type_object_i(root->first);
+    if (root_to.kind == EK_COMPLETE) {
+      complete_deps(root_to.complete, stack.back().deps);
+    }
+    while (!stack.empty()) {
+      Visit& top = stack.back();
+      if (top.next < top.deps.size()) {
+        const PendingMap::const_iterator dep = pending.find(top.deps[top.next++]);
+        if (dep != pending.end() && visited.insert(dep->first).second) {
+          Visit visit;
+          visit.pair = dep;
+          visit.next = 0;
+          const TypeObject& dep_to = get_type_object_i(dep->first);
+          if (dep_to.kind == EK_COMPLETE) {
+            complete_deps(dep_to.complete, visit.deps);
+          }
+          stack.push_back(visit);
         }
-        pending.erase(pending.begin() + i);
-      } else {
-        ++i;
+        continue;
       }
+      // A dependency in a cycle or that failed isn't mapped, so this conversion fails too
+      const TypeObject& cto = get_type_object_i(top.pair->first);
+      TypeObject mto;
+      if (cto.kind == EK_COMPLETE && complete_to_minimal_type_object_i(cto, mto) &&
+          hash_matches(*top.pair->second, mto, old_format)) {
+        complete_to_minimal_ti_map_.insert(std::make_pair(top.pair->first, *top.pair->second));
+      }
+      stack.pop_back();
     }
   }
 }

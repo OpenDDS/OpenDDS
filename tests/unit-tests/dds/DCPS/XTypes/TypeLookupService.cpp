@@ -7,6 +7,7 @@
 
 #include <dds/DCPS/XTypes/TypeLookupService.h>
 #include <dds/DCPS/debug.h>
+#include <dds/DCPS/SafetyProfileStreams.h>
 #ifndef OPENDDS_SAFETY_PROFILE
 #  include <DynamicDataXcdrReadImplTypeSupportImpl.h>
 #  include <dds/DCPS/Service_Participant.h>
@@ -15,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <vector>
 
 using namespace OpenDDS;
 using namespace OpenDDS::XTypes;
@@ -293,6 +295,70 @@ TEST(dds_DCPS_XTypes_TypeLookupService, RemoteTypeIdentifierMap)
   tls.add_remote_type_identifier_map(pairs);
   EXPECT_TRUE(tls.get_minimal_type_identifier(complete.type_identifier, result));
   EXPECT_EQ(minimal.type_identifier, result);
+}
+
+namespace {
+  TypeObject chain_struct(int i, const TypeIdentifier& member_type)
+  {
+    CompleteStructType st;
+    st.struct_flags = IS_FINAL;
+    st.header.base_type = TypeIdentifier(TK_NONE);
+    st.header.detail.type_name = ("S" + DCPS::to_dds_string(i)).c_str();
+    CompleteStructMember m;
+    m.common.member_id = 0;
+    m.common.member_flags = 0;
+    m.common.member_type_id = member_type;
+    m.detail.name = "m";
+    st.member_seq.append(m);
+    return TypeObject(CompleteTypeObject(st));
+  }
+}
+
+TEST(dds_DCPS_XTypes_TypeLookupService, RemoteTypeIdentifierMapChain)
+{
+  const ValidateTypeObjects validate(true);
+
+  // S_i has a member of type S_{i+1}, and the pairs are sent with dependents first.
+  // Converting each pair once keeps this linear; retrying the list was quadratic.
+  const int n = 5000;
+  std::vector<TypeIdentifier> complete(n), minimal(n);
+  TypeIdentifierTypeObjectPairSeq types;
+  types.length(n);
+  TypeLookupService helper;
+  for (int i = n - 1; i >= 0; --i) {
+    const TypeObject cto = chain_struct(i, i == n - 1 ? TypeIdentifier(TK_INT32) : complete[i + 1]);
+    complete[i] = makeTypeIdentifier(cto);
+    TypeObject mto;
+    ASSERT_TRUE(helper.complete_to_minimal_type_object(cto, mto));
+    minimal[i] = makeTypeIdentifier(mto);
+    TypeIdentifierPairSeq one;
+    one.append(TypeIdentifierPair(complete[i], minimal[i]));
+    helper.update_type_identifier_map(one);
+    types[i] = TypeIdentifierTypeObjectPair(complete[i], cto);
+  }
+
+  TypeLookupService tls;
+  tls.add_type_objects_to_cache(types);
+  TypeIdentifierPairSeq pairs;
+  for (int i = 0; i < n; ++i) {
+    pairs.append(TypeIdentifierPair(complete[i], minimal[i]));
+  }
+  pairs[n - 2].type_identifier2.equivalence_hash()[0] ^= 1;
+  tls.add_remote_type_identifier_map(pairs);
+
+  // Everything that depends on the wrong pair is rejected
+  TypeIdentifier result;
+  EXPECT_TRUE(tls.get_minimal_type_identifier(complete[n - 1], result));
+  for (int i = 0; i < n - 1; ++i) {
+    EXPECT_FALSE(tls.get_minimal_type_identifier(complete[i], result));
+  }
+
+  pairs[n - 2].type_identifier2 = minimal[n - 2];
+  tls.add_remote_type_identifier_map(pairs);
+  for (int i = 0; i < n; ++i) {
+    EXPECT_TRUE(tls.get_minimal_type_identifier(complete[i], result));
+    EXPECT_EQ(minimal[i], result);
+  }
 }
 
 #endif // OPENDDS_SAFETY_PROFILE
