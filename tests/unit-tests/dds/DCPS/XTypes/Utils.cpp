@@ -971,12 +971,12 @@ namespace {
     type->insert_dynamic_member(member);
   }
 
-  DDS::DynamicType_var node_type(TypeLookupService& tls)
+  DDS::DynamicType_var node_type(TypeLookupService& tls, const GUID_t& guid = GUID_UNKNOWN)
   {
     const TypeIdentifier& ti = getCompleteTypeIdentifier<DynamicDataImpl_Node_xtag>();
     const TypeMap& type_map = getCompleteTypeMap<DynamicDataImpl_Node_xtag>();
     tls.add(type_map.begin(), type_map.end());
-    return tls.type_identifier_to_dynamic(ti, GUID_UNKNOWN);
+    return tls.type_identifier_to_dynamic(ti, guid);
   }
 }
 
@@ -1041,12 +1041,19 @@ TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Depth)
   const unsigned prev_max = Serializer::max_nesting_depth();
   Serializer::max_nesting_depth(3);
 
-  // Structs nested by value: 3 levels pass, 4 fail
+  // Structs nested by value: 3 levels pass, 4 fail. Primitives and aliases aren't levels.
+  DDS::DynamicType_var int32 = make_type(TK_INT32, "Int32");
   DynamicTypeImpl* const inner = make_type(TK_STRUCTURE, "Inner");
   DDS::DynamicType_var inner_var = inner;
+  add_member(inner, int32);
+  DynamicTypeImpl* const alias = make_type(TK_ALIAS, "InnerAlias");
+  DDS::DynamicType_var alias_var = alias;
+  DDS::TypeDescriptor_var alias_td;
+  alias->get_descriptor(alias_td);
+  alias_td->base_type(inner);
   DynamicTypeImpl* const middle = make_type(TK_STRUCTURE, "Middle");
   DDS::DynamicType_var middle_var = middle;
-  add_member(middle, inner);
+  add_member(middle, alias);
   DynamicTypeImpl* const outer = make_type(TK_STRUCTURE, "Outer");
   DDS::DynamicType_var outer_var = outer;
   add_member(outer, middle);
@@ -1055,13 +1062,28 @@ TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Depth)
   DDS::DynamicType_var top_var = top;
   add_member(top, outer);
   EXPECT_FALSE(dynamic_type_is_valid(top));
+  inner->clear();
+  alias_td->base_type(0);
+  middle->clear();
+  outer->clear();
+  top->clear();
 
-  // Building a DynamicType is also limited
+  // Building a remote DynamicType counts every type reference, including through
+  // sequences. Node is 1 level by value, but its sequence is 3 references deep.
   Serializer::max_nesting_depth(2);
   {
     TypeLookupService tls;
-    const DDS::DynamicType_var node = node_type(tls);
-    EXPECT_FALSE(dynamic_type_is_valid(node));
+    GUID_t remote = GUID_UNKNOWN;
+    remote.guidPrefix[0] = 1;
+    EXPECT_FALSE(dynamic_type_is_valid(node_type(tls, remote)));
+    EXPECT_TRUE(dynamic_type_is_valid(node_type(tls)));
+  }
+  Serializer::max_nesting_depth(3);
+  {
+    TypeLookupService tls;
+    GUID_t remote = GUID_UNKNOWN;
+    remote.guidPrefix[0] = 1;
+    EXPECT_TRUE(dynamic_type_is_valid(node_type(tls, remote)));
   }
 
   Serializer::max_nesting_depth(prev_max);
