@@ -1213,9 +1213,7 @@ void
 RtpsUdpReceiveStrategy::remove_fragments(const SequenceRange& range,
                                          const GUID_t& pub_id)
 {
-  for (SequenceNumber sn = range.first; sn <= range.second; ++sn) {
-    reassembly_.data_unavailable(sn, pub_id);
-  }
+  reassembly_.data_unavailable(range, pub_id);
 }
 
 void
@@ -1229,22 +1227,24 @@ RtpsUdpReceiveStrategy::has_fragments(const SequenceRange& range,
                                       const GUID_t& pub_id,
                                       FragmentInfo* frag_info)
 {
-  for (SequenceNumber sn = range.first; sn <= range.second; ++sn) {
+  const OPENDDS_VECTOR(SequenceNumber) seqs = reassembly_.frag_seqs(range, pub_id);
+  for (size_t s = 0; s < seqs.size(); ++s) {
+    const SequenceNumber& sn = seqs[s];
     ACE_UINT32 total_frags = 0;
     if (reassembly_.has_frags(sn, pub_id, total_frags)) {
       if (frag_info) {
         if (total_frags > 256) {
+          // Request at most 8 NACK_FRAGs (2048 fragments) per sample at a time.
+          static const CORBA::ULong max_words = 64;
           static const CORBA::Long empty_buffer[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-          OPENDDS_VECTOR(CORBA::Long) buffer(total_frags + 31 / 32, 0);
+          OPENDDS_VECTOR(CORBA::Long) buffer(std::min(total_frags / 32 + 1, max_words), 0);
           ACE_UINT32 numBits = 0;
-          size_t idx = 0;
           const ACE_UINT32 base = reassembly_.get_gaps(sn, pub_id, &buffer[0], static_cast<CORBA::ULong>(buffer.size()), numBits);
-          const CORBA::ULong end = base + numBits;
-          for (CORBA::ULong i = base; i <= end; i += 256) {
-            const CORBA::ULong remain = end - i;
-            const CORBA::ULong len = std::min(remain, static_cast<CORBA::ULong>(256));
+          for (CORBA::ULong offset = 0; offset < numBits; offset += 256) {
+            const CORBA::ULong len = std::min(numBits - offset, static_cast<CORBA::ULong>(256));
             const CORBA::ULong len32 = (len + 31) / 32;
             const CORBA::ULong len8 = len32 * 4;
+            const size_t idx = offset / 32;
             if (std::memcmp(&buffer[idx], &empty_buffer[0], len8) != 0) {
               std::pair<SequenceNumber, RTPS::FragmentNumberSet> p;
               p.first = sn;
@@ -1252,11 +1252,10 @@ RtpsUdpReceiveStrategy::has_fragments(const SequenceRange& range,
               frag_info->push_back(p);
               RTPS::FragmentNumberSet& missing_frags = frag_info->back().second;
               missing_frags.numBits = len;
-              missing_frags.bitmapBase.value = i;
+              missing_frags.bitmapBase.value = base + offset;
               missing_frags.bitmap.length(len32);
               std::memcpy(missing_frags.bitmap.get_buffer(), &buffer[idx], len8);
             }
-            idx += 8;
           }
         } else {
           std::pair<SequenceNumber, RTPS::FragmentNumberSet> p;

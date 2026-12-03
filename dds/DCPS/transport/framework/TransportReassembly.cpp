@@ -12,6 +12,8 @@
 #include "dds/DCPS/GuidConverter.h"
 #include "dds/DCPS/DisjointSequence.h"
 
+#include <algorithm>
+
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -74,7 +76,7 @@ TransportReassembly::get_gaps(const SequenceNumber& seq, const GUID_t& pub_id,
                               CORBA::ULong& numBits) const
 {
   ACE_Guard<ACE_Thread_Mutex> guard(mutex_);
-  // length is number of (allocated) words in bitmap, max of 8
+  // length is number of (allocated) words in bitmap, max of 64
   // numBits is number of valid bits in the bitmap, <= length * 32, to account for partial words
   if (length == 0) {
     return 0;
@@ -295,6 +297,55 @@ TransportReassembly::data_unavailable(const SequenceNumber& dataSampleSeq,
       ACE_DEBUG((LM_DEBUG, "(%P|%t) TransportReassembly::data_unavailable: "
                   "removed leaving %B fragments\n", fragments_.size()));
   }
+}
+
+void
+TransportReassembly::data_unavailable(const SequenceRange& range, const GUID_t& pub_id)
+{
+  ACE_Guard<ACE_Thread_Mutex> guard(mutex_);
+  const OPENDDS_VECTOR(SequenceNumber) seqs = frag_seqs_i(range, pub_id);
+  for (size_t i = 0; i < seqs.size(); ++i) {
+    fragments_.erase(FragKey(pub_id, seqs[i]));
+  }
+  if (!seqs.empty() && (Transport_debug_level > 5 || transport_debug.log_fragment_storage)) {
+    ACE_DEBUG((LM_DEBUG, "(%P|%t) TransportReassembly::data_unavailable: "
+               "removed %B leaving %B fragments\n", seqs.size(), fragments_.size()));
+  }
+}
+
+OPENDDS_VECTOR(SequenceNumber)
+TransportReassembly::frag_seqs(const SequenceRange& range, const GUID_t& pub_id) const
+{
+  ACE_Guard<ACE_Thread_Mutex> guard(mutex_);
+  return frag_seqs_i(range, pub_id);
+}
+
+OPENDDS_VECTOR(SequenceNumber)
+TransportReassembly::frag_seqs_i(const SequenceRange& range, const GUID_t& pub_id) const
+{
+  OPENDDS_VECTOR(SequenceNumber) seqs;
+  if (range.second < range.first) {
+    return seqs;
+  }
+  // Bound the work by what is stored, not by the (peer-supplied) range.
+  const ACE_UINT64 span = ACE_UINT64(range.second.getValue()) - ACE_UINT64(range.first.getValue());
+  if (span < fragments_.size()) {
+    for (ACE_UINT64 i = 0; i <= span; ++i) {
+      const SequenceNumber seq(range.first.getValue() + SequenceNumber::Value(i));
+      if (fragments_.count(FragKey(pub_id, seq))) {
+        seqs.push_back(seq);
+      }
+    }
+  } else {
+    for (FragInfoMap::const_iterator it = fragments_.begin(); it != fragments_.end(); ++it) {
+      const SequenceNumber& seq = it->first.data_sample_seq_;
+      if (it->first.publication_ == pub_id && range.first <= seq && seq <= range.second) {
+        seqs.push_back(seq);
+      }
+    }
+    std::sort(seqs.begin(), seqs.end());
+  }
+  return seqs;
 }
 
 void TransportReassembly::check_expirations(const MonotonicTimePoint& now)
