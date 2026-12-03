@@ -781,8 +781,6 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, TryConstructTrimSerializedBackingStore)
   EXPECT_TRUE(wrapped->equals(expected));
 }
 
-#endif
-
 TEST(dds_DCPS_XTypes_DynamicDataJson, NestingDepthLimit)
 {
   DDS::DynamicType_var type = load_type("XmlTypeProviderTest::Sample");
@@ -801,3 +799,5 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, NestingDepthLimit)
   const std::string deep = std::string(depth, '[') + std::string(depth, ']');
   EXPECT_EQ(DDS::RETCODE_BAD_PARAMETER, OpenDDS::XTypes::dynamic_data_from_json(data, deep.c_str()));
 }
+
+#endif
