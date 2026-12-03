@@ -179,8 +179,7 @@ void DynamicTypeImpl::insert_dynamic_member(DDS::DynamicTypeMember_ptr dtm)
   if (d->id() != MEMBER_ID_INVALID) {
     members_by_id_.insert(std::make_pair(d->id(), DDS::DynamicTypeMember::_duplicate(dtm)));
   }
-  const CORBA::String_var name = d->name();
-  members_by_name_.insert(std::make_pair(name.in(), DDS::DynamicTypeMember::_duplicate(dtm)));
+  members_by_name_.insert(std::make_pair(d->name(), DDS::DynamicTypeMember::_duplicate(dtm)));
 }
 
 void DynamicTypeImpl::clear()

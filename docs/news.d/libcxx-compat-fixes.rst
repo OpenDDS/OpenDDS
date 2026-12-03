@@ -2,5 +2,5 @@
 
 .. news-start-section: Fixes
 - Fixed ``DynamicType`` member lookups by name failing when built with libc++.
-  libc++ ordered the members by address because it doesn't use TAO's ``std::less`` specialization for ``TAO::String_Manager``.
+  libc++ looked up map keys with ``std::less<>``, which compared ``TAO::String_Manager`` member names by pointer instead of using TAO's ``std::less`` specialization.
 .. news-end-section

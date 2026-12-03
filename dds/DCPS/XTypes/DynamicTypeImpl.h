@@ -96,8 +96,8 @@ public:
     return preset_type_info_set_ ? &preset_type_info_ : 0;
   }
 
-  // Not DDS::DynamicTypeMembersByName: libc++ orders a map keyed by TAO::String_Manager
-  // by address, since it ignores TAO's std::less specialization
+  // Not DDS::DynamicTypeMembersByName: libc++ looks up std::map keys with std::less<>,
+  // which can't find TAO's global operator< and compares String_Manager by pointer
   typedef OPENDDS_MAP(DCPS::String, DDS::DynamicTypeMember_var) DynamicTypeMembersByName;
 #if OPENDDS_CONFIG_IDL_MAP
   typedef DDS::DynamicTypeMembersById DynamicTypeMembersById;
