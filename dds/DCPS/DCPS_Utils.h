@@ -31,6 +31,12 @@ OpenDDS_Dcps_Export
 bool
 is_wildcard(const char *str);
 
+/// ACE::wild_match with character classes, except that they are disabled
+/// for a pattern with a '[' that has no closing ']'.
+OpenDDS_Dcps_Export
+bool
+wild_match(const char* str, const char* pattern);
+
 /// Increments the count of occurrences of the incompatible policy
 ///  for the status
 OpenDDS_Dcps_Export
