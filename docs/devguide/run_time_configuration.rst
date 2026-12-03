@@ -116,6 +116,12 @@ In this case, the ``MY_DISCOVERY`` instance of ``RTPS_DISCOVERY`` will have a ``
 
        :sec:`Customization`
 
+   * - :ref:`run_time_configuration--security-plugin-options`
+
+     - :sec:`security_plugin`
+
+       :sec:`security`
+
    * - Other
 
      - :sec:`ice`
@@ -549,12 +555,13 @@ For example:
       ``$file`` uses a transport configuration that includes all transport instances defined in the configuration file.
 
   .. prop:: DCPSGlobalSecurityConfig=<name>
-    :default: The built-in security plugin configuration.
+    :default: Empty
 
-    Selects a :sec:`security` section as the process-wide security plugin
-    configuration. OpenDDS Security must be enabled at build time and with
-    :prop:`DCPSSecurity`. All Domain Participants created by the process use
-    this configuration.
+    When :prop:`DCPSSecurity` is enabled in a security-enabled build, factory
+    initialization loads the plugins selected by the named :sec:`security` section
+    and makes that configuration the process-wide default for Domain Participants.
+    This replaces any default the application set with ``TheSecurityRegistry->default_config(...)``
+    before creating the factory. OpenDDS warns and ignores this setting when security is disabled.
 
   .. prop:: DCPSInfoRepo=<objref>
     :default: ``file://repo.ior``
@@ -2490,8 +2497,13 @@ the C++ interfaces from ``DdsSecurityCore.idl``. The loader class is an
 ``ACE_Service_Object`` whose ``init`` method registers a
 ``SecurityPluginInst`` with ``TheSecurityRegistry``. The plugin name in the
 two sections below must match the name passed to ``register_plugin``.
-The configuration file is trusted input: it selects native code that is loaded
-into the process. Plugin and loader names must be C identifiers. Library values
+Build plugins against the same OpenDDS version and build configuration as the application.
+The plugin interfaces do not provide a stable ABI across builds.
+
+Treat all configuration sources as trusted input. Configuration files, ``OPENDDS_*``
+environment variables, ``-OpenDDS*`` and ``-DCPS*`` command-line arguments, and
+configuration APIs can select native code to load into the process.
+Plugin and loader names must be C identifiers. Library values
 may contain letters, digits, ``_``, ``-``, ``.``, ``+``, directory separators,
 and a Windows drive separator after the leading drive letter, but no whitespace
 or service-directive metacharacters.
@@ -2512,8 +2524,10 @@ or service-directive metacharacters.
 
 .. sec:: security/<config_name>
 
-  Configuration names are case-sensitive, including the value supplied to
-  :prop:`[common]DCPSGlobalSecurityConfig`.
+  Factory initialization applies this section only when :prop:`[common]DCPSGlobalSecurityConfig`
+  selects its case-sensitive name and security is enabled. Declaring a section alone
+  leaves the default configuration in place and does not load its plugins.
+  Applications can also request a configuration explicitly with ``TheSecurityRegistry->create_config(name)``.
 
   .. prop:: AuthConfig=<plugin_name>
     :default: ``BuiltIn``
@@ -2536,12 +2550,10 @@ or service-directive metacharacters.
 
     Plugin providing OpenDDS's security Utility interface.
 
-  Other entries in this section are exposed as properties on the resulting
-  ``SecurityConfig``. OpenDDS's configuration store canonicalizes their names:
-  names are upper-case and punctuation is converted to underscores. Therefore,
-  these entries are not suitable for plugin properties whose API requires an
-  exact, punctuation-sensitive name such as ``dds.sec.*``; set those properties
-  in the participant QoS instead.
+  Applications can read other entries through ``SecurityConfig::get_properties()``.
+  The configuration store converts names to uppercase and punctuation to underscores.
+  OpenDDS does not forward these entries to plugins. Supply plugin properties
+  such as ``dds.sec.*`` through participant QoS to preserve their exact names.
 
 For example, an external authentication implementation can be combined with
 the built-in access-control and cryptography implementations:
@@ -2562,8 +2574,9 @@ the built-in access-control and cryptography implementations:
     CryptoConfig=BuiltIn
     UtilityConfig=BuiltIn
 
-Static builds can use the same ``[security]`` section, but the application
-must explicitly link and initialize each selected plugin.
+For static builds, link each selected plugin into the application and register it
+before calling ``TheParticipantFactoryWithArgs`` or otherwise obtaining the participant factory.
+Factory initialization can then select the registered plugins through the same ``[security]`` section.
 
 .. _run_time_configuration--transport-instance-options:
 

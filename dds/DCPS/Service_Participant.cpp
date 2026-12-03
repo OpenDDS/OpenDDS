@@ -823,6 +823,8 @@ int Service_Participant::parse_args(int& argc, ACE_TCHAR* argv[])
     }
   }
 
+  const String global_security_config = config_store_->get(COMMON_DCPS_GLOBAL_SECURITY_CONFIG,
+                                                           COMMON_DCPS_GLOBAL_SECURITY_CONFIG_default);
 #if OPENDDS_CONFIG_SECURITY
   status = TheSecurityRegistry->load_security_configuration();
   if (status != 0) {
@@ -835,9 +837,13 @@ int Service_Participant::parse_args(int& argc, ACE_TCHAR* argv[])
     return -1;
   }
 
-  const String global_security_config = config_store_->get(COMMON_DCPS_GLOBAL_SECURITY_CONFIG,
-                                                           COMMON_DCPS_GLOBAL_SECURITY_CONFIG_default);
-  if (!global_security_config.empty()) {
+  if (!global_security_config.empty() && !get_security()) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Service_Participant::parse_args: "
+                 "ignoring DCPSGlobalSecurityConfig=%C because DCPSSecurity is disabled.\n",
+                 global_security_config.c_str()));
+    }
+  } else if (!global_security_config.empty()) {
     Security::SecurityConfig_rch config = TheSecurityRegistry->create_config(global_security_config);
     if (!config) {
       if (log_level >= LogLevel::Error) {
@@ -849,6 +855,12 @@ int Service_Participant::parse_args(int& argc, ACE_TCHAR* argv[])
       return -1;
     }
     TheSecurityRegistry->default_config(config);
+  }
+#else
+  if (!global_security_config.empty() && log_level >= LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Service_Participant::parse_args: "
+               "ignoring DCPSGlobalSecurityConfig=%C in a build without security.\n",
+               global_security_config.c_str()));
   }
 #endif
 

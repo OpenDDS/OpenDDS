@@ -130,7 +130,7 @@ private:
   /// Dynamically load the library for the supplied security plugin type.
   bool load_security_plugin_lib(const OPENDDS_STRING& security_plugin_type);
 
-  int load_security_plugin_directives();
+  static int load_security_plugin_directives(LibDirectiveMap& directives);
 
   bool find_config(const OPENDDS_STRING& name, SecurityConfig_rch& config);
   bool add_config(const OPENDDS_STRING& name, SecurityConfig_rch& config);

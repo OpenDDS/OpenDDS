@@ -33,6 +33,10 @@ namespace Security {
 
 namespace {
 
+const char builtin_directive[] =
+  "dynamic OpenDDS_Security Service_Object * "
+  "OpenDDS_Security:_make_BuiltInPluginLoader()";
+
 bool is_identifier(const DCPS::String& value)
 {
   const ACE_TString tvalue = ACE_TEXT_CHAR_TO_TCHAR(value.c_str());
@@ -158,9 +162,7 @@ SecurityRegistry::close()
 SecurityRegistry::SecurityRegistry()
 {
   DBG_ENTRY_LVL("SecurityRegistry", "SecurityRegistry", 6);
-  lib_directive_map_[DEFAULT_PLUGIN_NAME] =
-    "dynamic OpenDDS_Security Service_Object * "
-    "OpenDDS_Security:_make_BuiltInPluginLoader()";
+  lib_directive_map_[DEFAULT_PLUGIN_NAME] = builtin_directive;
 }
 
 void
@@ -204,21 +206,18 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
     return existing_config;
   }
 
-  // This is making an assumption that the entry map is only written
-  // to in single-threaded operation, and all acess from that point on
-  // is read-only
-  ConfigEntryMap::const_iterator iEntry = config_entries_.find(config_name);
-  if (iEntry == config_entries_.end()) {
-    ACE_ERROR((LM_ERROR,
-               ACE_TEXT("(%P|%t) SecurityRegistry::create_config: ")
-               ACE_TEXT("config=%C does not exist.\n"),
-               config_name.c_str()));
-    return SecurityConfig_rch();
+  SecurityConfigEntry_rch entry;
+  {
+    GuardType guard(lock_);
+    if (find(config_entries_, config_name, entry) != 0) {
+      ACE_ERROR((LM_ERROR,
+                 ACE_TEXT("(%P|%t) SecurityRegistry::create_config: ")
+                 ACE_TEXT("config=%C does not exist.\n"),
+                 config_name.c_str()));
+      return SecurityConfig_rch();
+    }
   }
 
-  // This will load any libraries that need to be loaded, and use the
-  // resulting plugin instance objects to create the concrete implementations
-  const SecurityConfigEntry_rch& entry = iEntry->second;
   SecurityPluginInst_rch auth_plugin_inst = get_plugin_inst(entry->get_auth_name());
   if (auth_plugin_inst.is_nil()) {
     ACE_ERROR((LM_ERROR,
@@ -397,38 +396,27 @@ SecurityRegistry::builtin_config(const SecurityConfig_rch& config)
 int
 SecurityRegistry::load_security_configuration()
 {
-  if (load_security_plugin_directives() != 0) {
+  LibDirectiveMap directives;
+  directives[DEFAULT_PLUGIN_NAME] = builtin_directive;
+  if (load_security_plugin_directives(directives) != 0) {
     return -1;
   }
 
+  ConfigEntryMap entries;
   const DCPS::ConfigStoreImpl::StringList keys =
     TheServiceParticipant->config_store()->get_section_names("SECURITY");
-
-  // Save the properties configured for each security entry
-  for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = keys.begin(), limit = keys.end();
-       pos != limit; ++pos) {
-    // Duplicate entry check
-    if (config_entries_.find(*pos) != config_entries_.end()) {
-      if (DCPS::log_level >= DCPS::LogLevel::Error) {
-        ACE_ERROR((LM_ERROR,
-                   "(%P|%t) SecurityRegistry::load_security_configuration: "
-                   "duplicate sections named [security/%C].\n",
-                   pos->c_str()));
-      }
-      return -1;
-    }
-
-    // Create the SecurityConfigEntry, which will be stored until
-    // actual plugin instances are needed for this configuration
-    SecurityConfigEntry_rch entry = DCPS::make_rch<SecurityConfigEntry>(*pos);
-    config_entries_[*pos] = entry;
+  for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = keys.begin(); pos != keys.end(); ++pos) {
+    entries[*pos] = DCPS::make_rch<SecurityConfigEntry>(*pos);
   }
 
+  GuardType guard(lock_);
+  config_entries_.swap(entries);
+  lib_directive_map_.swap(directives);
   return 0;
 }
 
 int
-SecurityRegistry::load_security_plugin_directives()
+SecurityRegistry::load_security_plugin_directives(LibDirectiveMap& directives)
 {
   const DCPS::ConfigStoreImpl::StringList keys =
     TheServiceParticipant->config_store()->get_section_names("SECURITY_PLUGIN");
@@ -466,7 +454,7 @@ SecurityRegistry::load_security_plugin_directives()
 
     DCPS::String directive = "dynamic " + *pos + " Service_Object * " +
       library + ":_make_" + loader + "()";
-    lib_directive_map_[*pos] = directive;
+    directives[*pos] = directive;
   }
   return 0;
 }
@@ -486,7 +474,14 @@ SecurityRegistry::load_security_plugin_lib(const OPENDDS_STRING& security_plugin
 
   ACE_TString directive = ACE_TEXT_CHAR_TO_TCHAR(lib_iter->second.c_str());
   guard.release();
-  return ACE_Service_Config::process_directive(directive.c_str()) == 0;
+  if (ACE_Service_Config::process_directive(directive.c_str()) != 0) {
+    ACE_ERROR((LM_ERROR,
+               ACE_TEXT("(%P|%t) SecurityRegistry::load_security_plugin_lib: ")
+               ACE_TEXT("could not load library or loader for directive '%s' ")
+               ACE_TEXT("(set ACE_DEBUG=1 for details).\n"), directive.c_str()));
+    return false;
+  }
+  return true;
 }
 
 bool
@@ -539,7 +534,11 @@ SecurityPluginInst_rch SecurityRegistry::get_plugin_inst(
     guard.acquire();
 
     // Try to find it again
-    find(registered_plugins_, plugin_name, plugin_inst);
+    if (find(registered_plugins_, plugin_name, plugin_inst) != 0) {
+      ACE_ERROR((LM_ERROR,
+                 "(%P|%t) SecurityRegistry::get_plugin_inst: "
+                 "library loaded but did not register plugin %C.\n", plugin_name.c_str()));
+    }
   }
 
   return plugin_inst;
