@@ -1814,16 +1814,16 @@ DomainParticipantImpl::enable()
   }
 
   if (qos_.entity_factory.autoenable_created_entities) {
-    // Enable copies, without the protectors, which the liveliness timers take
-    TopicMap topics;
     {
+      // Under topics_protector_, like create_new_topic, so delete_topic can't miss one
       ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, topics_protector_, DDS::RETCODE_ERROR);
-      topics = topics_;
-    }
-    for (TopicMap::iterator it = topics.begin(); it != topics.end(); ++it) {
-      it->second.pair_.svt_->enable();
+      for (TopicMap::iterator it = topics_.begin(); it != topics_.end(); ++it) {
+        it->second.pair_.svt_->enable();
+      }
     }
 
+    // Enable copies of the publishers and subscribers outside their protectors,
+    // which the liveliness timers take
     PublisherSet publishers;
     {
       ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, publishers_protector_, DDS::RETCODE_ERROR);

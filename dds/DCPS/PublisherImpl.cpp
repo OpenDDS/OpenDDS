@@ -903,6 +903,10 @@ PublisherImpl::enable()
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
 
+  if (this->is_enabled()) {
+    return DDS::RETCODE_OK;
+  }
+
   ACE_GUARD_RETURN(ACE_Thread_Mutex, enable_guard, enable_writers_lock_, DDS::RETCODE_ERROR);
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
@@ -1064,9 +1068,11 @@ PublisherImpl::liveliness_check_interval(DDS::LivelinessQosPolicyKind kind)
 bool
 PublisherImpl::participant_liveliness_activity_after(const MonotonicTimePoint& tv)
 {
-  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, pi_lock_, false);
-  for (DataWriterMap::const_iterator it = datawriter_map_.begin(); it != datawriter_map_.end(); ++it) {
-    if (it->second->participant_liveliness_activity_after(tv)) {
+  // Check a copy, since each check takes the writer's lock_, which its listeners hold
+  DataWriterVec writers;
+  get_writers(writers);
+  for (DataWriterVec::const_iterator it = writers.begin(); it != writers.end(); ++it) {
+    if ((*it)->participant_liveliness_activity_after(tv)) {
       return true;
     }
   }

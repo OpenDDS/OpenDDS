@@ -8,6 +8,7 @@
 #include <dds/DCPS/transport/rtps_udp/RtpsUdp.h>
 
 #include <ace/Arg_Shifter.h>
+#include <ace/Barrier.h>
 #include <ace/OS_NS_stdlib.h>
 #include <ace/OS_NS_unistd.h>
 #include <ace/Task.h>
@@ -76,13 +77,15 @@ DDS::DataWriter_ptr create_writer(DDS::Publisher_ptr publisher, DDS::Topic_ptr t
 
 class EnableThread : public ACE_Task_Base {
 public:
-  explicit EnableThread(DDS::Publisher_ptr publisher)
+  EnableThread(DDS::Publisher_ptr publisher, ACE_Barrier& barrier)
     : publisher_(DDS::Publisher::_duplicate(publisher))
+    , barrier_(barrier)
     , ret_(DDS::RETCODE_ERROR)
   {}
 
   int svc()
   {
+    barrier_.wait();
     ret_ = publisher_->enable();
     return 0;
   }
@@ -91,6 +94,7 @@ public:
 
 private:
   DDS::Publisher_var publisher_;
+  ACE_Barrier& barrier_;
   DDS::ReturnCode_t ret_;
 };
 
@@ -103,16 +107,22 @@ bool enable_writer_from_publisher(DDS::DomainParticipant_ptr participant, DDS::T
   if (!publisher) {
     return false;
   }
-  bool enabled;
+  bool enabled = true;
   {
-    DDS::DataWriter_var writer = create_writer(publisher, topic, DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS);
-    EnableThread enable_thread(publisher);
-    if (enable_thread.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0) {
+    for (int i = 0; i < 4 && enabled; ++i) {
+      DDS::DataWriter_var writer = create_writer(publisher, topic, DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS);
+      enabled = writer.in() != 0;
+    }
+    ACE_Barrier barrier(2);
+    EnableThread enable_thread1(publisher, barrier);
+    EnableThread enable_thread2(publisher, barrier);
+    if (enable_thread1.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0 ||
+        enable_thread2.activate(THR_NEW_LWP | THR_JOINABLE, 1) != 0) {
       return false;
     }
-    enabled = writer && publisher->enable() == DDS::RETCODE_OK;
-    enable_thread.wait();
-    enabled = enabled && enable_thread.ret() == DDS::RETCODE_OK;
+    enable_thread1.wait();
+    enable_thread2.wait();
+    enabled = enabled && enable_thread1.ret() == DDS::RETCODE_OK && enable_thread2.ret() == DDS::RETCODE_OK;
   }
   const bool deleted = publisher->delete_contained_entities() == DDS::RETCODE_OK &&
     participant->delete_publisher(publisher) == DDS::RETCODE_OK;
