@@ -9,13 +9,6 @@
 
 #include "dds/DCPS/DisjointSequence.h"
 
-#ifdef ACE_HAS_CPP11
-#include <chrono>
-#include <future>
-#include <memory>
-#include <thread>
-#endif
-
 using namespace OpenDDS::DCPS;
 
 TEST(dds_DCPS_DisjointSequence, maintest)
@@ -1142,36 +1135,18 @@ TEST(dds_DCPS_DisjointSequence, InsertBitmapLimitsNumBits)
   EXPECT_TRUE(sequence.empty());
 }
 
-namespace {
-  const SequenceNumber skip_high(ACE_INT64(1) + ACE_UINT32_MAX + 3);
-
-  // Skipping from the 0 bit at 4 past [5, skip_high] moves 2^32 + 2 bits,
-  // which truncated to 32 bits would move back to bit 2.
-  bool insert_before_large_range(DisjointSequence& sequence)
-  {
-    sequence.insert(SequenceRange(5, skip_high));
-    const ACE_CDR::Long bits[] = { ACE_CDR::Long(0xF0000000) }; // 1-4
-    return sequence.insert(1, 8, bits);
-  }
-}
-
 TEST(dds_DCPS_DisjointSequence, InsertBitmapSkipsPastLargeRange)
 {
-  // Leaked if the insert never returns
-  DisjointSequence* const sequence = new DisjointSequence;
-#ifdef ACE_HAS_CPP11
-  const std::shared_ptr<std::promise<bool> > done = std::make_shared<std::promise<bool> >();
-  std::future<bool> result = done->get_future();
-  std::thread([sequence, done]() { done->set_value(insert_before_large_range(*sequence)); }).detach();
-  ASSERT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(10)));
-  EXPECT_TRUE(result.get());
-#else
-  EXPECT_TRUE(insert_before_large_range(*sequence));
-#endif
-  EXPECT_FALSE(sequence->disjoint());
-  EXPECT_EQ(SequenceNumber(1), sequence->low());
-  EXPECT_EQ(skip_high, sequence->high());
-  delete sequence;
+  const SequenceNumber high(ACE_INT64(1) + ACE_UINT32_MAX + 3);
+  DisjointSequence sequence;
+  sequence.insert(SequenceRange(5, high));
+  // Skipping from the 0 bit at 4 past [5, high] moves 2^32 + 2 bits,
+  // which truncated to 32 bits would move back to bit 2.
+  const ACE_CDR::Long bits[] = { ACE_CDR::Long(0xF0000000) }; // 1-4
+  EXPECT_TRUE(sequence.insert(1, 8, bits));
+  EXPECT_FALSE(sequence.disjoint());
+  EXPECT_EQ(SequenceNumber(1), sequence.low());
+  EXPECT_EQ(high, sequence.high());
 }
 
 TEST(dds_DCPS_DisjointSequence, InsertBitmapRangeEndsAtWordBoundary)
