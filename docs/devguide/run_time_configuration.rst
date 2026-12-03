@@ -620,7 +620,8 @@ For example:
     :default: ``10000``
 
     The maximum number of ``TypeObject``\s received through the TypeLookup service that are cached for each remote participant.
-    A reply that would go over this is dropped.
+    The limit applies to each participant separately, so the total grows with the number of participants.
+    A reply that would go over this is dropped, so ``0`` caches nothing from peers.
     ``TypeObject``\s received from a participant are removed once every participant that sent them has been removed, unless the application got a ``DynamicType`` that uses them.
 
   .. prop:: DCPSMonitor=<boolean>
