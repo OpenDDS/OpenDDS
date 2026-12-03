@@ -619,7 +619,7 @@ public:
     : context_(context)
     , valid_(++context.depth <= DCPS::Serializer::max_nesting_depth())
   {
-    if (!valid_) {
+    if (!valid_ && DCPS::log_level >= DCPS::LogLevel::Error) {
       ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: dynamic_data_json: "
         "exceeded the maximum nesting depth of %u at %C\n",
         DCPS::Serializer::max_nesting_depth(), path.c_str()));

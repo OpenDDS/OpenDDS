@@ -783,6 +783,8 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, TryConstructTrimSerializedBackingStore)
 
 TEST(dds_DCPS_XTypes_DynamicDataJson, NestingDepthLimit)
 {
+  OpenDDS::DCPS::LogRestore log_restore;
+  OpenDDS::DCPS::log_level.set(OpenDDS::DCPS::LogLevel::None);
   DDS::DynamicType_var type = load_type("XmlTypeProviderTest::Sample");
   DDS::DynamicData_var data = DDS::DynamicDataFactory::get_instance()->create_data(type);
   ASSERT_TRUE(data);
