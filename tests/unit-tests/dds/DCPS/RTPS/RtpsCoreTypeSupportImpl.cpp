@@ -326,3 +326,56 @@ TEST(RtpsCoreTypeSupportImpl, Serializer_test_FragmentNumberSet_numBits)
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(4, 0xffffffe1), set));
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(4, 0xffffffff), set));
 }
+
+namespace {
+  // Deserializes a set whose bitmapBase is base_longs Longs, followed by numBits and 8 bitmap Longs.
+  template <typename Set>
+  bool extract_rtps_set_longs(ACE_CDR::ULong base_longs, ACE_CDR::ULong num_bits, Set& set)
+  {
+    const Encoding enc(Encoding::KIND_XCDR1);
+    ACE_Message_Block mb(64);
+    Serializer ser_w(&mb, enc);
+    for (ACE_CDR::ULong i = 0; i < base_longs; ++i) {
+      EXPECT_TRUE(ser_w << ACE_CDR::ULong(1));
+    }
+    EXPECT_TRUE(ser_w << num_bits);
+    for (int i = 0; i < 8; ++i) {
+      EXPECT_TRUE(ser_w << ACE_CDR::Long(-1));
+    }
+    Serializer ser_r(&mb, enc);
+    return ser_r >> set;
+  }
+
+  template <typename Set>
+  void check_rtps_set_num_bits(ACE_CDR::ULong base_longs)
+  {
+    static const ACE_CDR::ULong valid[] = {0, 1, 32, 33, 255, 256};
+    for (size_t i = 0; i < sizeof valid / sizeof valid[0]; ++i) {
+      Set set;
+      EXPECT_TRUE(extract_rtps_set_longs(base_longs, valid[i], set)) << valid[i];
+      EXPECT_EQ(valid[i], set.numBits);
+      EXPECT_EQ((valid[i] + 31) / 32, set.bitmap.length());
+    }
+
+    static const ACE_CDR::ULong invalid[] = {257, 288, 0xFFFFFFE0, 0xFFFFFFE1, 0xFFFFFFFF};
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; ++i) {
+      Set set;
+      EXPECT_FALSE(extract_rtps_set_longs(base_longs, invalid[i], set)) << invalid[i];
+
+      set.numBits = invalid[i];
+      ACE_Message_Block mb(64);
+      Serializer ser(&mb, Encoding(Encoding::KIND_XCDR1));
+      EXPECT_FALSE(ser << set) << invalid[i];
+    }
+  }
+}
+
+TEST(RtpsCoreTypeSupportImpl, SequenceNumberSet_numBits)
+{
+  check_rtps_set_num_bits<SequenceNumberSet>(2);
+}
+
+TEST(RtpsCoreTypeSupportImpl, FragmentNumberSet_numBits)
+{
+  check_rtps_set_num_bits<FragmentNumberSet>(1);
+}

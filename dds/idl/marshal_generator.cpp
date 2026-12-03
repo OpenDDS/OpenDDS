@@ -2355,6 +2355,9 @@ namespace {
       insertion.addArg("stru", "const " + cxx + "&");
       insertion.endArgs();
       be_global->impl_ <<
+        "  if (stru.numBits > 256) {\n"
+        "    return false;\n"
+        "  }\n"
         "  if ((strm << stru.bitmapBase) && (strm << stru.numBits)) {\n"
         "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
         "    if (stru.bitmap.length() < M) {\n"

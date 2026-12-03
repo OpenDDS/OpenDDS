@@ -9,6 +9,13 @@
 
 #include "dds/DCPS/DisjointSequence.h"
 
+#ifdef ACE_HAS_CPP11
+#include <chrono>
+#include <future>
+#include <memory>
+#include <thread>
+#endif
+
 using namespace OpenDDS::DCPS;
 
 TEST(dds_DCPS_DisjointSequence, maintest)
@@ -1124,4 +1131,84 @@ TEST(dds_DCPS_DisjointSequence, OrderedRanges_add_overflow)
     r.add(129, 255);
     EXPECT_TRUE(r.has(0, 255));
   }
+}
+
+TEST(dds_DCPS_DisjointSequence, InsertBitmapLimitsNumBits)
+{
+  DisjointSequence sequence;
+  // Only the first 256 bits (8 Longs) may be read.
+  const ACE_CDR::Long bits[] = { 0, 0, 0, 0, 0, 0, 0, 0, -1 };
+  EXPECT_FALSE(sequence.insert(1, 288, bits));
+  EXPECT_TRUE(sequence.empty());
+}
+
+namespace {
+  const SequenceNumber skip_high(ACE_INT64(1) + ACE_UINT32_MAX + 3);
+
+  // Skipping from the 0 bit at 4 past [5, skip_high] moves 2^32 + 2 bits,
+  // which truncated to 32 bits would move back to bit 2.
+  bool insert_before_large_range(DisjointSequence& sequence)
+  {
+    sequence.insert(SequenceRange(5, skip_high));
+    const ACE_CDR::Long bits[] = { ACE_CDR::Long(0xF0000000) }; // 1-4
+    return sequence.insert(1, 8, bits);
+  }
+}
+
+TEST(dds_DCPS_DisjointSequence, InsertBitmapSkipsPastLargeRange)
+{
+  // Leaked if the insert never returns
+  DisjointSequence* const sequence = new DisjointSequence;
+#ifdef ACE_HAS_CPP11
+  const std::shared_ptr<std::promise<bool> > done = std::make_shared<std::promise<bool> >();
+  std::future<bool> result = done->get_future();
+  std::thread([sequence, done]() { done->set_value(insert_before_large_range(*sequence)); }).detach();
+  ASSERT_EQ(std::future_status::ready, result.wait_for(std::chrono::seconds(10)));
+  EXPECT_TRUE(result.get());
+#else
+  EXPECT_TRUE(insert_before_large_range(*sequence));
+#endif
+  EXPECT_FALSE(sequence->disjoint());
+  EXPECT_EQ(SequenceNumber(1), sequence->low());
+  EXPECT_EQ(skip_high, sequence->high());
+  delete sequence;
+}
+
+TEST(dds_DCPS_DisjointSequence, InsertBitmapRangeEndsAtWordBoundary)
+{
+  DisjointSequence sequence;
+  const ACE_CDR::Long bits[] = { 1, 0 }; // only bit 31
+  EXPECT_TRUE(sequence.insert(1, 64, bits));
+  EXPECT_EQ(SequenceNumber(32), sequence.low());
+  EXPECT_EQ(SequenceNumber(32), sequence.high());
+}
+
+TEST(dds_DCPS_DisjointSequence, InsertBitmapStopsAtMaxValue)
+{
+  const SequenceNumber::Value max = SequenceNumber::MAX_VALUE;
+
+  // 20 set bits starting at max - 9 followed by a 0 bit
+  DisjointSequence gap_end;
+  const ACE_CDR::Long gap_bits[] = { ACE_CDR::Long(0xFFFFF000) };
+  EXPECT_TRUE(gap_end.insert(SequenceNumber(max - 9), 32, gap_bits));
+  EXPECT_FALSE(gap_end.disjoint());
+  EXPECT_EQ(SequenceNumber(max - 9), gap_end.low());
+  EXPECT_EQ(SequenceNumber(max), gap_end.high());
+
+  // All bits set, so the range would end past max
+  DisjointSequence range_end;
+  const ACE_CDR::Long all_bits[] = { -1 };
+  EXPECT_TRUE(range_end.insert(SequenceNumber(max - 3), 32, all_bits));
+  EXPECT_EQ(SequenceNumber(max - 3), range_end.low());
+  EXPECT_EQ(SequenceNumber(max), range_end.high());
+
+  // Ranges ending at max merge with existing ranges below them
+  DisjointSequence merged;
+  EXPECT_TRUE(merged.insert(SequenceRange(SequenceNumber(max - 40), SequenceNumber(max - 4))));
+  EXPECT_TRUE(merged.insert(SequenceNumber(max - 3), 32, all_bits));
+  EXPECT_FALSE(merged.disjoint());
+  EXPECT_EQ(SequenceNumber(max - 40), merged.low());
+  EXPECT_EQ(SequenceNumber(max), merged.high());
+  EXPECT_FALSE(merged.insert(SequenceNumber(max - 3), 32, all_bits));
+  EXPECT_EQ(1u, merged.present_sequence_ranges().size());
 }
