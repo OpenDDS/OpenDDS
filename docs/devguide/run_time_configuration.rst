@@ -597,7 +597,7 @@ For example:
 
     The maximum depth of nested structs, unions, and collections read from a received sample, a ``TypeObject``, or JSON input for dynamic data.
     Content filter and query expressions are limited to the same number of parentheses and ``AND``, ``OR``, and ``NOT`` operators.
-    A ``DynamicType`` built from types received from a peer is also limited to this depth, counting types nested by value.
+    Building a ``DynamicType`` from types received from a peer is limited to this many levels of type references (through members, elements, aliases, and base types), and the type is rejected if its structs, unions, and arrays are nested by value deeper than this.
     Input that exceeds the limit is rejected, which prevents stack exhaustion from deeply nested or recursive data.
     The readers count levels slightly differently (for example, generated code doesn't count collections of primitives), so data right at the limit may be accepted by one and rejected by another.
     Increase it if an application uses deeper recursive data.

@@ -30,11 +30,15 @@ using DCPS::log_level;
 
 namespace {
   struct TypeNode {
-    TypeNode() : state(0), depth(0) {}
+    TypeNode() : base(0), state(0), level(0), depth(0) {}
     // Types this type contains by value
     OPENDDS_VECTOR(DDS::DynamicType_ptr) by_value;
+    // A struct's base type, whose members are at the same level as its own
+    DDS::DynamicType_ptr base;
     // 0: not visited, 1: on the stack, 2: done
     int state;
+    // 1 for structs, unions, and arrays, which the data readers count as a level
+    unsigned level;
     unsigned depth;
   };
   typedef OPENDDS_MAP(DDS::DynamicType_ptr, TypeNode) TypeGraph;
@@ -95,6 +99,7 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
       ok = add_edge(node, pending, td->base_type(), true);
       break;
     case TK_ARRAY:
+      node.level = 1;
       ok = add_edge(node, pending, td->element_type(), true);
       break;
     case TK_SEQUENCE:
@@ -105,10 +110,13 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
         add_edge(node, pending, td->element_type(), false);
       break;
     case TK_STRUCTURE:
-      ok = (!td->base_type() || add_edge(node, pending, td->base_type(), true)) &&
+      node.level = 1;
+      node.base = td->base_type();
+      ok = (!node.base || add_edge(node, pending, node.base, true)) &&
         add_member_edges(node, pending, current);
       break;
     case TK_UNION:
+      node.level = 1;
       ok = add_edge(node, pending, td->discriminator_type(), true) &&
         add_member_edges(node, pending, current);
       break;
@@ -142,9 +150,14 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
         }
         continue;
       }
-      unsigned depth = 1;
-      for (size_t i = 0; i < node->by_value.size(); ++i) {
-        depth = (std::max)(depth, graph[node->by_value[i]].depth + 1);
+      unsigned members = 0;
+      // The base type, if any, is the first by-value edge
+      for (size_t i = node->base ? 1 : 0; i < node->by_value.size(); ++i) {
+        members = (std::max)(members, graph[node->by_value[i]].depth);
+      }
+      unsigned depth = node->level + members;
+      if (node->base) {
+        depth = (std::max)(depth, graph[node->base].depth);
       }
       if (depth > max_depth) {
         return false;

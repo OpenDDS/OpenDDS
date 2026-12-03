@@ -898,13 +898,6 @@ DDS::DynamicType_ptr TypeLookupService::type_identifier_to_dynamic_i(const TypeI
                                                                      const DCPS::GUID_t& guid,
                                                                      unsigned depth)
 {
-  if (depth > DCPS::Serializer::max_nesting_depth()) {
-    if (DCPS::log_level >= DCPS::LogLevel::Warning) {
-      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: TypeLookupService::type_identifier_to_dynamic: "
-                 "type exceeds the maximum nesting depth of %u\n", DCPS::Serializer::max_nesting_depth()));
-    }
-    return 0;
-  }
   if (ti.kind() == TK_NONE) {
     if (DCPS::DCPS_debug_level >= 1) {
       ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) TypeLookupService::type_identifier_to_dynamic -")
@@ -917,19 +910,20 @@ DDS::DynamicType_ptr TypeLookupService::type_identifier_to_dynamic_i(const TypeI
   DDS::TypeDescriptor_var td = new TypeDescriptorImpl();
   {
     ACE_Guard<ACE_Thread_Mutex> guard(mutex_);
-    const GuidTypeMap::iterator guid_found = gt_map_.find(guid);
-    if (guid_found != gt_map_.end()) {
-      const DynamicTypeMap::const_iterator ti_found = guid_found->second.find(ti);
-      if (ti_found != guid_found->second.end()) {
-        return DDS::DynamicType::_duplicate(ti_found->second);
-      } else {
-        guid_found->second.insert(std::make_pair(ti, dt_var));
-      }
-    } else {
-      DynamicTypeMap dt_map;
-      dt_map.insert(std::make_pair(ti, dt_var));
-      gt_map_.insert(std::make_pair(guid, dt_map));
+    DynamicTypeMap& dt_map = gt_map_[guid];
+    const DynamicTypeMap::const_iterator ti_found = dt_map.find(ti);
+    if (ti_found != dt_map.end()) {
+      return DDS::DynamicType::_duplicate(ti_found->second);
     }
+    // Only remote types are limited. A type without a descriptor fails dynamic_type_is_valid.
+    if (guid != DCPS::GUID_UNKNOWN && depth > DCPS::Serializer::max_nesting_depth()) {
+      if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+        ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: TypeLookupService::type_identifier_to_dynamic: "
+                   "type exceeds the maximum nesting depth of %u\n", DCPS::Serializer::max_nesting_depth()));
+      }
+      return dt_var._retn();
+    }
+    dt_map.insert(std::make_pair(ti, dt_var));
   }
 
   switch (ti.kind()) {
