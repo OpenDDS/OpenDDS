@@ -21,7 +21,7 @@ struct SharedSummaryReportVisitor : public ReportVisitor
   // necessarily caused by the test (and so aren't counted as errors)
   struct WarningCounts {
     WarningCounts() : host_network_(0), host_network_unavailable_(0) {}
-    uint64_t host_network_; // nodes with non-zero host network error or drop counts
+    uint64_t host_network_; // nodes with non-zero host network errors or transmit drops
     uint64_t host_network_unavailable_; // nodes which couldn't collect host network counters
   };
 

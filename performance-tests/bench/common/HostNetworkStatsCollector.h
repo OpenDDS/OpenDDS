@@ -22,6 +22,9 @@ public:
   static const size_t counter_count;
   static const char* const available_property_name;
 
+  // Whether a non-zero change in the counter should be reported as a warning
+  static bool counts_as_warning(const std::string& counter_name);
+
   // Collect interface-level counters with platform-neutral meanings.  A
   // counter is omitted when the host platform doesn't expose an equivalent;
   // an unavailable counter must never be reported as zero.  Loopback
@@ -36,13 +39,15 @@ public:
   // Platform-specific snapshot of the current counters.
   static bool read_counters(InterfaceCounterMap& counters);
 
-  // Parser for the format of Linux's /proc/net/dev.
-  static bool parse_linux_net_dev(std::istream& input, InterfaceCounterMap& counters);
+  // Parser for the format of Linux's /proc/net/dev.  Interfaces are filtered
+  // using their entries in sysfs_net_root (normally /sys/class/net).
+  static bool parse_linux_net_dev(std::istream& input, const std::string& sysfs_net_root,
+                                  InterfaceCounterMap& counters);
 
-  // Sums per-interface changes.  Counters narrower than 64 bits are assumed
-  // to have wrapped at most once; a 64-bit counter that decreased was reset
-  // and that interface's value is skipped.  Interfaces missing from either
-  // snapshot are skipped.
+  // Sums per-interface changes.  A counter narrower than 64 bits that
+  // decreased by less than half its range wrapped once; any other decrease is
+  // a reset and that interface's value is skipped.  Interfaces missing from
+  // either snapshot are skipped.
   static CounterMap compute_deltas(const InterfaceCounterMap& before,
                                    const InterfaceCounterMap& after,
                                    unsigned counter_bits);

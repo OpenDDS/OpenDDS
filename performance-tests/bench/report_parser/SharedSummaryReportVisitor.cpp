@@ -17,6 +17,9 @@ void SharedSummaryReportVisitor::on_node_controller_report(const ReportVisitorCo
     ++untagged_warning_counts_.host_network_unavailable_;
   }
   for (size_t i = 0; i < HostNetworkStatsCollector::counter_count; ++i) {
+    if (!HostNetworkStatsCollector::counts_as_warning(HostNetworkStatsCollector::counter_names[i])) {
+      continue;
+    }
     ConstPropertyStatBlock counter(context.nc_report_->properties, HostNetworkStatsCollector::counter_names[i]);
     if (counter && counter.to_simple_stat_block().max_ > 0.0) {
       ++untagged_warning_counts_.host_network_;

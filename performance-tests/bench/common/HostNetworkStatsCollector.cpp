@@ -1,7 +1,9 @@
 #include "HostNetworkStatsCollector.h"
 
 #include <ace/config-all.h>
+#include <ace/OS_NS_sys_stat.h>
 
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -28,6 +30,31 @@ const unsigned platform_counter_bits = 32;
 const unsigned platform_counter_bits = 64;
 #endif
 
+// IFF_LOOPBACK from Linux's net/if.h, for parsing sysfs on any host
+const unsigned long linux_iff_loopback = 0x8;
+
+bool path_exists(const std::string& path)
+{
+  ACE_stat st;
+  return ACE_OS::lstat(path.c_str(), &st) == 0;
+}
+
+// Excludes loopback, bridges, bonds, and interfaces enslaved to either since
+// they repeat or aggregate other interfaces' traffic
+bool include_linux_interface(const std::string& sysfs_net_root, const std::string& name)
+{
+  const std::string dir = sysfs_net_root + "/" + name;
+  std::ifstream flags_file((dir + "/flags").c_str());
+  std::string flags_str;
+  if (!(flags_file >> flags_str)) {
+    return name != "lo";
+  }
+  if (std::strtoul(flags_str.c_str(), 0, 16) & linux_iff_loopback) {
+    return false;
+  }
+  return !path_exists(dir + "/bridge") && !path_exists(dir + "/bonding") && !path_exists(dir + "/master");
+}
+
 }
 
 const char* const HostNetworkStatsCollector::counter_names[] = {
@@ -41,6 +68,12 @@ const size_t HostNetworkStatsCollector::counter_count =
   sizeof counter_names / sizeof counter_names[0];
 
 const char* const HostNetworkStatsCollector::available_property_name = "host_network_stats_available";
+
+bool HostNetworkStatsCollector::counts_as_warning(const std::string& counter_name)
+{
+  // Linux counts harmless frames (e.g. unknown protocols) as receive drops
+  return counter_name != "network_receive_dropped";
+}
 
 HostNetworkStatsCollector::HostNetworkStatsCollector()
   : baseline_valid_(read_counters(baseline_))
@@ -72,16 +105,19 @@ HostNetworkStatsCollector::CounterMap HostNetworkStatsCollector::compute_deltas(
       if (counter_before == iface_before->second.end()) {
         continue;
       }
-      if (counter_bits >= 64 && counter_after.second < counter_before->second) {
+      const uint64_t delta = (counter_after.second - counter_before->second) & mask;
+      // A decrease too large to be a single wrap means the counter was reset
+      if (counter_after.second < counter_before->second && (counter_bits >= 64 || delta > mask / 2)) {
         continue;
       }
-      result[counter_after.first] += (counter_after.second - counter_before->second) & mask;
+      result[counter_after.first] += delta;
     }
   }
   return result;
 }
 
-bool HostNetworkStatsCollector::parse_linux_net_dev(std::istream& input, InterfaceCounterMap& counters)
+bool HostNetworkStatsCollector::parse_linux_net_dev(std::istream& input, const std::string& sysfs_net_root,
+  InterfaceCounterMap& counters)
 {
   bool parsed_any = false;
   std::string line;
@@ -104,7 +140,7 @@ bool HostNetworkStatsCollector::parse_linux_net_dev(std::istream& input, Interfa
     if (fields >> rx_bytes >> rx_packets >> rx_errors >> rx_dropped >> rx_fifo >> rx_frame
         >> rx_compressed >> rx_multicast >> tx_bytes >> tx_packets >> tx_errors >> tx_dropped) {
       parsed_any = true;
-      if (interface_name == "lo") {
+      if (!include_linux_interface(sysfs_net_root, interface_name)) {
         continue;
       }
       CounterMap& iface = counters[interface_name];
@@ -123,7 +159,7 @@ bool HostNetworkStatsCollector::read_counters(InterfaceCounterMap& counters)
 
 #if defined ACE_LINUX
   std::ifstream input("/proc/net/dev");
-  return input && parse_linux_net_dev(input, counters);
+  return input && parse_linux_net_dev(input, "/sys/class/net", counters);
 #elif defined ACE_WIN32
   PMIB_IF_TABLE2 table = 0;
   if (GetIfTable2(&table) != NO_ERROR) {

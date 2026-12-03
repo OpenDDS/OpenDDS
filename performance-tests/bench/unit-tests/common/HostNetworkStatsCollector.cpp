@@ -6,12 +6,17 @@
  */
 
 #include "HostNetworkStatsCollector.h"
+#include "util.h"
 
 #include <ace/config-all.h>
+#include <ace/OS_NS_sys_stat.h>
+#include <ace/OS_NS_unistd.h>
 
 #include <gtest/gtest.h>
 
+#include <fstream>
 #include <sstream>
+#include <vector>
 
 using Bench::HostNetworkStatsCollector;
 
@@ -23,6 +28,64 @@ const char* const net_dev_sample =
   "    lo: 1000 10 7 7 0 0 0 0 1000 10 7 7 0 0 0 0\n"
   "  eth0: 5000 50 1 2 0 0 0 3 6000 60 3 4 0 0 0 0\n"
   "docker0:7000 70 5 6 0 0 0 0 8000 80 7 8 0 0 0 0\n";
+
+const char* const no_sysfs = "no-such-sysfs-net-dir";
+
+// Fake /sys/class/net tree, removed on destruction
+class FakeSysfs {
+public:
+  FakeSysfs()
+    : root_(Bench::create_temp_dir("bench_fake_sysfs"))
+  {
+  }
+
+  ~FakeSysfs()
+  {
+    for (auto it = created_.rbegin(); it != created_.rend(); ++it) {
+      if (it->second) {
+        ACE_OS::rmdir(it->first.c_str());
+      } else {
+        ACE_OS::unlink(it->first.c_str());
+      }
+    }
+    if (!root_.empty()) {
+      ACE_OS::rmdir(root_.c_str());
+    }
+  }
+
+  const std::string& root() const { return root_; }
+
+  void add(const std::string& name, const std::string& flags,
+           const char* subdir = 0, bool has_master = false)
+  {
+    const std::string dir = Bench::join_path(root_, name);
+    mkdir(dir);
+    write(Bench::join_path(dir, "flags"), flags + "\n");
+    if (subdir) {
+      mkdir(Bench::join_path(dir, subdir));
+    }
+    if (has_master) {
+      write(Bench::join_path(dir, "master"), "");
+    }
+  }
+
+private:
+  void mkdir(const std::string& path)
+  {
+    ASSERT_EQ(ACE_OS::mkdir(path.c_str(), S_IRWXU), 0);
+    created_.push_back(std::make_pair(path, true));
+  }
+
+  void write(const std::string& path, const std::string& contents)
+  {
+    std::ofstream file(path.c_str());
+    file << contents;
+    created_.push_back(std::make_pair(path, false));
+  }
+
+  const std::string root_;
+  std::vector<std::pair<std::string, bool> > created_;
+};
 
 HostNetworkStatsCollector::CounterMap make_counters(uint64_t rx_err, uint64_t rx_drop, uint64_t tx_err, uint64_t tx_drop)
 {
@@ -40,7 +103,7 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev)
 {
   std::istringstream input(net_dev_sample);
   HostNetworkStatsCollector::InterfaceCounterMap counters;
-  ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, counters));
+  ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, no_sysfs, counters));
 
   ASSERT_EQ(counters.size(), 2u);
   EXPECT_EQ(counters.count("lo"), 0u);
@@ -52,7 +115,7 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev_only_loopback)
 {
   std::istringstream input("    lo: 1000 10 7 7 0 0 0 0 1000 10 7 7 0 0 0 0\n");
   HostNetworkStatsCollector::InterfaceCounterMap counters;
-  EXPECT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, counters));
+  EXPECT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, no_sysfs, counters));
   EXPECT_TRUE(counters.empty());
 }
 
@@ -60,8 +123,48 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev_garbage)
 {
   std::istringstream input("not the expected: format\n");
   HostNetworkStatsCollector::InterfaceCounterMap counters;
-  EXPECT_FALSE(HostNetworkStatsCollector::parse_linux_net_dev(input, counters));
+  EXPECT_FALSE(HostNetworkStatsCollector::parse_linux_net_dev(input, no_sysfs, counters));
   EXPECT_TRUE(counters.empty());
+}
+
+TEST(bench_host_network_stats_collector, parse_linux_net_dev_sysfs_filtering)
+{
+  FakeSysfs sysfs;
+  ASSERT_FALSE(sysfs.root().empty());
+  sysfs.add("lo", "0x9");
+  sysfs.add("lback", "0x49");
+  sysfs.add("eth0", "0x1003");
+  sysfs.add("br0", "0x1003", "bridge");
+  sysfs.add("bond0", "0x1403", "bonding");
+  sysfs.add("eth1", "0x1803", 0, true);
+  sysfs.add("veth0", "0x1003");
+  sysfs.add("veth1", "0x1003", 0, true);
+
+  std::istringstream input(
+    "    lo: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    " lback: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    "  eth0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    "   br0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    " bond0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    "  eth1: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    " veth0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    " veth1: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    "nosysfs: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n");
+  HostNetworkStatsCollector::InterfaceCounterMap counters;
+  ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, sysfs.root(), counters));
+
+  ASSERT_EQ(counters.size(), 3u);
+  EXPECT_EQ(counters.count("eth0"), 1u);
+  EXPECT_EQ(counters.count("veth0"), 1u);
+  EXPECT_EQ(counters.count("nosysfs"), 1u);
+}
+
+TEST(bench_host_network_stats_collector, counts_as_warning)
+{
+  EXPECT_FALSE(HostNetworkStatsCollector::counts_as_warning("network_receive_dropped"));
+  EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_receive_errors"));
+  EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_transmit_errors"));
+  EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_transmit_dropped"));
 }
 
 TEST(bench_host_network_stats_collector, compute_deltas_sums_interfaces)
@@ -104,6 +207,17 @@ TEST(bench_host_network_stats_collector, compute_deltas_32_bit_wrap)
   after["a"]["network_receive_errors"] = 3;
 
   EXPECT_EQ(HostNetworkStatsCollector::compute_deltas(before, after, 32).at("network_receive_errors"), 5u);
+}
+
+TEST(bench_host_network_stats_collector, compute_deltas_32_bit_reset)
+{
+  HostNetworkStatsCollector::InterfaceCounterMap before, after;
+  before["a"]["network_receive_errors"] = 1000;
+  before["b"]["network_receive_errors"] = 0xFFFFFFF0u;
+  after["a"]["network_receive_errors"] = 3; // reset, skipped
+  after["b"]["network_receive_errors"] = 0x10; // wrapped
+
+  EXPECT_EQ(HostNetworkStatsCollector::compute_deltas(before, after, 32).at("network_receive_errors"), 0x20u);
 }
 
 TEST(bench_host_network_stats_collector, compute_deltas_64_bit_reset)
