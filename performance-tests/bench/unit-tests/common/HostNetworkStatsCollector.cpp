@@ -153,8 +153,10 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev_sysfs_filtering)
   HostNetworkStatsCollector::InterfaceCounterMap counters;
   ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, sysfs.root(), counters));
 
-  ASSERT_EQ(counters.size(), 3u);
+  ASSERT_EQ(counters.size(), 5u);
   EXPECT_EQ(counters.count("eth0"), 1u);
+  EXPECT_EQ(counters.count("br0"), 1u);
+  EXPECT_EQ(counters.count("bond0"), 1u);
   EXPECT_EQ(counters.count("veth0"), 1u);
   EXPECT_EQ(counters.count("nosysfs"), 1u);
 }

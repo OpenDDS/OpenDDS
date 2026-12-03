@@ -39,8 +39,8 @@ bool path_exists(const std::string& path)
   return ACE_OS::lstat(path.c_str(), &st) == 0;
 }
 
-// Excludes loopback, bridges, bonds, and interfaces enslaved to either since
-// they repeat or aggregate other interfaces' traffic
+// Excludes loopback and interfaces attached to a bridge or bond, whose traffic
+// the bridge or bond also counts
 bool include_linux_interface(const std::string& sysfs_net_root, const std::string& name)
 {
   const std::string dir = sysfs_net_root + "/" + name;
@@ -52,7 +52,7 @@ bool include_linux_interface(const std::string& sysfs_net_root, const std::strin
   if (std::strtoul(flags_str.c_str(), 0, 16) & linux_iff_loopback) {
     return false;
   }
-  return !path_exists(dir + "/bridge") && !path_exists(dir + "/bonding") && !path_exists(dir + "/master");
+  return !path_exists(dir + "/master");
 }
 
 }
