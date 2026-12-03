@@ -98,4 +98,134 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load)
   EXPECT_EQ(action.validity, Permissions::Validity_t(1444870800, 1760490000));
 }
 
+namespace {
+  Permissions::Action partitions_action(const char* p1, const char* p2 = 0)
+  {
+    Permissions::Action action;
+    action.ps_type = Permissions::SUBSCRIBE;
+    if (p1) {
+      action.partitions.push_back(p1);
+    }
+    if (p2) {
+      action.partitions.push_back(p2);
+    }
+    return action;
+  }
+
+  bool matches(const Permissions::Action& action, Permissions::AllowDeny_t ad,
+               const char* n1, const char* n2 = 0)
+  {
+    DDS::StringSeq names;
+    names.length(n2 ? 2 : 1);
+    names[0] = n1;
+    if (n2) {
+      names[1] = n2;
+    }
+    return action.partitions_match(names, ad);
+  }
+
+  bool denies(const Permissions::Action& action, const char* n1, const char* n2 = 0)
+  {
+    return matches(action, Permissions::DENY, n1, n2);
+  }
+
+  bool allows(const Permissions::Action& action, const char* n1, const char* n2 = 0)
+  {
+    return matches(action, Permissions::ALLOW, n1, n2);
+  }
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_match_WildcardDeny)
+{
+  const Permissions::Action deny = partitions_action("secret");
+  EXPECT_TRUE(denies(deny, "secret"));
+  EXPECT_TRUE(denies(deny, "*"));
+  EXPECT_TRUE(denies(deny, "secre*"));
+  EXPECT_TRUE(denies(deny, "s?cret"));
+  EXPECT_TRUE(denies(deny, "*e*t"));
+  EXPECT_TRUE(denies(deny, "[s]ecret"));
+  EXPECT_TRUE(denies(deny, "[]s]ecret"));
+  EXPECT_TRUE(denies(deny, "[!]x]ecret"));
+  EXPECT_TRUE(denies(deny, "s?cre\\t"));
+  EXPECT_FALSE(denies(deny, "s?cret\\*"));
+  EXPECT_FALSE(denies(deny, "s*\\"));
+  EXPECT_TRUE(denies(deny, "foo", "*"));
+  // Classes are assumed to match any character.
+  EXPECT_TRUE(denies(deny, "[x]ecret"));
+  EXPECT_TRUE(denies(deny, "[s"));
+
+  EXPECT_FALSE(denies(deny, "foo"));
+  EXPECT_FALSE(denies(deny, "fo\\*"));
+  EXPECT_FALSE(denies(deny, "x*"));
+  EXPECT_FALSE(denies(deny, "secret?"));
+  EXPECT_FALSE(denies(deny, "?"));
+  EXPECT_FALSE(denies(deny, "[s]ecrets"));
+  EXPECT_FALSE(denies(deny, "foo", "x*"));
+
+  const Permissions::Action deny_pattern = partitions_action("sec*");
+  EXPECT_TRUE(denies(deny_pattern, "*cret"));
+  EXPECT_TRUE(denies(deny_pattern, "s*"));
+  EXPECT_TRUE(denies(deny_pattern, "?e?"));
+  EXPECT_FALSE(denies(deny_pattern, "x?"));
+  EXPECT_FALSE(denies(deny_pattern, "?x*"));
+
+  const Permissions::Action deny_class = partitions_action("sec[r]et");
+  EXPECT_TRUE(denies(deny_class, "s*"));
+  EXPECT_FALSE(denies(deny_class, "x*"));
+
+  const Permissions::Action deny_escape = partitions_action("sec\\*");
+  EXPECT_TRUE(denies(deny_escape, "sec?"));
+  EXPECT_FALSE(denies(deny_escape, "secr*"));
+  EXPECT_FALSE(denies(deny_escape, "x?"));
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_match_WildcardAllow)
+{
+  const Permissions::Action allow_any_char = partitions_action("?");
+  EXPECT_TRUE(allows(allow_any_char, "x"));
+  EXPECT_TRUE(allows(allow_any_char, "?"));
+  EXPECT_FALSE(allows(allow_any_char, "*"));
+
+  const Permissions::Action allow_fo_char = partitions_action("fo?");
+  EXPECT_TRUE(allows(allow_fo_char, "foo"));
+  EXPECT_TRUE(allows(allow_fo_char, "fo?"));
+  EXPECT_FALSE(allows(allow_fo_char, "fo*"));
+  EXPECT_FALSE(allows(allow_fo_char, "f?o"));
+
+  const Permissions::Action allow_all = partitions_action("*");
+  EXPECT_TRUE(allows(allow_all, "*"));
+  EXPECT_TRUE(allows(allow_all, "secre*"));
+  EXPECT_TRUE(allows(allow_all, "foo", "[ab]?"));
+
+  const Permissions::Action allow_fo = partitions_action("fo*");
+  EXPECT_TRUE(allows(allow_fo, "fo*"));
+  EXPECT_TRUE(allows(allow_fo, "foo*"));
+  EXPECT_TRUE(allows(allow_fo, "fo?"));
+  EXPECT_FALSE(allows(allow_fo, "f*"));
+  EXPECT_FALSE(allows(allow_fo, "*"));
+  EXPECT_FALSE(allows(allow_fo, "foo", "f*"));
+  EXPECT_FALSE(allows(partitions_action("f\\*"), "f*"));
+  EXPECT_TRUE(allows(partitions_action("**"), "*"));
+  EXPECT_TRUE(allows(partitions_action("fo**"), "foo*"));
+
+  // Coverage isn't combined across several patterns.
+  EXPECT_FALSE(allows(partitions_action("foa", "fob"), "fo[ab]"));
+  EXPECT_FALSE(allows(partitions_action("foo", "bar"), "*"));
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_match_WildcardDefault)
+{
+  // "*" also matches the default "" partition.
+  const Permissions::Action deny_default = partitions_action("");
+  EXPECT_TRUE(denies(deny_default, "*"));
+  EXPECT_TRUE(denies(deny_default, "**"));
+  EXPECT_FALSE(denies(deny_default, "?"));
+  EXPECT_FALSE(denies(deny_default, "x*"));
+  EXPECT_TRUE(denies(partitions_action(0), "?"));
+
+  EXPECT_FALSE(allows(partitions_action(0), "*"));
+  EXPECT_FALSE(allows(deny_default, "*"));
+  EXPECT_TRUE(allows(partitions_action("", "*"), "*"));
+}
+
 #endif

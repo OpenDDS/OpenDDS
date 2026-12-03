@@ -834,6 +834,9 @@ When no partition list is given for an "allow" PSR rule, the "empty string" part
 For "deny" PSR rules, the rule will apply if the associated DDS entity is using any of the partitions listed.
 When no partition list is given for a "deny" PSR rule, the wildcard expression "*" is used as the default value.
 Permissions are checked again when a Publisher or Subscriber changes its partition and when a discovered remote DataWriter or DataReader changes its QoS.
+A partition name with wildcards in an entity's QoS is checked as the set of names it matches.
+A "deny" rule applies if any of its partitions could match one of those names, treating character classes as matching any character.
+An "allow" rule needs a single listed partition that covers it: ``*``, the same name, or a prefix without wildcards or ``\`` followed by ``*`` (for example, ``fo*`` covers ``foo*``).
 
 .. _dds_security--data-tags:
 

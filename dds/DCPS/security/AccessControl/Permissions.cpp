@@ -8,6 +8,9 @@
 #include "XmlUtils.h"
 
 #include <dds/DCPS/security/AccessControlBuiltInImpl.h>
+#include <dds/DCPS/DCPS_Utils.h>
+
+#include <cstring>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
@@ -240,6 +243,102 @@ Permissions::Grant_rch Permissions::find_grant(const SSL::SubjectName& name) con
 
 namespace {
   typedef std::vector<std::string>::const_iterator vsiter_t;
+
+  struct GlobToken {
+    bool literal;
+    char ch; // the literal character, or one of '*', '?', '['
+  };
+
+  // Split a pattern into tokens as ACE::wild_match reads it, failing closed: an unclosed class becomes '*'.
+  void glob_tokens(const char* pattern, std::vector<GlobToken>& tokens)
+  {
+    for (const char* p = pattern; *p; ++p) {
+      GlobToken token = {true, *p};
+      if (*p == '\\' && p[1]) {
+        token.ch = *++p;
+      } else if (*p == '[') {
+        const char* end = p + 1;
+        if (*end == '!') {
+          ++end;
+        }
+        if (*end) {
+          ++end; // ']' is a member in the first position
+        }
+        end = std::strchr(end, ']');
+        token.literal = false;
+        if (!end) {
+          token.ch = '*';
+          tokens.push_back(token);
+          return;
+        }
+        p = end;
+      } else if (*p == '*' || *p == '?') {
+        token.literal = false;
+      }
+      tokens.push_back(token);
+    }
+  }
+
+  bool is_star(const std::vector<GlobToken>& tokens, size_t i)
+  {
+    return i < tokens.size() && !tokens[i].literal && tokens[i].ch == '*';
+  }
+
+  void visit_state(std::vector<bool>& seen, std::vector<size_t>& todo, size_t state)
+  {
+    if (!seen[state]) {
+      seen[state] = true;
+      todo.push_back(state);
+    }
+  }
+
+  // True if some string could match both patterns. Exact for '*' and '?';
+  // a class is assumed to match any character, so this may report false overlaps.
+  bool globs_overlap(const char* a, const char* b)
+  {
+    std::vector<GlobToken> x, y;
+    glob_tokens(a, x);
+    glob_tokens(b, y);
+    const size_t width = y.size() + 1;
+    std::vector<bool> seen((x.size() + 1) * width);
+    std::vector<size_t> todo;
+    visit_state(seen, todo, 0);
+    while (!todo.empty()) {
+      const size_t i = todo.back() / width, j = todo.back() % width;
+      todo.pop_back();
+      if (i == x.size() && j == y.size()) {
+        return true;
+      }
+      const bool x_star = is_star(x, i), y_star = is_star(y, j);
+      if (x_star) {
+        visit_state(seen, todo, (i + 1) * width + j);
+      }
+      if (y_star) {
+        visit_state(seen, todo, i * width + j + 1);
+      }
+      // Both consume one character; '*' stays in place.
+      if (i < x.size() && j < y.size() &&
+          (!x[i].literal || !y[j].literal || x[i].ch == y[j].ch)) {
+        visit_state(seen, todo, (x_star ? i : i + 1) * width + (y_star ? j : j + 1));
+      }
+    }
+    return false;
+  }
+
+  // True if every string matching pattern also matches allowed: they are identical,
+  // or allowed is a prefix without special characters followed by one or more '*'.
+  bool glob_covers(const std::string& allowed, const char* pattern)
+  {
+    if (allowed == pattern) {
+      return true;
+    }
+    const size_t last = allowed.find_last_not_of('*');
+    const size_t len = last == std::string::npos ? 0 : last + 1;
+    if (len == allowed.size()) {
+      return false;
+    }
+    return allowed.find_first_of("\\*?[") == len && std::strncmp(allowed.c_str(), pattern, len) == 0;
+  }
 }
 
 bool Permissions::Action::topic_matches(const char* topic) const
@@ -267,10 +366,18 @@ bool Permissions::Action::partitions_match(const DDS::StringSeq& entity_partitio
   const unsigned int n_names = n_entity_names ? n_entity_names : 1;
   for (unsigned int i = 0; i < n_names; ++i) {
     const char* const name = n_entity_names ? entity_partitions[i].in() : "";
+    // DCPS matching expands a wildcard name, so allow it only if one pattern covers it
+    // and deny it if it could overlap any pattern.
+    const bool wildcard = DCPS::is_wildcard(name);
     bool found = partitions.empty() && !*name;
     for (vsiter_t perm_it = partitions.begin(); !found && perm_it != partitions.end(); ++perm_it) {
-      if (AccessControlBuiltInImpl::pattern_match(name, perm_it->c_str())) {
-        found = true;
+      const char* const perm = perm_it->c_str();
+      if (!wildcard) {
+        found = AccessControlBuiltInImpl::pattern_match(name, perm);
+      } else if (allow_or_deny == ALLOW) {
+        found = glob_covers(*perm_it, name);
+      } else {
+        found = AccessControlBuiltInImpl::pattern_match(name, perm) || globs_overlap(name, perm);
       }
     }
     if (allow_or_deny == ALLOW && !found) {

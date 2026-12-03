@@ -903,6 +903,119 @@ TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_Defau
     DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
   EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Square",
     DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+
+  // Allowing only the default partition doesn't cover "*".
+  partition.name[0] = "*";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+namespace {
+  const char perm_wildcards_file[] =
+    "../security/permissions/permissions_test_participant_01_Partitions_Wildcards_signed.p7s";
+
+  DDS::PartitionQosPolicy partitions(const char* n1, const char* n2 = 0)
+  {
+    DDS::PartitionQosPolicy partition;
+    partition.name.length(n2 ? 2 : 1);
+    partition.name[0] = n1;
+    if (n2) {
+      partition.name[1] = n2;
+    }
+    return partition;
+  }
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_Wildcards)
+{
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  Property_t perm;
+  perm.name = DDS::Security::Properties::AccessPermissions;
+  perm.value = (std::string("file:") + perm_wildcards_file).c_str();
+  perm.propagate = false;
+  add_or_replace_property(perm);
+
+  ::DDS::Security::SecurityException ex;
+  DDS::Security::AccessControl& ac = get_inst();
+  const ::DDS::Security::PermissionsHandle h =
+    ac.validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+  const DDS::DataReaderQos rqos = DDS::DataReaderQos();
+  const DDS::DataWriterQos wqos = DDS::DataWriterQos();
+  const DDS::Security::DataTags tags;
+
+  // Square is denied in "secret" and allowed in "*".
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("secret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("secre*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("s?cret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("[s]ecret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("foo", "*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datawriter(h, 0, "Square", wqos, partitions("*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("foo"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("x*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("fo\\*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datawriter(h, 0, "Square", wqos, partitions("x*"), tags, ex));
+
+  // Circle is allowed in "fo?", which doesn't cover "fo*".
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("foo"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("fo?"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("fo*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("*"), tags, ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_remote_Partitions_Wildcards)
+{
+  ::DDS::Security::AuthenticatedPeerCredentialToken remote_apc_token;
+  ::DDS::Security::PermissionsToken remote_perm_token;
+  ::DDS::Security::SecurityException ex;
+
+  remote_perm_token.class_id = Expected_Permissions_Token_Class_Id;
+  remote_perm_token.properties.length(1);
+  remote_perm_token.properties[0].name = "dds.perm.ca.sn";
+  remote_perm_token.properties[0].value = remote_subject_name;
+
+  const std::string id(get_file_contents(mock_1_cert_file));
+  const std::string pf(get_file_contents(perm_wildcards_file));
+
+  remote_apc_token.class_id = Expected_Permissions_Cred_Token_Class_Id;
+  remote_apc_token.binary_properties.length(2);
+  remote_apc_token.binary_properties[0].name = "c.id";
+  remote_apc_token.binary_properties[0].value.length(static_cast<CORBA::ULong>(id.size()));
+  memcpy(remote_apc_token.binary_properties[0].value.get_buffer(), id.c_str(), id.size());
+  remote_apc_token.binary_properties[0].propagate = true;
+  remote_apc_token.binary_properties[1].name = "c.perm";
+  remote_apc_token.binary_properties[1].value.length(static_cast<CORBA::ULong>(pf.size()));
+  memcpy(remote_apc_token.binary_properties[1].value.get_buffer(), pf.c_str(), pf.size());
+  remote_apc_token.binary_properties[1].propagate = true;
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  get_inst().validate_local_permissions(auth_plugin_.get(), 1, 1, domain_participant_qos_, ex);
+
+  const ::DDS::Security::PermissionsHandle handle = get_inst().validate_remote_permissions(
+    auth_plugin_.get(), 1, 2, remote_perm_token, remote_apc_token, ex);
+
+  ::DDS::Security::SubscriptionBuiltinTopicDataSecure sub;
+  bool relay_only = true;
+  sub.base.base.topic_name = "Square";
+  sub.base.base.partition = partitions("*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("secre*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("x*");
+  EXPECT_TRUE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+
+  sub.base.base.topic_name = "Circle";
+  sub.base.base.partition = partitions("fo*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("foo");
+  EXPECT_TRUE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+
+  ::DDS::Security::PublicationBuiltinTopicDataSecure pub;
+  pub.base.base.topic_name = "Square";
+  pub.base.base.partition = partitions("s?cret");
+  EXPECT_FALSE(get_inst().check_remote_datawriter(handle, 0, pub, ex));
+  pub.base.base.partition = partitions("x*");
+  EXPECT_TRUE(get_inst().check_remote_datawriter(handle, 0, pub, ex));
 }
 
 //TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_permissions_timer_Success)
