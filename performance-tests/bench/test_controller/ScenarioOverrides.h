@@ -14,7 +14,7 @@ struct ScenarioOverrides {
   unsigned start_time_delta{0};
   unsigned stop_time_delta{0};
   unsigned destruction_time_delta{0};
-  // Restrict worker DDS traffic to loopback (unicast discovery, no multicast)
+  // Keep worker DDS traffic on the host (loopback unicast discovery, multicast TTL 0)
   bool local_only{false};
 };
 

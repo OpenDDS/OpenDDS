@@ -44,7 +44,7 @@ if ($test->flag('--no-suffix')) {
 }
 
 if ($test->flag('--local-only')) {
-  # Keep all DDS traffic on loopback, for hosts where other traffic is blocked
+  # Keep all DDS traffic on the host, for hosts where network traffic is blocked
   # (e.g. a firewall that can't be configured). Not supported by the InfoRepo
   # or RtpsRelay scenarios.
   my $config = "-DCPSConfigFile $DDS_ROOT/performance-tests/bench/local_control_opendds_config.ini";

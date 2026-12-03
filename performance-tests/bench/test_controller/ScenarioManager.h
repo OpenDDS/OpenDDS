@@ -44,9 +44,10 @@ public:
     Bench::TestController::Report& report);
 
   /**
-   * Rewrite worker configs (by name, JSON) so all of the scenario's DDS traffic
-   * stays on loopback: unicast discovery between local participant ports and no
-   * multicast.  Only RTPS discovery and rtps_udp transport sections are changed.
+   * Rewrite worker configs (by name, JSON) so none of the scenario's DDS traffic
+   * leaves the host: unicast discovery between local participant ports, multicast
+   * TTL 0, and no transport multicast.  Only RTPS discovery and rtps_udp transport
+   * sections are changed.
    */
   static void apply_local_only(const Bench::TestController::ScenarioPrototype& scenario_prototype,
     std::map<std::string, std::string>& worker_configs);

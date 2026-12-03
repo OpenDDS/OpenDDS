@@ -170,11 +170,11 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
           << "--override-start-time N                      Override the system-wide starting time." << std::endl
           << "--override-stop-time N                       Override the system-wide stopping time." << std::endl
           << "--override-destruction-time N                Override the system-wide destruction time." << std::endl
-          << "--local-only                 Rewrite worker DDS configs to keep all traffic on" << std::endl
-          << "                             loopback (unicast discovery, no multicast). For running" << std::endl
-          << "                             every node controller on one host where non-loopback" << std::endl
-          << "                             traffic is blocked. Only RTPS discovery and rtps_udp" << std::endl
-          << "                             transports are rewritten." << std::endl
+          << "--local-only                 Rewrite worker DDS configs so no DDS traffic leaves" << std::endl
+          << "                             the host (unicast discovery on loopback, multicast" << std::endl
+          << "                             TTL 0). For running every node controller on one host" << std::endl
+          << "                             where network traffic is blocked. Only RTPS discovery" << std::endl
+          << "                             and rtps_udp transports are rewritten." << std::endl
           << "--tag TAG                    Specify a tag for which the user wants to collect" << std::endl
           << "                             the statistics information. User can specify multiple" << std::endl
           << "                             --tag options, each with a single tag." << std::endl

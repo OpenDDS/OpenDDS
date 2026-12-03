@@ -7,6 +7,7 @@
 #include <dds/DCPS/WaitSet.h>
 #include <dds/DCPS/GuardCondition.h>
 #include <dds/DCPS/DCPS_Utils.h>
+#include <dds/DCPS/ConfigStoreImpl.h>
 
 #include <ace/OS_NS_unistd.h>
 
@@ -29,10 +30,17 @@ namespace {
     return str.compare(0, prefix.size(), prefix) == 0;
   }
 
+  // Property names match like OpenDDS config keys (case and separator insensitive)
+  bool same_config_key(const std::string& a, const char* b)
+  {
+    using OpenDDS::DCPS::ConfigPair;
+    return ConfigPair::canonicalize(a) == ConfigPair::canonicalize(b);
+  }
+
   const Builder::ConfigProperty* find_config_property(const Builder::ConfigSection& section, const std::string& name)
   {
     for (CORBA::ULong i = 0; i < section.properties.length(); ++i) {
-      if (name == section.properties[i].name.in()) {
+      if (same_config_key(name, section.properties[i].name.in())) {
         return &section.properties[i];
       }
     }
@@ -42,7 +50,7 @@ namespace {
   void set_config_property(Builder::ConfigSection& section, const std::string& name, const std::string& value)
   {
     for (CORBA::ULong i = 0; i < section.properties.length(); ++i) {
-      if (name == section.properties[i].name.in()) {
+      if (same_config_key(name, section.properties[i].name.in())) {
         section.properties[i].value = value.c_str();
         return;
       }
@@ -56,7 +64,14 @@ namespace {
   unsigned get_config_uint(const Builder::ConfigSection& section, const std::string& name, unsigned default_value)
   {
     const Builder::ConfigProperty* const prop = find_config_property(section, name);
-    return prop ? static_cast<unsigned>(std::stoul(prop->value.in())) : default_value;
+    if (!prop) {
+      return default_value;
+    }
+    try {
+      return static_cast<unsigned>(std::stoul(prop->value.in()));
+    } catch (const std::exception&) {
+      throw std::runtime_error("Invalid value '" + std::string(prop->value.in()) + "' for " + name + " in --local-only");
+    }
   }
 }
 
@@ -207,17 +222,23 @@ void ScenarioManager::apply_local_only(const ScenarioPrototype& scenario_prototy
     if (wc.process.participants.length() == 0) {
       continue;
     }
-    std::cout << "Restricting config '" << config.first << "' to loopback" << std::endl;
+    std::cout << "Restricting config '" << config.first << "' to the local host" << std::endl;
 
     Builder::ConfigSectionSeq& sections = wc.process.config_sections;
     bool has_common = false;
     bool has_rtps_discovery = false;
+    bool has_rtps_udp = false;
     for (CORBA::ULong i = 0; i < sections.length(); ++i) {
       Builder::ConfigSection& section = sections[i];
       const std::string name = section.name.in();
       if (name == "common") {
         has_common = true;
         set_config_property(section, "DCPSDefaultAddress", "127.0.0.1");
+      } else if (starts_with(name, "domain/")) {
+        const Builder::ConfigProperty* const disc = find_config_property(section, "DiscoveryConfig");
+        if (disc && std::string(disc->value.in()) == "DEFAULT_RTPS") {
+          std::cout << "- Warning: " << name << " uses DEFAULT_RTPS discovery, which isn't restricted" << std::endl;
+        }
       } else if (starts_with(name, "rtps_discovery/")) {
         has_rtps_discovery = true;
         // Without multicast, SPDP needs explicit unicast destinations: the
@@ -239,12 +260,15 @@ void ScenarioManager::apply_local_only(const ScenarioPrototype& scenario_prototy
           }
         }
         set_config_property(section, "SedpMulticast", "0");
+        // SPDP always sends to its multicast group; TTL 0 keeps that on the host
+        set_config_property(section, "TTL", "0");
         set_config_property(section, "SpdpSendAddrs", send_addrs.str());
         set_config_property(section, "Ipv6SpdpLocalAddress", "[::1]:0");
         set_config_property(section, "Ipv6SedpLocalAddress", "[::1]:0");
       } else if (starts_with(name, "transport/")) {
         const Builder::ConfigProperty* const type = find_config_property(section, "transport_type");
         if (type && std::string(type->value.in()) == "rtps_udp") {
+          has_rtps_udp = true;
           set_config_property(section, "use_multicast", "0");
           set_config_property(section, "ipv6_local_address", "[::1]:0");
         }
@@ -257,7 +281,10 @@ void ScenarioManager::apply_local_only(const ScenarioPrototype& scenario_prototy
       set_config_property(sections[len], "DCPSDefaultAddress", "127.0.0.1");
     }
     if (!has_rtps_discovery) {
-      std::cout << "- Warning: no rtps_discovery section to restrict; discovery may still leave loopback" << std::endl;
+      std::cout << "- Warning: no rtps_discovery section to restrict; discovery may still leave the host" << std::endl;
+    }
+    if (!has_rtps_udp) {
+      std::cout << "- Warning: no rtps_udp transport section to restrict; default transports may still use multicast" << std::endl;
     }
 
     std::stringstream oss;

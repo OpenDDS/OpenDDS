@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <sstream>
+#include <stdexcept>
 
 using namespace Bench::TestController;
 
@@ -73,6 +74,7 @@ TEST(LocalOnlyTest, RewritesRtpsSections)
   EXPECT_EQ(property(wc, "common", "DCPSDefaultAddress"), "127.0.0.1");
   EXPECT_EQ(property(wc, "common", "DCPSDefaultDiscovery"), "disc");
   EXPECT_EQ(property(wc, "rtps_discovery/disc", "SedpMulticast"), "0");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "TTL"), "0");
   EXPECT_EQ(property(wc, "rtps_discovery/disc", "Ipv6SpdpLocalAddress"), "[::1]:0");
   EXPECT_EQ(property(wc, "transport/rtps", "use_multicast"), "0");
   EXPECT_EQ(property(wc, "transport/rtps", "ipv6_local_address"), "[::1]:0");
@@ -97,4 +99,62 @@ TEST(LocalOnlyTest, AddsCommonSection)
   ScenarioManager::apply_local_only(sp, configs);
 
   EXPECT_EQ(property(parse(configs["w.json"]), "common", "DCPSDefaultAddress"), "127.0.0.1");
+}
+
+TEST(LocalOnlyTest, MatchesKeysLikeOpenDDS)
+{
+  ScenarioPrototype sp;
+  sp.any_node.length(1);
+  sp.any_node[0].config = "w.json";
+  sp.any_node[0].count = 1;
+
+  std::map<std::string, std::string> configs;
+  configs["w.json"] =
+    "{"
+    "  \"process\": {"
+    "    \"config_sections\": ["
+    "      { \"name\": \"common\", \"properties\": [ { \"name\": \"dcps_default_address\", \"value\": \"10.1.1.1\" } ] },"
+    "      { \"name\": \"rtps_discovery/disc\", \"properties\": ["
+    "        { \"name\": \"sedp_multicast\", \"value\": \"1\" },"
+    "        { \"name\": \"ttl\", \"value\": \"5\" },"
+    "        { \"name\": \"pb\", \"value\": \"8000\" } ] },"
+    "      { \"name\": \"transport/rtps\", \"properties\": ["
+    "        { \"name\": \"TransportType\", \"value\": \"rtps_udp\" },"
+    "        { \"name\": \"UseMulticast\", \"value\": \"1\" } ] }"
+    "    ],"
+    "    \"participants\": [ { \"name\": \"p\", \"domain\": 0 } ]"
+    "  }"
+    "}";
+  ScenarioManager::apply_local_only(sp, configs);
+
+  const Bench::WorkerConfig wc = parse(configs["w.json"]);
+  EXPECT_EQ(property(wc, "common", "dcps_default_address"), "127.0.0.1");
+  EXPECT_EQ(property(wc, "common", "DCPSDefaultAddress"), "<missing>");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "sedp_multicast"), "0");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "SedpMulticast"), "<missing>");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "ttl"), "0");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "TTL"), "<missing>");
+  EXPECT_EQ(property(wc, "transport/rtps", "UseMulticast"), "0");
+  EXPECT_EQ(property(wc, "transport/rtps", "use_multicast"), "<missing>");
+
+  // 1 participant -> 2 * 1 + 8 = 10 participant IDs starting at 8000 + 10
+  const std::string addrs = property(wc, "rtps_discovery/disc", "SpdpSendAddrs");
+  EXPECT_EQ(addrs.find("127.0.0.1:8010,"), 0u);
+  EXPECT_NE(addrs.find("127.0.0.1:8028"), std::string::npos);
+  EXPECT_EQ(addrs.find("127.0.0.1:8030"), std::string::npos);
+}
+
+TEST(LocalOnlyTest, RejectsInvalidPortParameter)
+{
+  ScenarioPrototype sp;
+  sp.any_node.length(1);
+  sp.any_node[0].config = "w.json";
+  sp.any_node[0].count = 1;
+
+  std::map<std::string, std::string> configs;
+  configs["w.json"] =
+    "{ \"process\": {"
+    "  \"config_sections\": [ { \"name\": \"rtps_discovery/disc\", \"properties\": [ { \"name\": \"PB\", \"value\": \"x\" } ] } ],"
+    "  \"participants\": [ { \"name\": \"p\", \"domain\": 0 } ] } }";
+  EXPECT_THROW(ScenarioManager::apply_local_only(sp, configs), std::runtime_error);
 }
