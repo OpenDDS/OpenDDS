@@ -4128,7 +4128,8 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
     cleanup(sample.header_.publication_id_, seq_num_it->second.type_id);
     sedp_.orig_seq_numbers_.erase(seq_num);
 
-    if (success) {
+    // A rejected reply still ends the wait, so the type check or get_dynamic_type fails now
+    {
       MatchingDataIter it;
       for (it = sedp_.matching_data_buffer_.begin(); it != sedp_.matching_data_buffer_.end(); ++it) {
         const DCPS::SequenceNumber& seqnum_minimal = it->second.rpc_seqnum_minimal;
@@ -4141,9 +4142,9 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
           }
 
           if (it->first.type_obj_req_cond) {
-            it->first.type_obj_req_cond->done(DDS::RETCODE_OK);
+            it->first.type_obj_req_cond->done(success ? DDS::RETCODE_OK : DDS::RETCODE_ERROR);
             sedp_.matching_data_buffer_.erase(it);
-            return true;
+            return success;
           } else if (it->second.got_minimal && it->second.got_complete) {
             // All remote type objects are obtained, continue the matching process
             const GUID_t writer = it->first.writer();
@@ -4151,7 +4152,7 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
             sedp_.matching_data_buffer_.erase(it);
             UsedEndpoints ue;
             sedp_.match_continue(ue, writer, reader);
-            return true;
+            return success;
           }
           break;
         }
