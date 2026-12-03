@@ -1,4 +1,4 @@
-.. news-prs: none
+.. news-prs: 5365
 
 .. news-start-section: Fixes
 - ``SequenceNumberSet`` and ``FragmentNumberSet`` with more than 256 bits are now also rejected when serializing.
