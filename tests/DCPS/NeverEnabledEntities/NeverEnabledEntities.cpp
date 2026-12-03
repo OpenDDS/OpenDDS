@@ -7,6 +7,8 @@
 #  include <dds/DCPS/transport/rtps_udp/RtpsUdp.h>
 #endif
 
+#include <ace/Task.h>
+
 #include <gtest/gtest.h>
 
 using namespace NeverEnabled;
@@ -68,6 +70,39 @@ namespace {
   DDS::DataReader_ptr create_reader(DDS::Subscriber_ptr sub, DDS::TopicDescription_ptr topic)
   {
     return sub->create_datareader(topic, DATAREADER_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
+  }
+}
+
+namespace {
+  class EnableTask : public ACE_Task_Base {
+  public:
+    EnableTask(DDS::Entity_ptr entity, int delay_usec)
+      : entity_(DDS::Entity::_duplicate(entity)), delay_usec_(delay_usec), result_(DDS::RETCODE_ERROR) {}
+    int svc()
+    {
+      ACE_OS::sleep(ACE_Time_Value(0, delay_usec_));
+      result_ = entity_->enable();
+      return 0;
+    }
+    DDS::Entity_var entity_;
+    const int delay_usec_;
+    DDS::ReturnCode_t result_;
+  };
+
+  // Enable on another thread while deleting; a delete during enable is refused and retried.
+  template <typename Parent, typename Child>
+  void race_enable_and_delete(Parent* parent, Child* child,
+                              DDS::ReturnCode_t (Parent::*del)(Child*), int delay_usec)
+  {
+    EnableTask task(child, delay_usec);
+    ASSERT_EQ(0, task.activate());
+    DDS::ReturnCode_t ret = (parent->*del)(child);
+    task.wait();
+    if (ret == DDS::RETCODE_PRECONDITION_NOT_MET) {
+      ret = (parent->*del)(child);
+    }
+    EXPECT_EQ(DDS::RETCODE_OK, ret);
+    EXPECT_TRUE(task.result_ == DDS::RETCODE_OK || task.result_ == DDS::RETCODE_ALREADY_DELETED);
   }
 }
 
@@ -134,6 +169,25 @@ TEST_F(NeverEnabledEntities, EnableAfterDelete)
   ASSERT_EQ(DDS::RETCODE_OK, sub->enable());
   EXPECT_EQ(DDS::RETCODE_ALREADY_DELETED, dw->enable());
   EXPECT_EQ(DDS::RETCODE_ALREADY_DELETED, dr->enable());
+}
+
+TEST_F(NeverEnabledEntities, ConcurrentEnableAndDelete)
+{
+  DDS::Publisher_var pub = create_manual_enable_publisher(participant_);
+  ASSERT_TRUE(pub);
+  DDS::Subscriber_var sub = create_manual_enable_subscriber(participant_);
+  ASSERT_TRUE(sub);
+  for (int i = 0; i < 200; ++i) {
+    const int delay_usec = (i % 4) * 50;
+    DDS::DataWriter_var dw = create_writer(pub, topic_);
+    ASSERT_TRUE(dw);
+    race_enable_and_delete<DDS::Publisher, DDS::DataWriter>(
+      pub, dw, &DDS::Publisher::delete_datawriter, delay_usec);
+    DDS::DataReader_var dr = create_reader(sub, topic_);
+    ASSERT_TRUE(dr);
+    race_enable_and_delete<DDS::Subscriber, DDS::DataReader>(
+      sub, dr, &DDS::Subscriber::delete_datareader, delay_usec);
+  }
 }
 
 TEST_F(NeverEnabledEntities, DeleteReader)

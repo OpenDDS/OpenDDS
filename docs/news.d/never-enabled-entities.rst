@@ -8,5 +8,7 @@
   - ``DataWriter`` and ``DataReader`` operations such as ``write``, ``assert_liveliness``, ``wait_for_acknowledgments``, ``read``, ``take``, ``get_key_value``, and ``wait_for_historical_data`` now return ``RETCODE_NOT_ENABLED`` on a disabled entity.
   - ``set_qos`` on a never-enabled ``DomainParticipant`` or ``Topic`` no longer crashes or fails.
   - ``get_builtin_subscriber`` on a never-enabled ``DomainParticipant`` returns nil instead of crashing.
+  - ``enable`` on a deleted ``DataWriter`` or ``DataReader`` returns ``RETCODE_ALREADY_DELETED``.
+    Deleting a never-enabled ``DataWriter`` or ``DataReader`` while another thread is enabling it returns ``RETCODE_PRECONDITION_NOT_MET``.
 
 .. news-end-section
