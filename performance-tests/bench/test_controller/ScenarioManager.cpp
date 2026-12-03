@@ -12,6 +12,7 @@
 #include <ace/OS_NS_unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -28,6 +29,14 @@ namespace {
   bool starts_with(const std::string& str, const std::string& prefix)
   {
     return str.compare(0, prefix.size(), prefix) == 0;
+  }
+
+  std::string to_lower(std::string str)
+  {
+    for (size_t i = 0; i < str.size(); ++i) {
+      str[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(str[i])));
+    }
+    return str;
   }
 
   // Property names match like OpenDDS config keys (case and separator insensitive)
@@ -230,14 +239,19 @@ void ScenarioManager::apply_local_only(const ScenarioPrototype& scenario_prototy
     bool has_rtps_udp = false;
     for (CORBA::ULong i = 0; i < sections.length(); ++i) {
       Builder::ConfigSection& section = sections[i];
-      const std::string name = section.name.in();
+      // OpenDDS section names aren't case sensitive
+      const std::string name = to_lower(section.name.in());
       if (name == "common") {
         has_common = true;
         set_config_property(section, "DCPSDefaultAddress", "127.0.0.1");
+        const Builder::ConfigProperty* const disc = find_config_property(section, "DCPSDefaultDiscovery");
+        if (disc && std::string(disc->value.in()) == "DEFAULT_RTPS") {
+          std::cout << "- Warning: common uses DEFAULT_RTPS discovery, which isn't restricted" << std::endl;
+        }
       } else if (starts_with(name, "domain/")) {
         const Builder::ConfigProperty* const disc = find_config_property(section, "DiscoveryConfig");
         if (disc && std::string(disc->value.in()) == "DEFAULT_RTPS") {
-          std::cout << "- Warning: " << name << " uses DEFAULT_RTPS discovery, which isn't restricted" << std::endl;
+          std::cout << "- Warning: " << section.name.in() << " uses DEFAULT_RTPS discovery, which isn't restricted" << std::endl;
         }
       } else if (starts_with(name, "rtps_discovery/")) {
         has_rtps_discovery = true;
@@ -260,8 +274,10 @@ void ScenarioManager::apply_local_only(const ScenarioPrototype& scenario_prototy
           }
         }
         set_config_property(section, "SedpMulticast", "0");
-        // SPDP always sends to its multicast group; TTL 0 keeps that on the host
+        // SPDP always sends to its multicast group. TTL 0 keeps IPv4 on the host,
+        // and an interface-local group keeps IPv6 there.
         set_config_property(section, "TTL", "0");
+        set_config_property(section, "Ipv6DefaultMulticastGroup", "FF01::1");
         set_config_property(section, "SpdpSendAddrs", send_addrs.str());
         set_config_property(section, "Ipv6SpdpLocalAddress", "[::1]:0");
         set_config_property(section, "Ipv6SedpLocalAddress", "[::1]:0");

@@ -56,7 +56,7 @@ public:
   const std::string& root() const { return root_; }
 
   void add(const std::string& name, const std::string& flags,
-           const char* subdir = 0, bool has_master = false)
+           const char* subdir = 0, const char* file = 0)
   {
     const std::string dir = Bench::join_path(root_, name);
     mkdir(dir);
@@ -64,9 +64,16 @@ public:
     if (subdir) {
       mkdir(Bench::join_path(dir, subdir));
     }
-    if (has_master) {
-      write(Bench::join_path(dir, "master"), "");
+    if (file) {
+      write(Bench::join_path(dir, file), "");
     }
+  }
+
+  void add_rx_missed(const std::string& name, const std::string& value)
+  {
+    const std::string dir = Bench::join_path(Bench::join_path(root_, name), "statistics");
+    mkdir(dir);
+    write(Bench::join_path(dir, "rx_missed_errors"), value + "\n");
   }
 
 private:
@@ -136,9 +143,10 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev_sysfs_filtering)
   sysfs.add("eth0", "0x1003");
   sysfs.add("br0", "0x1003", "bridge");
   sysfs.add("bond0", "0x1403", "bonding");
-  sysfs.add("eth1", "0x1803", 0, true);
+  sysfs.add("eth1", "0x1803", 0, "master");
+  sysfs.add("eth2", "0x1803", 0, "bonding_slave");
   sysfs.add("veth0", "0x1003");
-  sysfs.add("veth1", "0x1003", 0, true);
+  sysfs.add("veth1", "0x1003", 0, "master");
 
   std::istringstream input(
     "    lo: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
@@ -147,18 +155,41 @@ TEST(bench_host_network_stats_collector, parse_linux_net_dev_sysfs_filtering)
     "   br0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
     " bond0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
     "  eth1: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
+    "  eth2: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
     " veth0: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
     " veth1: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n"
     "nosysfs: 1000 10 1 1 0 0 0 0 1000 10 1 1 0 0 0 0\n");
   HostNetworkStatsCollector::InterfaceCounterMap counters;
   ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, sysfs.root(), counters));
 
-  ASSERT_EQ(counters.size(), 5u);
+  // Bridge ports are kept, bond members aren't
+  ASSERT_EQ(counters.size(), 7u);
   EXPECT_EQ(counters.count("eth0"), 1u);
   EXPECT_EQ(counters.count("br0"), 1u);
   EXPECT_EQ(counters.count("bond0"), 1u);
+  EXPECT_EQ(counters.count("eth1"), 1u);
   EXPECT_EQ(counters.count("veth0"), 1u);
+  EXPECT_EQ(counters.count("veth1"), 1u);
   EXPECT_EQ(counters.count("nosysfs"), 1u);
+}
+
+TEST(bench_host_network_stats_collector, parse_linux_net_dev_rx_missed)
+{
+  FakeSysfs sysfs;
+  ASSERT_FALSE(sysfs.root().empty());
+  sysfs.add("eth0", "0x1003");
+  sysfs.add_rx_missed("eth0", "7");
+  sysfs.add("eth1", "0x1003");
+
+  std::istringstream input(
+    "  eth0: 1000 10 1 2 0 0 0 0 1000 10 3 4 0 0 0 0\n"
+    "  eth1: 1000 10 1 2 0 0 0 0 1000 10 3 4 0 0 0 0\n");
+  HostNetworkStatsCollector::InterfaceCounterMap counters;
+  ASSERT_TRUE(HostNetworkStatsCollector::parse_linux_net_dev(input, sysfs.root(), counters));
+  ASSERT_EQ(counters.size(), 2u);
+  EXPECT_EQ(counters["eth0"]["network_receive_missed"], 7u);
+  EXPECT_EQ(counters["eth0"]["network_receive_dropped"], 2u);
+  EXPECT_EQ(counters["eth1"].count("network_receive_missed"), 0u);
 }
 
 TEST(bench_host_network_stats_collector, counts_as_warning)
@@ -167,6 +198,7 @@ TEST(bench_host_network_stats_collector, counts_as_warning)
   EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_receive_errors"));
   EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_transmit_errors"));
   EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_transmit_dropped"));
+  EXPECT_TRUE(HostNetworkStatsCollector::counts_as_warning("network_receive_missed"));
 }
 
 TEST(bench_host_network_stats_collector, compute_deltas_sums_interfaces)

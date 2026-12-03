@@ -39,8 +39,8 @@ bool path_exists(const std::string& path)
   return ACE_OS::lstat(path.c_str(), &st) == 0;
 }
 
-// Excludes loopback and interfaces attached to a bridge or bond, whose traffic
-// the bridge or bond also counts
+// Excludes loopback and interfaces in a bond, whose counters the bond also counts.
+// A bridge doesn't count what it forwards, so bridge ports are included.
 bool include_linux_interface(const std::string& sysfs_net_root, const std::string& name)
 {
   const std::string dir = sysfs_net_root + "/" + name;
@@ -52,7 +52,7 @@ bool include_linux_interface(const std::string& sysfs_net_root, const std::strin
   if (std::strtoul(flags_str.c_str(), 0, 16) & linux_iff_loopback) {
     return false;
   }
-  return !path_exists(dir + "/master");
+  return !path_exists(dir + "/bonding_slave");
 }
 
 }
@@ -61,7 +61,8 @@ const char* const HostNetworkStatsCollector::counter_names[] = {
   "network_receive_dropped",
   "network_transmit_dropped",
   "network_receive_errors",
-  "network_transmit_errors"
+  "network_transmit_errors",
+  "network_receive_missed"
 };
 
 const size_t HostNetworkStatsCollector::counter_count =
@@ -148,6 +149,12 @@ bool HostNetworkStatsCollector::parse_linux_net_dev(std::istream& input, const s
       iface["network_receive_dropped"] = rx_dropped;
       iface["network_transmit_errors"] = tx_errors;
       iface["network_transmit_dropped"] = tx_dropped;
+      // /proc/net/dev folds NIC buffer overruns into drops; sysfs has them separately
+      std::ifstream missed_file((sysfs_net_root + "/" + interface_name + "/statistics/rx_missed_errors").c_str());
+      uint64_t rx_missed;
+      if (missed_file >> rx_missed) {
+        iface["network_receive_missed"] = rx_missed;
+      }
     }
   }
   return parsed_any;

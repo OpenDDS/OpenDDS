@@ -116,6 +116,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
   known_stat_names["network_transmit_dropped"] = "Network Transmit Drops";
   known_stat_names["network_receive_errors"] = "Network Receive Errors";
   known_stat_names["network_transmit_errors"] = "Network Transmit Errors";
+  known_stat_names["network_receive_missed"] = "Network Receive Misses";
   known_stat_names["discovery_delta"] = "Discovery Time Delta";
   known_stat_names["latency"] = "Latency";
   known_stat_names["round_trip_latency"] = "Round Trip Latency";

@@ -75,6 +75,7 @@ TEST(LocalOnlyTest, RewritesRtpsSections)
   EXPECT_EQ(property(wc, "common", "DCPSDefaultDiscovery"), "disc");
   EXPECT_EQ(property(wc, "rtps_discovery/disc", "SedpMulticast"), "0");
   EXPECT_EQ(property(wc, "rtps_discovery/disc", "TTL"), "0");
+  EXPECT_EQ(property(wc, "rtps_discovery/disc", "Ipv6DefaultMulticastGroup"), "FF01::1");
   EXPECT_EQ(property(wc, "rtps_discovery/disc", "Ipv6SpdpLocalAddress"), "[::1]:0");
   EXPECT_EQ(property(wc, "transport/rtps", "use_multicast"), "0");
   EXPECT_EQ(property(wc, "transport/rtps", "ipv6_local_address"), "[::1]:0");
@@ -142,6 +143,34 @@ TEST(LocalOnlyTest, MatchesKeysLikeOpenDDS)
   EXPECT_EQ(addrs.find("127.0.0.1:8010,"), 0u);
   EXPECT_NE(addrs.find("127.0.0.1:8028"), std::string::npos);
   EXPECT_EQ(addrs.find("127.0.0.1:8030"), std::string::npos);
+}
+
+TEST(LocalOnlyTest, MatchesSectionNamesLikeOpenDDS)
+{
+  ScenarioPrototype sp;
+  sp.any_node.length(1);
+  sp.any_node[0].config = "w.json";
+  sp.any_node[0].count = 1;
+
+  std::map<std::string, std::string> configs;
+  configs["w.json"] =
+    "{"
+    "  \"process\": {"
+    "    \"config_sections\": ["
+    "      { \"name\": \"Common\", \"properties\": [] },"
+    "      { \"name\": \"RTPS_Discovery/disc\", \"properties\": [] },"
+    "      { \"name\": \"Transport/rtps\", \"properties\": [ { \"name\": \"transport_type\", \"value\": \"rtps_udp\" } ] }"
+    "    ],"
+    "    \"participants\": [ { \"name\": \"p\", \"domain\": 0 } ]"
+    "  }"
+    "}";
+  ScenarioManager::apply_local_only(sp, configs);
+
+  const Bench::WorkerConfig wc = parse(configs["w.json"]);
+  EXPECT_EQ(wc.process.config_sections.length(), 3u);
+  EXPECT_EQ(property(wc, "Common", "DCPSDefaultAddress"), "127.0.0.1");
+  EXPECT_EQ(property(wc, "RTPS_Discovery/disc", "SedpMulticast"), "0");
+  EXPECT_EQ(property(wc, "Transport/rtps", "use_multicast"), "0");
 }
 
 TEST(LocalOnlyTest, RejectsInvalidPortParameter)

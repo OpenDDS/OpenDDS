@@ -10,10 +10,10 @@ SharedSummaryReportVisitor::SharedSummaryReportVisitor()
 
 void SharedSummaryReportVisitor::on_node_controller_report(const ReportVisitorContext& context)
 {
-  // Reports from older node controllers lack this property entirely; don't count those as unavailable
+  // Reports from older node controllers lack this property and the counters
   const Builder::ConstPropertyIndex available = get_property(context.nc_report_->properties,
     HostNetworkStatsCollector::available_property_name, Builder::PVK_ULL);
-  if (available && available->value.ull_prop() == 0) {
+  if (!available || available->value.ull_prop() == 0) {
     ++untagged_warning_counts_.host_network_unavailable_;
   }
   for (size_t i = 0; i < HostNetworkStatsCollector::counter_count; ++i) {

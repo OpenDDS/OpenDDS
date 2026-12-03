@@ -377,6 +377,10 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 
   try {
     DdsEntities dds_entities(dpf, domain);
+    if (overrides.local_only && preallocated_scenario_input_path.size()) {
+      std::cerr << "--local-only can't be applied to a preallocated scenario" << std::endl;
+      return 1;
+    }
     ScenarioManager scenario_manager(bench_root, test_context_path, overrides, dds_entities);
 
     // Part 1: Get What Needs to be Broadcast
