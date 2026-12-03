@@ -190,6 +190,21 @@ TEST(dds_DCPS_XTypes_TypeLookupService, AddTypeObjectsDoesNotReplace)
   EXPECT_EQ(EK_MINIMAL, tls.get_type_object(good.type_identifier).kind);
 }
 
+namespace {
+  TypeObject scc_struct(TypeFlag flags, const TypeIdentifier& member_type)
+  {
+    MinimalStructType st;
+    st.struct_flags = flags;
+    st.header.base_type = TypeIdentifier(TK_NONE);
+    MinimalStructMember m;
+    m.common.member_id = 0;
+    m.common.member_flags = IS_OPTIONAL;
+    m.common.member_type_id = member_type;
+    st.member_seq.append(m);
+    return TypeObject(MinimalTypeObject(st));
+  }
+}
+
 TEST(dds_DCPS_XTypes_TypeLookupService, AddSccOnlyWhenComplete)
 {
   const ValidateTypeObjects validate(true);
@@ -239,6 +254,34 @@ TEST(dds_DCPS_XTypes_TypeLookupService, AddSccOnlyWhenComplete)
     for (ACE_CDR::ULong i = 0; i < scc.length(); ++i) {
       EXPECT_FALSE(tls.type_object_in_cache(scc[i].type_identifier));
     }
+  }
+
+  {
+    // A correctly hashed member that set_type_object_defaults rejects
+    TypeIdentifier id(TI_STRONGLY_CONNECTED_COMPONENT);
+    id.sc_component_id().sc_component_id.kind = EK_MINIMAL;
+    std::memset(id.sc_component_id().sc_component_id.hash, 0, sizeof(EquivalenceHash));
+    id.sc_component_id().scc_length = 2;
+    TypeIdentifier first = id, second = id;
+    first.sc_component_id().scc_index = 1;
+    second.sc_component_id().scc_index = 2;
+    TypeObjectSeq members;
+    members.append(scc_struct(0, second));
+    members.append(scc_struct(IS_FINAL, first));
+    EquivalenceHash hash;
+    make_scc_hash(hash, id.sc_component_id(), members);
+    std::memcpy(id.sc_component_id().sc_component_id.hash, hash, sizeof hash);
+    first = id;
+    first.sc_component_id().scc_index = 1;
+    second = id;
+    second.sc_component_id().scc_index = 2;
+    TypeIdentifierTypeObjectPairSeq bad_flags;
+    bad_flags.append(TypeIdentifierTypeObjectPair(first, scc_struct(0, second)));
+    bad_flags.append(TypeIdentifierTypeObjectPair(second, scc_struct(IS_FINAL, first)));
+    TypeLookupService tls;
+    tls.add_type_objects_to_cache(bad_flags);
+    EXPECT_FALSE(tls.type_object_in_cache(first));
+    EXPECT_FALSE(tls.type_object_in_cache(second));
   }
 }
 

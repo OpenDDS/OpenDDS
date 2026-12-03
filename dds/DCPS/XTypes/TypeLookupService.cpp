@@ -243,7 +243,10 @@ void TypeLookupService::add_type_objects_to_cache(const TypeIdentifierTypeObject
         invalid_sccs.insert(scc_id);
       }
     } else if (!validate || hash_matches(ti, to, old_format)) {
-      valid.insert(std::make_pair(ti, to));
+      TypeObject with_defaults(to);
+      if (set_type_object_defaults(with_defaults)) {
+        valid.insert(std::make_pair(ti, with_defaults));
+      }
     } else if (DCPS::log_level >= DCPS::LogLevel::Warning) {
       ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: TypeLookupService::add_type_objects_to_cache: "
                  "TypeObject doesn't match its TypeIdentifier %C\n",
@@ -268,16 +271,24 @@ void TypeLookupService::add_type_objects_to_cache(const TypeIdentifierTypeObject
       }
       continue;
     }
+    // Members are cached together or not at all
+    TypeMap scc_members;
     TypeIdentifier member_id(pos->first);
     for (SccMembers::const_iterator m = pos->second.begin(); m != pos->second.end(); ++m) {
+      TypeObject with_defaults(*m->second);
+      if (!set_type_object_defaults(with_defaults)) {
+        scc_members.clear();
+        break;
+      }
       member_id.sc_component_id().scc_index = m->first;
-      valid.insert(std::make_pair(member_id, *m->second));
+      scc_members.insert(std::make_pair(member_id, with_defaults));
     }
+    valid.insert(scc_members.begin(), scc_members.end());
   }
 
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   for (TypeMap::iterator pos = valid.begin(); pos != valid.end(); ++pos) {
-    if (type_map_.find(pos->first) == type_map_.end() && set_type_object_defaults(pos->second)) {
+    if (type_map_.find(pos->first) == type_map_.end()) {
       type_map_.insert(*pos);
     }
   }
