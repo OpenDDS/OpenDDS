@@ -904,6 +904,11 @@ SubscriberImpl::enable()
     return DDS::RETCODE_OK;
   }
 
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, enable_guard, enable_readers_lock_, DDS::RETCODE_ERROR);
+  if (this->is_enabled()) {
+    return DDS::RETCODE_OK;
+  }
+
   RcHandle<DomainParticipantImpl> participant = this->participant_.lock();
   if (!participant || !participant->is_enabled()) {
     return DDS::RETCODE_PRECONDITION_NOT_MET;

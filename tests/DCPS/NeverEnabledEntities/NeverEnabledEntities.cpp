@@ -7,6 +7,7 @@
 #  include <dds/DCPS/transport/rtps_udp/RtpsUdp.h>
 #endif
 
+#include <ace/Barrier.h>
 #include <ace/Task.h>
 
 #include <gtest/gtest.h>
@@ -86,6 +87,21 @@ namespace {
     }
     DDS::Entity_var entity_;
     const int delay_usec_;
+    DDS::ReturnCode_t result_;
+  };
+
+  class BarrierEnableTask : public ACE_Task_Base {
+  public:
+    BarrierEnableTask(DDS::Entity_ptr entity, ACE_Barrier& barrier)
+      : entity_(DDS::Entity::_duplicate(entity)), barrier_(barrier), result_(DDS::RETCODE_ERROR) {}
+    int svc()
+    {
+      barrier_.wait();
+      result_ = entity_->enable();
+      return 0;
+    }
+    DDS::Entity_var entity_;
+    ACE_Barrier& barrier_;
     DDS::ReturnCode_t result_;
   };
 
@@ -441,6 +457,59 @@ TEST(NeverEnabledChildren, EnableDisabledParent)
   EXPECT_EQ(DDS::RETCODE_OK, dr->get_matched_publications(handles));
   EXPECT_EQ(DDS::RETCODE_OK, pub->delete_datawriter(dw));
   EXPECT_EQ(DDS::RETCODE_OK, sub->delete_datareader(dr));
+  EXPECT_EQ(DDS::RETCODE_OK, dp->delete_contained_entities());
+  EXPECT_EQ(DDS::RETCODE_OK, dpf->delete_participant(dp));
+}
+
+TEST(NeverEnabledChildren, ConcurrentParentEnable)
+{
+  DDS::DomainParticipantFactory_var dpf = TheParticipantFactory;
+  DDS::DomainParticipantQos dp_qos;
+  dpf->get_default_participant_qos(dp_qos);
+  dp_qos.entity_factory.autoenable_created_entities = false;
+  DDS::DomainParticipant_var dp = dpf->create_participant(domain, dp_qos, 0, DEFAULT_STATUS_MASK);
+  ASSERT_TRUE(dp);
+  ASSERT_EQ(DDS::RETCODE_OK, dp->enable());
+  // Separate topics, so the writers and readers don't match while being deleted
+  DDS::Topic_var topic = create_topic(dp);
+  ASSERT_TRUE(topic);
+  ASSERT_EQ(DDS::RETCODE_OK, topic->enable());
+  DDS::Topic_var reader_topic = create_topic(dp, "NeverEnabledReaderTopic");
+  ASSERT_TRUE(reader_topic);
+  ASSERT_EQ(DDS::RETCODE_OK, reader_topic->enable());
+
+  // Two threads enabling the same publisher or subscriber enable each child once
+  for (int i = 0; i < 20; ++i) {
+    DDS::Publisher_var pub = dp->create_publisher(PUBLISHER_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
+    ASSERT_TRUE(pub);
+    DDS::Subscriber_var sub = dp->create_subscriber(SUBSCRIBER_QOS_DEFAULT, 0, DEFAULT_STATUS_MASK);
+    ASSERT_TRUE(sub);
+    for (int j = 0; j < 8; ++j) {
+      DDS::DataWriter_var dw = create_writer(pub, topic);
+      ASSERT_TRUE(dw);
+      DDS::DataReader_var dr = create_reader(sub, reader_topic);
+      ASSERT_TRUE(dr);
+    }
+    ACE_Barrier barrier(4);
+    BarrierEnableTask pub1(pub, barrier), pub2(pub, barrier), sub1(sub, barrier), sub2(sub, barrier);
+    ASSERT_EQ(0, pub1.activate());
+    ASSERT_EQ(0, pub2.activate());
+    ASSERT_EQ(0, sub1.activate());
+    ASSERT_EQ(0, sub2.activate());
+    pub1.wait();
+    pub2.wait();
+    sub1.wait();
+    sub2.wait();
+    EXPECT_EQ(DDS::RETCODE_OK, pub1.result_);
+    EXPECT_EQ(DDS::RETCODE_OK, pub2.result_);
+    EXPECT_EQ(DDS::RETCODE_OK, sub1.result_);
+    EXPECT_EQ(DDS::RETCODE_OK, sub2.result_);
+    EXPECT_EQ(DDS::RETCODE_OK, pub->delete_contained_entities());
+    EXPECT_EQ(DDS::RETCODE_OK, sub->delete_contained_entities());
+    EXPECT_EQ(DDS::RETCODE_OK, dp->delete_publisher(pub));
+    EXPECT_EQ(DDS::RETCODE_OK, dp->delete_subscriber(sub));
+  }
+
   EXPECT_EQ(DDS::RETCODE_OK, dp->delete_contained_entities());
   EXPECT_EQ(DDS::RETCODE_OK, dpf->delete_participant(dp));
 }

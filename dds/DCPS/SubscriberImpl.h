@@ -217,6 +217,9 @@ private:
   unique_ptr<Monitor> monitor_;
 
   int access_depth_;
+
+  /// Serializes enable(), which enables readers without si_lock_
+  ACE_Thread_Mutex enable_readers_lock_;
 };
 
 } // namespace DCPS
