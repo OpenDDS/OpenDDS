@@ -107,6 +107,8 @@ private:
   void unpin();
   void erase_type_i(const TypeIdentifier& type_id);
   void make_local_i(const TypeIdentifier& type_id);
+  void retain_i(const TypeIdentifier& type_id);
+  void credit_i(TypeIdentifierSet& sent, const TypeIdentifier& type_id);
 
   /// Contains both minimal and complete type mapping.
   TypeMap type_map_;
@@ -118,6 +120,8 @@ private:
   ParticipantTypeMap participant_types_;
   unsigned pins_;
   TypeIdentifierSet pending_erase_;
+  /// Types passed to retain, kept when they or their dependencies arrive later
+  TypeIdentifierSet retained_;
 
   /// For dependencies of local types
   typedef OPENDDS_MAP(TypeIdentifier, TypeIdentifierWithSizeSeq) TypeIdentifierWithSizeSeqMap;

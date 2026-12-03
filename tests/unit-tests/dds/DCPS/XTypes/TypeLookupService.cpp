@@ -422,6 +422,27 @@ namespace {
     add_pair(types, struct_pair(EK_COMPLETE));
     return types;
   }
+
+  TypeIdentifierTypeObjectPair chain_pair(int i, const TypeIdentifier& member_type)
+  {
+    const TypeObject to = chain_struct(i, member_type);
+    return TypeIdentifierTypeObjectPair(makeTypeIdentifier(to), to);
+  }
+
+  struct MaxTypeObjects {
+    explicit MaxTypeObjects(DDS::UInt32 max)
+      : prev(TheServiceParticipant->max_type_objects_per_participant())
+    {
+      TheServiceParticipant->max_type_objects_per_participant(max);
+    }
+
+    ~MaxTypeObjects()
+    {
+      TheServiceParticipant->max_type_objects_per_participant(prev);
+    }
+
+    const DDS::UInt32 prev;
+  };
 }
 
 TEST(dds_DCPS_XTypes_TypeLookupService, RemoveParticipant)
@@ -484,6 +505,76 @@ TEST(dds_DCPS_XTypes_TypeLookupService, LocalTypesNotRemoved)
   }
 }
 
+TEST(dds_DCPS_XTypes_TypeLookupService, SharedDependencyKept)
+{
+  // A and B both use D, but participant 2 doesn't send D because it's already cached
+  const TypeIdentifierTypeObjectPair d = chain_pair(1, TypeIdentifier(TK_INT32));
+  const TypeIdentifierTypeObjectPair a = chain_pair(0, d.type_identifier);
+  const TypeIdentifierTypeObjectPair b = chain_pair(2, d.type_identifier);
+  TypeIdentifierTypeObjectPairSeq from1;
+  add_pair(from1, a);
+  add_pair(from1, d);
+  TypeIdentifierTypeObjectPairSeq from2;
+  add_pair(from2, b);
+
+  TypeLookupService tls;
+  tls.add_type_objects_to_cache(from1, participant(1));
+  tls.add_type_objects_to_cache(from2, participant(2));
+  tls.remove_participant(participant(1));
+  EXPECT_FALSE(tls.type_object_in_cache(a.type_identifier));
+  EXPECT_TRUE(tls.type_object_in_cache(d.type_identifier));
+  tls.remove_participant(participant(2));
+  EXPECT_FALSE(tls.type_object_in_cache(b.type_identifier));
+  EXPECT_FALSE(tls.type_object_in_cache(d.type_identifier));
+}
+
+TEST(dds_DCPS_XTypes_TypeLookupService, RetainBeforeReceived)
+{
+  const TypeIdentifierTypeObjectPair d = chain_pair(1, TypeIdentifier(TK_INT32));
+  const TypeIdentifierTypeObjectPair a = chain_pair(0, d.type_identifier);
+  TypeIdentifierTypeObjectPairSeq types;
+  add_pair(types, a);
+  add_pair(types, d);
+
+  TypeLookupService tls;
+  tls.retain(a.type_identifier);
+  tls.add_type_objects_to_cache(types, participant(1));
+  tls.remove_participant(participant(1));
+  EXPECT_TRUE(tls.type_object_in_cache(a.type_identifier));
+  EXPECT_TRUE(tls.type_object_in_cache(d.type_identifier));
+}
+
+TEST(dds_DCPS_XTypes_TypeLookupService, RetainBounded)
+{
+  // A reference to a component claiming 2^31-1 members doesn't look each one up
+  TypeIdentifier scc(TI_STRONGLY_CONNECTED_COMPONENT);
+  scc.sc_component_id().sc_component_id.kind = EK_MINIMAL;
+  std::memset(scc.sc_component_id().sc_component_id.hash, 1, sizeof(EquivalenceHash));
+  scc.sc_component_id().scc_length = 0x7fffffff;
+  scc.sc_component_id().scc_index = 1;
+  const TypeObject huge = scc_struct(IS_FINAL, scc);
+  TypeIdentifierTypeObjectPairSeq types;
+  add_pair(types, TypeIdentifierTypeObjectPair(makeTypeIdentifier(huge), huge));
+
+  // A long chain is walked without recursion
+  const int n = 50000;
+  TypeIdentifier next(TK_INT32);
+  for (int i = n - 1; i >= 0; --i) {
+    const TypeIdentifierTypeObjectPair link = chain_pair(i, next);
+    add_pair(types, link);
+    next = link.type_identifier;
+  }
+
+  const MaxTypeObjects max(n + 1);
+  TypeLookupService tls;
+  tls.add_type_objects_to_cache(types, participant(1));
+  tls.retain(types[0].type_identifier);
+  tls.retain(next);
+  tls.remove_participant(participant(1));
+  EXPECT_TRUE(tls.type_object_in_cache(types[0].type_identifier));
+  EXPECT_TRUE(tls.type_object_in_cache(types[n].type_identifier));
+}
+
 TEST(dds_DCPS_XTypes_TypeLookupService, RetainScc)
 {
   const TypeIdentifierTypeObjectPairSeq scc = node_scc(EK_MINIMAL);
@@ -524,25 +615,31 @@ TEST(dds_DCPS_XTypes_TypeLookupService, PinDefersRemoval)
 
 TEST(dds_DCPS_XTypes_TypeLookupService, MaxTypeObjectsPerParticipant)
 {
-  const DDS::UInt32 prev = TheServiceParticipant->max_type_objects_per_participant();
-  TheServiceParticipant->max_type_objects_per_participant(1);
   const TypeIdentifierTypeObjectPairSeq types = struct_types();
-
-  TypeLookupService tls;
-  tls.add_type_objects_to_cache(types, participant(1));
-  EXPECT_FALSE(tls.type_object_in_cache(types[0].type_identifier));
-  EXPECT_FALSE(tls.type_object_in_cache(types[1].type_identifier));
-
   TypeIdentifierTypeObjectPairSeq one;
   add_pair(one, types[0]);
-  tls.add_type_objects_to_cache(one, participant(1));
-  EXPECT_TRUE(tls.type_object_in_cache(types[0].type_identifier));
-  // Sending the same one again doesn't count twice
-  tls.add_type_objects_to_cache(one, participant(1));
-  tls.add_type_objects_to_cache(types, participant(2));
-  EXPECT_FALSE(tls.type_object_in_cache(types[1].type_identifier));
+  TypeIdentifierTypeObjectPairSeq other;
+  add_pair(other, types[1]);
 
-  TheServiceParticipant->max_type_objects_per_participant(prev);
+  {
+    const MaxTypeObjects max(1);
+    TypeLookupService tls;
+    tls.add_type_objects_to_cache(types, participant(1));
+    EXPECT_FALSE(tls.type_object_in_cache(types[0].type_identifier));
+    EXPECT_FALSE(tls.type_object_in_cache(types[1].type_identifier));
+    tls.add_type_objects_to_cache(one, participant(1));
+    EXPECT_TRUE(tls.type_object_in_cache(types[0].type_identifier));
+  }
+
+  {
+    // Sending the same one again doesn't count twice
+    const MaxTypeObjects max(2);
+    TypeLookupService tls;
+    tls.add_type_objects_to_cache(one, participant(1));
+    tls.add_type_objects_to_cache(one, participant(1));
+    tls.add_type_objects_to_cache(other, participant(1));
+    EXPECT_TRUE(tls.type_object_in_cache(types[1].type_identifier));
+  }
 }
 
 #endif // OPENDDS_SAFETY_PROFILE

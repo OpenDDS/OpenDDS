@@ -174,6 +174,31 @@ void TypeLookupService::make_local_i(const TypeIdentifier& type_id)
   remote_refs_.erase(type_id);
 }
 
+void TypeLookupService::credit_i(TypeIdentifierSet& sent, const TypeIdentifier& type_id)
+{
+  OPENDDS_VECTOR(TypeIdentifier) ids;
+  if (type_id.kind() == TI_STRONGLY_CONNECTED_COMPONENT) {
+    // Every member of the component
+    TypeIdentifier first(type_id);
+    first.sc_component_id().scc_index = 1;
+    for (TypeMap::const_iterator member = type_map_.lower_bound(first);
+         member != type_map_.end() && member->first.kind() == TI_STRONGLY_CONNECTED_COMPONENT &&
+           same_scc(member->first.sc_component_id(), type_id.sc_component_id()); ++member) {
+      ids.push_back(member->first);
+    }
+  } else if (type_map_.count(type_id)) {
+    ids.push_back(type_id);
+  }
+  for (size_t i = 0; i < ids.size(); ++i) {
+    if (sent.insert(ids[i]).second) {
+      const RefCountMap::iterator ref = remote_refs_.find(ids[i]);
+      if (ref != remote_refs_.end()) {
+        ++ref->second;
+      }
+    }
+  }
+}
+
 void TypeLookupService::remove_participant(const DCPS::GUID_t& participant)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
@@ -198,6 +223,12 @@ void TypeLookupService::remove_participant(const DCPS::GUID_t& participant)
 void TypeLookupService::retain(const TypeIdentifier& type_id)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
+  retained_.insert(type_id);
+  retain_i(type_id);
+}
+
+void TypeLookupService::retain_i(const TypeIdentifier& type_id)
+{
   TypeIdentifierSet ids;
   compute_dependencies(type_map_, type_id, ids);
   ids.insert(type_id);
@@ -415,11 +446,29 @@ void TypeLookupService::add_type_objects_to_cache(const TypeIdentifierTypeObject
     }
     if (!track) {
       make_local_i(pos->first);
-    } else if (sent->insert(pos->first).second) {
-      const RefCountMap::iterator ref = remote_refs_.find(pos->first);
-      if (ref != remote_refs_.end()) {
-        ++ref->second;
+    } else {
+      credit_i(*sent, pos->first);
+    }
+  }
+
+  if (track) {
+    // Also credit cached types these depend on, which a peer doesn't send again,
+    // so they stay while this participant uses them
+    TypeIdentifierSet deps;
+    for (TypeMap::const_iterator pos = valid.begin(); pos != valid.end(); ++pos) {
+      const TypeIdentifier root = make_scc_id_or_default(pos->first);
+      if (deps.insert(root).second) {
+        compute_dependencies(type_map_, root, deps);
       }
+    }
+    for (TypeIdentifierSet::const_iterator dep = deps.begin(); dep != deps.end(); ++dep) {
+      credit_i(*sent, *dep);
+    }
+  }
+
+  for (TypeMap::const_iterator pos = valid.begin(); pos != valid.end(); ++pos) {
+    if (retained_.count(pos->first)) {
+      retain_i(pos->first);
     }
   }
 }
