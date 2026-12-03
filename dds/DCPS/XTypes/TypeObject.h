@@ -114,6 +114,9 @@ namespace XTypes {
     const_iterator end() const { return members.end(); }
   };
 
+  /// Longest alias chain resolved before treating it as cyclic
+  const size_t MAX_ALIAS_CHAIN_LENGTH = 64;
+
   // Based on dds-xtypes_typeobject.idl
 
   // The types in this file shall be serialized with XCDR encoding version 2
