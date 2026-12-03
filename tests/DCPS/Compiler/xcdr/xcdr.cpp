@@ -717,7 +717,7 @@ TEST(BasicTests, MutableUnionUnalignedCdr)
   // Plain CDR has no member headers, so reading must not limit members to their size
   const Encoding unaligned(Encoding::KIND_UNALIGNED_CDR, ENDIAN_BIG);
   const UnionDisc discs[] = {UnionDisc::E_SHORT_FIELD, UnionDisc::E_LONG_FIELD,
-    UnionDisc::E_OCTET_FIELD, UnionDisc::E_LONG_LONG_FIELD};
+    UnionDisc::E_OCTET_FIELD, UnionDisc::E_LONG_LONG_FIELD, UnionDisc::E_ADDITIONAL_FIELD};
   for (size_t i = 0; i < sizeof discs / sizeof discs[0]; ++i) {
     MutableUnion value;
     set_values_union(value, discs[i]);
@@ -728,6 +728,7 @@ TEST(BasicTests, MutableUnionUnalignedCdr)
     Serializer reader(&buffer, unaligned);
     ASSERT_TRUE(reader >> result);
     expect_values_equal_base_union(value, result);
+    EXPECT_EQ(0u, buffer.length());
   }
 }
 
@@ -2946,6 +2947,25 @@ TEST(KeyTests, normal_BasicKeyedStruct)
 TEST(KeyTests, normal_UnkeyedUnion)
 {
   not_key_only_test<UnkeyedUnion>();
+}
+
+TEST(KeyTests, KeyOnlyMutableUnionRoundTrip)
+{
+  const Encoding encodings[] = {Encoding(Encoding::KIND_UNALIGNED_CDR, ENDIAN_BIG), xcdr1, xcdr2};
+  for (size_t i = 0; i < sizeof encodings / sizeof encodings[0]; ++i) {
+    KeyedMutableUnion value;
+    value.default_value(5);
+    const KeyOnly<const KeyedMutableUnion> key(value);
+    ACE_Message_Block buffer(serialized_size(encodings[i], key));
+    Serializer writer(&buffer, encodings[i]);
+    ASSERT_TRUE(writer << key);
+    KeyedMutableUnion result;
+    KeyOnly<KeyedMutableUnion> result_key(result);
+    Serializer reader(&buffer, encodings[i]);
+    ASSERT_TRUE(reader >> result_key);
+    EXPECT_EQ(value._d(), result._d());
+    EXPECT_EQ(0u, buffer.length());
+  }
 }
 
 TEST(KeyTests, normal_KeyedUnion)

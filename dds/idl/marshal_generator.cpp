@@ -4065,8 +4065,9 @@ namespace {
       }
 
       if (exten == extensibilitykind_mutable) {
+        // The discriminator's limit has to end before the XCDR1 sentinel
         be_global->impl_ <<
-          "  return strm.read_list_end_parameter_id();\n";
+          "  return " << (has_key ? "member_limit.finish() && " : "") << "strm.read_list_end_parameter_id();\n";
       } else {
         be_global->impl_ <<
           "  return true;\n";
