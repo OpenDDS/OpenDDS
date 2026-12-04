@@ -5,6 +5,8 @@
 #include <ace/Atomic_Op.h>
 #include <ace/Thread_Mutex.h>
 
+#include <limits>
+
 namespace {
 
 const size_t CHUNK_SIZE = 32;
@@ -72,4 +74,21 @@ TEST(dds_DCPS_Dynamic_Cached_Allocator_With_Overflow_T, malloc_overflows_to_heap
   allocator.free(p2);
   EXPECT_EQ(2u, allocator.available());
   EXPECT_EQ(2u, allocator.frees_to_pool_.load());
+}
+
+TEST(dds_DCPS_Dynamic_Cached_Allocator_With_Overflow_T, overflowing_pool_size_uses_heap)
+{
+  // n_chunks * CHUNK_SIZE overflows size_t, so there's no pool to write into
+  const size_t n_chunks = (std::numeric_limits<size_t>::max)() / CHUNK_SIZE + 1;
+  OpenDDS::DCPS::Dynamic_Cached_Allocator_With_Overflow<ACE_Thread_Mutex> allocator(n_chunks, CHUNK_SIZE);
+  EXPECT_EQ(0u, allocator.available());
+
+  void* p = allocator.malloc(CHUNK_SIZE);
+  ASSERT_NE(static_cast<void*>(0), p);
+  EXPECT_EQ(1u, allocator.allocs_from_heap_.load());
+  EXPECT_EQ(CHUNK_SIZE, allocator.bytes_heap_allocated());
+
+  allocator.free(p);
+  EXPECT_EQ(1u, allocator.frees_to_heap_.load());
+  EXPECT_EQ(0u, allocator.bytes_heap_allocated());
 }

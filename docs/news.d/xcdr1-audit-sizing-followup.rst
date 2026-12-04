@@ -7,6 +7,8 @@
 .. news-start-section: Fixes
 - Fixed ``serialized_size_bound()`` being too small for ``@final`` types with ``@optional`` members or bounded maps, and for XCDR2 arrays and sequences of non-primitive elements under ``--default-extensibility final``.
   Writing such a sample could fail.
+- A ``DataWriter`` now preallocates sample buffers only for types whose serialized size bound is at most 64 KiB; samples of types with larger bounds are allocated by their actual size, like unbounded types.
+  Before, a large bound reserved that many bytes per buffer up front, and a failed preallocation could crash.
 .. news-end-section
 
 .. news-start-section: Additions

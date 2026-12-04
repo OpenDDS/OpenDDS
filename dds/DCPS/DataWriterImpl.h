@@ -59,6 +59,15 @@ class DataSampleElement;
 class SendStateDataSampleList;
 struct AssociationData;
 
+/// A DataWriter preallocates and sizes sample buffers from a serialized size bound up to this
+const size_t max_preallocated_sample_bound = 64 * 1024;
+
+/// Larger bounds are treated as unbounded, so those samples are allocated by their actual size
+inline SerializedSizeBound preallocation_bound(const SerializedSizeBound& bound)
+{
+  return bound && bound.get() <= max_preallocated_sample_bound ? bound : SerializedSizeBound();
+}
+
 /**
  * @class DataWriterImpl
  *
@@ -615,8 +624,8 @@ protected:
     , header_size_(encoding_.is_encapsulated() ? EncapsulationHeader::serialized_size : 0)
     , padding_size_(encoding_.is_encapsulated() ?
                     EncapsulationHeader::padding_marker_alignment - 1 : 0)
-    , bound_(ts->serialized_size_bound(encoding_))
-    , key_only_bound_(ts->key_only_serialized_size_bound(encoding_))
+    , bound_(preallocation_bound(ts->serialized_size_bound(encoding_)))
+    , key_only_bound_(preallocation_bound(ts->key_only_serialized_size_bound(encoding_)))
     {
     }
 
