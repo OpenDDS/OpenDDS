@@ -7,7 +7,7 @@ on:
       - master
       - latest-release
     tags:
-      - DDS-*
+      - v*
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
