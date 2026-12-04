@@ -54,8 +54,9 @@ namespace yard
                 mpFirst = pos;
                 mpLast = pos;
                 mpNext = NULL;
+                mpPrev = NULL;
                 mpChild = NULL;
-                mpLastChildPtr = &mpChild;
+                mpLastChild = NULL;
                 mpParent = parent;
                 mbCompleted = false;
             }
@@ -78,9 +79,12 @@ namespace yard
             {
                 assert(!IsCompleted());
                 assert(mpNext == NULL);
-                assert(*mpLastChildPtr == NULL);
-                *mpLastChildPtr = child;
-                mpLastChildPtr = &(child->mpNext);
+                child->mpPrev = mpLastChild;
+                if (mpLastChild)
+                    mpLastChild->mpNext = child;
+                else
+                    mpChild = child;
+                mpLastChild = child;
             }
 
 #ifdef OPENDDS_USE_NESTED_TEMPLATE_FWDECL
@@ -103,31 +107,13 @@ namespace yard
                 // This function only allows deletion of the last child
                 // in a list.
                 assert(p->mpNext == NULL);
-                assert(&(p->mpNext) == mpLastChildPtr);
-                assert(mpChild != NULL);
-
-                if (p == mpChild)
-                {
-                    delete p;
-                    mpChild = NULL;
-                    mpLastChildPtr = &mpChild;
-                }
+                assert(p == mpLastChild);
+                mpLastChild = p->mpPrev;
+                if (mpLastChild)
+                    mpLastChild->mpNext = NULL;
                 else
-                {
-                    // Start at first child
-                    AbstractNode* pBeforeLast = mpChild;
-
-                    // iterate through siblings, until we reach the child before
-                    // the last one
-                    while (pBeforeLast->mpNext != p)
-                    {
-                        pBeforeLast = pBeforeLast->mpNext;
-                        assert(pBeforeLast != NULL);
-                    }
-                    delete p;
-                    pBeforeLast->mpNext = NULL;
-                    mpLastChildPtr = &(pBeforeLast->mpNext);
-                }
+                    mpChild = NULL;
+                delete p;
             }
 
             // returns true iff there are any child nodes
@@ -249,7 +235,8 @@ namespace yard
             AbstractNode* mpParent;
             AbstractNode* mpChild;
             AbstractNode* mpNext;
-            AbstractNode** mpLastChildPtr;
+            AbstractNode* mpPrev;
+            AbstractNode* mpLastChild;
             TokenIter mpFirst;
             TokenIter mpLast;
         };
