@@ -43,6 +43,15 @@ public:
   void execute(const Bench::TestController::AllocatedScenario& allocated_scenario,
     Bench::TestController::Report& report);
 
+  /**
+   * Rewrite worker configs (by name, JSON) so none of the scenario's DDS traffic
+   * leaves the host: unicast discovery between local participant ports, multicast
+   * TTL 0, and no transport multicast.  Only RTPS discovery and rtps_udp transport
+   * sections are changed.
+   */
+  static void apply_local_only(const Bench::TestController::ScenarioPrototype& scenario_prototype,
+    std::map<std::string, std::string>& worker_configs);
+
 private:
   void customize_configs(std::map<std::string, std::string>& worker_configs);
   bool is_matched(const std::string& str, const std::string& wildcard) const;
