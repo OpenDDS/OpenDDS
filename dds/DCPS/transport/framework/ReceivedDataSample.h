@@ -59,6 +59,11 @@ public:
   /// total length of usable bytes (between rd_ptr and wr_ptr) of all Data Blocks
   size_t data_length() const;
 
+  /// Keep only the first length bytes, without changing the source message blocks.
+  /// Return false without modifying the sample if length exceeds data_length().
+  /// A length of zero removes all data blocks. Headers are not modified.
+  bool truncate(size_t length);
+
   void clear() { blocks_.clear(); }
 
   ACE_Message_Block* data(ACE_Allocator* mb_alloc = 0) const;

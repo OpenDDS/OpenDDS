@@ -166,7 +166,7 @@ RtpsUdpReceiveStrategy::handle_input(ACE_HANDLE fd)
       if (message_length > bytes_remaining_unsigned) {
         return 0;
       }
-      ReceivedDataSample rds = data_sample_header_.message_length() ? ReceivedDataSample(*cur_rb) : ReceivedDataSample();
+      ReceivedDataSample rds = message_length ? ReceivedDataSample(*cur_rb) : ReceivedDataSample();
       if (data_sample_header_.into_received_data_sample(rds)) {
 
         if (data_sample_header_.more_fragments() || receive_transport_header_.last_fragment()) {
