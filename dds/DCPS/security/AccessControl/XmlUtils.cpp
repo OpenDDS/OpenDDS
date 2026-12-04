@@ -73,8 +73,8 @@ namespace {
   // any entity is declared or loaded.
   class Parser : public xercesc::XercesDOMParser {
   public:
-    virtual void doctypeDecl(const xercesc::DTDElementDecl&, const XMLCh* const, const XMLCh* const,
-                             const bool, const bool)
+    virtual void doctypeDecl(const xercesc::DTDElementDecl&, const XMLCh*, const XMLCh*,
+                             bool, bool)
     {
       throw DoctypeNotAllowed();
     }
