@@ -233,6 +233,10 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
   return local_data->credentials->load_access_permissions(permissions_credential, ex);
 }
 
+// Longest remote dds.ca.sn that is parsed. Unescaping is quadratic, so oversized names from
+// unauthenticated peers are left to the handshake.
+static const size_t MAX_PARSED_CA_SUBJECT_NAME = 4096;
+
 // Implementations format dds.ca.sn differently, so accept any common rendering of the CA's name,
 // then compare parsed names. Unparsable names are left to the handshake.
 static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* remote)
@@ -254,8 +258,7 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
       return false;
     }
   }
-  // Unescaping is quadratic, so don't parse oversized names from unauthenticated peers
-  if (std::strlen(remote) > 4096) {
+  if (std::strlen(remote) > MAX_PARSED_CA_SUBJECT_NAME) {
     return false;
   }
   SSL::SubjectName remote_sn, local_sn;
