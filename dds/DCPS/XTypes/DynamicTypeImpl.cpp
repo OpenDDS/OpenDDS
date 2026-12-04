@@ -64,7 +64,11 @@ DDS::ReturnCode_t DynamicTypeImpl::get_member_by_name(DDS::DynamicTypeMember_ptr
 #if OPENDDS_CONFIG_IDL_MAP
 DDS::ReturnCode_t DynamicTypeImpl::get_all_members_by_name(DDS::DynamicTypeMembersByName& members)
 {
-  members = members_by_name_;
+  members.clear();
+  for (DynamicTypeMembersByName::const_iterator it = members_by_name_.begin();
+       it != members_by_name_.end(); ++it) {
+    members.insert(std::make_pair(it->first.c_str(), it->second));
+  }
   return DDS::RETCODE_OK;
 }
 #else
