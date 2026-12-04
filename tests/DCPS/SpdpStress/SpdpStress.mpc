@@ -1,0 +1,4 @@
+project: dcpsexe, dcps_test, dcps_rtps_udp {
+  exename = spdpstress
+  requires += built_in_topics
+}
