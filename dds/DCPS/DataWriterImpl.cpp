@@ -2900,8 +2900,8 @@ DDS::ReturnCode_t DataWriterImpl::setup_serialization()
     }
   } else if (DCPS_debug_level >= 2) {
     ACE_DEBUG((LM_DEBUG, "(%P|%t) DataWriterImpl::setup_serialization: "
-      "sample size is unbounded, not using data allocator, "
-      "always allocating from heap\n"));
+      "sample size is unbounded or its bound is over %B bytes, not using data allocator, "
+      "always allocating from heap\n", max_preallocated_sample_bound));
   }
   return DDS::RETCODE_OK;
 }
