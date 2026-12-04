@@ -22,6 +22,8 @@
 using std::string;
 using namespace AstTypeClassification;
 
+namespace {
+
 // Emit comparisons of two expressions of IDL type `type`, recursing into content that
 // is a key only because it is inside a sequence key, which TopicKeys has validated
 void
@@ -100,6 +102,8 @@ compare_key_content(const string& e1, const string& e2, AST_Type* type, bool use
   default:
     throw TopicKeys::Error(type, "this type is not supported as a key");
   }
+}
+
 }
 
 struct KeyLessThanWrapper {

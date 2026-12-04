@@ -1776,6 +1776,16 @@ namespace {
     }
   }
 
+  // XCDR2 puts a DHEADER on every array and sequence of non-primitive elements
+  void idl_max_serialized_size_collection_dheader(
+    Encoding::Kind encoding, AST_Type* elem_type, size_t& size)
+  {
+    if (!(classify(elem_type) & CL_PRIMITIVE) && encoding == Encoding::KIND_XCDR2) {
+      align(encoding, size, 4);
+      size += 4;
+    }
+  }
+
   /// Whether a bounded type always has the same serialized size, which is needed to
   /// pick a mutable member's XCDR2 EMHEADER form from its maximum size
   bool idl_is_fixed_size(AST_Type* type, FieldFilter field_filter)
@@ -1958,7 +1968,7 @@ namespace {
     case AST_Decl::NT_sequence: {
       AST_Sequence* seq_node = dynamic_cast<AST_Sequence*>(type);
       AST_Type* base_node = seq_node->base_type();
-      idl_max_serialized_size_dheader(encoding, exten, size);
+      idl_max_serialized_size_collection_dheader(encoding, base_node, size);
       size_t bound = seq_node->max_size()->ev()->u.ulval;
       align(encoding, size, 4);
       size += 4;
@@ -1968,7 +1978,7 @@ namespace {
     case AST_Decl::NT_array: {
       AST_Array* array_node = dynamic_cast<AST_Array*>(type);
       AST_Type* base_node = array_node->base_type();
-      idl_max_serialized_size_dheader(encoding, exten, size);
+      idl_max_serialized_size_collection_dheader(encoding, base_node, size);
       idl_max_serialized_size_repeating(
         encoding, size, base_node, array_element_count(array_node), nested(field_filter));
       break;

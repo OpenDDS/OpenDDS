@@ -1,0 +1,49 @@
+/*
+ * Distributed under the OpenDDS License.
+ * See: http://www.opendds.org/license.html
+ */
+
+// Built with --default-extensibility final (see KeyTest.mpc), so these anonymous
+// collections are final too, but XCDR2 still gives them a DHEADER
+module BoundFinal {
+
+  struct Inner {
+    long value;
+  };
+
+  enum Color {
+    RED,
+    GREEN
+  };
+
+  @topic
+  @appendable
+  struct StructArrayMessage {
+    Inner values[2];
+  };
+
+  @topic
+  @appendable
+  struct StringSeqMessage {
+    sequence<string<3>, 2> values;
+  };
+
+  @topic
+  @appendable
+  struct EnumArrayMessage {
+    Color values[2];
+  };
+
+  @topic
+  @mutable
+  struct MutableStructArrayMessage {
+    @id(0) Inner values[2];
+  };
+
+  @topic
+  @appendable
+  struct KeyedStructArrayMessage {
+    @key Inner values[2];
+  };
+
+};

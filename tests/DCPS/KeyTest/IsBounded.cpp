@@ -7,6 +7,7 @@
 
 #include "BoundTestTypeSupportImpl.h"
 #include "BoundTest2TypeSupportImpl.h"
+#include "BoundTestFinalDefaultTypeSupportImpl.h"
 
 #include <dds/DCPS/Definitions.h>
 #include <dds/DCPS/Serializer.h>
@@ -21,11 +22,9 @@ const Encoding encoding(Encoding::KIND_UNALIGNED_CDR);
 const Encoding xcdr1_encoding(Encoding::KIND_XCDR1);
 const Encoding xcdr2_encoding(Encoding::KIND_XCDR2);
 
-template<typename Type>
-bool assert_impl(
-  const Encoding& enc, const char* type_name, SerializedSizeBound expected_bound)
+bool check_bound(const Encoding& enc, const char* type_name,
+  SerializedSizeBound actual_bound, SerializedSizeBound expected_bound)
 {
-  const SerializedSizeBound actual_bound = MarshalTraits<Type>::serialized_size_bound(enc);
   // SerializedSizeBound has no operator==, and comparing through operator bool()
   // ignores the value, so check both explicitly
   const bool match = static_cast<bool>(actual_bound) == static_cast<bool>(expected_bound) &&
@@ -38,6 +37,21 @@ bool assert_impl(
     return true;
   }
   return false;
+}
+
+template<typename Type>
+bool assert_impl(
+  const Encoding& enc, const char* type_name, SerializedSizeBound expected_bound)
+{
+  return check_bound(enc, type_name, MarshalTraits<Type>::serialized_size_bound(enc), expected_bound);
+}
+
+template<typename Type>
+bool assert_key_only_bounded(
+  const Encoding& enc, const char* type_name, size_t expected_size)
+{
+  return check_bound(enc, type_name,
+    MarshalTraits<Type>::key_only_serialized_size_bound(enc), SerializedSizeBound(expected_size));
 }
 
 template<typename Type>
@@ -139,6 +153,11 @@ int ACE_TMAIN(int, ACE_TCHAR*[])
   failed |= assert_bounded<Bound::BoundedNestedMessage>("Bound::BoundedNestedMessage", 10);
   failed |= assert_unbounded<Bound::UnboundedNestedMessage>("Bound::UnboundedNestedMessage");
   failed |= assert_bounded<Bound::BoundedSequenceOfBoundedMessage>("Bound::BoundedSequenceOfBoundedMessage", 84);
+  // A sequence of primitives has no XCDR2 DHEADER, only the struct's own
+  failed |= assert_bounded<Bound::BoundedSequenceOfBoundedMessage>(
+    xcdr1_encoding, "Bound::BoundedSequenceOfBoundedMessage (XCDR1)", 84);
+  failed |= assert_bounded<Bound::BoundedSequenceOfBoundedMessage>(
+    xcdr2_encoding, "Bound::BoundedSequenceOfBoundedMessage (XCDR2)", 88);
   failed |= assert_unbounded<Bound::UnboundedSequenceOfBoundedMessage>("Bound::UnboundedSequenceOfBoundedMessage");
   failed |= assert_unbounded<Bound::BoundedSequenceOfUnboundedMessage>("Bound::BoundedSequenceOfUnboundedMessage");
   failed |= assert_unbounded<Bound::UnboundedSequenceOfUnboundedMessage>("Bound::UnboundedSequenceOfUnboundedMessage");
@@ -174,6 +193,70 @@ int ACE_TMAIN(int, ACE_TCHAR*[])
   failed |= assert_bounded<Bound::MutableBoundedUnionMessage>(
     // The implicitly appendable wrapping struct adds its own 4-byte XCDR2 DHEADER
     xcdr2_encoding, "Bound::MutableBoundedUnionMessage (XCDR2)", 24);
+
+  // XCDR2 collections of non-primitives have a DHEADER even when final by
+  // --default-extensibility final: struct DHEADER + array DHEADER + 2 * 4
+  {
+    BoundFinal::StructArrayMessage value;
+    value.values[0].value = 1;
+    value.values[1].value = 2;
+    failed |= assert_bounded<BoundFinal::StructArrayMessage>(
+      xcdr1_encoding, "BoundFinal::StructArrayMessage (XCDR1)", 8);
+    failed |= assert_bounded<BoundFinal::StructArrayMessage>(
+      xcdr2_encoding, "BoundFinal::StructArrayMessage (XCDR2)", 16);
+    failed |= assert_serializes_within_bound(
+      xcdr2_encoding, "BoundFinal::StructArrayMessage (XCDR2)", value, false);
+  }
+
+  // 4 + 4 + length 4 + 2 * (4 + 3 + 1)
+  {
+    BoundFinal::StringSeqMessage value;
+    value.values.length(2);
+    value.values[0] = "abc";
+    value.values[1] = "def";
+    failed |= assert_bounded<BoundFinal::StringSeqMessage>(
+      xcdr1_encoding, "BoundFinal::StringSeqMessage (XCDR1)", 20);
+    failed |= assert_bounded<BoundFinal::StringSeqMessage>(
+      xcdr2_encoding, "BoundFinal::StringSeqMessage (XCDR2)", 28);
+    failed |= assert_serializes_within_bound(
+      xcdr2_encoding, "BoundFinal::StringSeqMessage (XCDR2)", value, false);
+  }
+
+  // Enums aren't primitive, so they get the DHEADER too
+  {
+    BoundFinal::EnumArrayMessage value;
+    value.values[0] = BoundFinal::RED;
+    value.values[1] = BoundFinal::GREEN;
+    failed |= assert_bounded<BoundFinal::EnumArrayMessage>(
+      xcdr2_encoding, "BoundFinal::EnumArrayMessage (XCDR2)", 16);
+    failed |= assert_serializes_within_bound(
+      xcdr2_encoding, "BoundFinal::EnumArrayMessage (XCDR2)", value, false);
+  }
+
+  // XCDR2: DHEADER + 8-byte EMHEADER (12-byte member) + array DHEADER + 2 * 4;
+  // XCDR1: PID + 2 * 4 + list end
+  {
+    BoundFinal::MutableStructArrayMessage value;
+    value.values[0].value = 1;
+    value.values[1].value = 2;
+    failed |= assert_bounded<BoundFinal::MutableStructArrayMessage>(
+      xcdr1_encoding, "BoundFinal::MutableStructArrayMessage (XCDR1)", 16);
+    failed |= assert_bounded<BoundFinal::MutableStructArrayMessage>(
+      xcdr2_encoding, "BoundFinal::MutableStructArrayMessage (XCDR2)", 24);
+    failed |= assert_serializes_within_bound(
+      xcdr2_encoding, "BoundFinal::MutableStructArrayMessage (XCDR2)", value, false);
+  }
+
+  // The key-only form has the same DHEADERs
+  {
+    BoundFinal::KeyedStructArrayMessage value;
+    value.values[0].value = 1;
+    value.values[1].value = 2;
+    failed |= assert_key_only_bounded<BoundFinal::KeyedStructArrayMessage>(
+      xcdr2_encoding, "BoundFinal::KeyedStructArrayMessage key-only (XCDR2)", 16);
+    failed |= assert_serializes_within_bound(
+      xcdr2_encoding, "BoundFinal::KeyedStructArrayMessage key-only (XCDR2)", value, true);
+  }
 
   // A mutable key-only bound has to include each key field's own
   // parameter-list header, not just concatenate key field sizes.
