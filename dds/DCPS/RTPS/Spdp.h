@@ -26,6 +26,7 @@
 #include <dds/DCPS/ReactorTask.h>
 #include <dds/DCPS/ReactorEvent.h>
 #include <dds/DCPS/SporadicEvent.h>
+#include <dds/DCPS/ThreadStatusManager.h>
 #include <dds/DCPS/TimeTypes.h>
 
 #include <dds/DCPS/security/framework/SecurityConfig_rch.h>
@@ -584,7 +585,7 @@ private:
 #ifndef DDS_HAS_MINIMUM_BIT
     void thread_status_task();
     DCPS::PeriodicEvent_rch thread_status_event_;
-    DCPS::MonotonicTimePoint last_thread_status_harvest_;
+    DCPS::ThreadStatusManager::HarvestPosition last_thread_status_harvest_;
 #endif
     DCPS::RcHandle<DCPS::InternalDataReader<DCPS::NetworkInterfaceAddress> > network_interface_address_reader_;
 #if OPENDDS_CONFIG_SECURITY

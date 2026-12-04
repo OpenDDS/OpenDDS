@@ -4644,7 +4644,6 @@ void Spdp::SpdpTransport::thread_status_task()
   List removed;
   TheServiceParticipant->get_thread_status_manager().harvest(last_thread_status_harvest_, running, removed);
   const MonotonicTimePoint now = MonotonicTimePoint::now();
-  last_thread_status_harvest_ = now;
   for (List::const_iterator i = removed.begin(); i != removed.end(); ++i) {
     DCPS::InternalThreadBuiltinTopicData data;
     data.thread_id = i->bit_key().c_str();
