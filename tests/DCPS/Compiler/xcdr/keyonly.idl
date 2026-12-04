@@ -50,6 +50,15 @@ default:
 };
 
 @topic
+@mutable
+union KeyedMutableUnion switch (@key long) {
+case 0:
+  char short_value;
+default:
+  long default_value;
+};
+
+@topic
 @appendable
 struct ComplexUnkeyedStruct {
   BasicUnkeyedStruct unkeyed_struct_value;
