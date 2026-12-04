@@ -24,6 +24,7 @@ EntityImpl::EntityImpl()
   , status_condition_(new StatusConditionImpl(this))
   , observer_()
   , events_(Observer::e_NONE)
+  , enabling_(0)
   , instance_handle_(DDS::HANDLE_NIL)
 {
 }
@@ -89,6 +90,31 @@ bool
 EntityImpl::get_deleted() const
 {
   return entity_deleted_;
+}
+
+bool EntityImpl::set_deleted_unless_enabling()
+{
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, g, enable_lock_, false);
+  if (enabling_) {
+    return false;
+  }
+  entity_deleted_ = true;
+  return true;
+}
+
+EntityImpl::EnableScope::EnableScope(EntityImpl& entity)
+  : entity_(entity)
+  , ok_(false)
+{
+  ACE_Guard<ACE_Thread_Mutex> g(entity_.enable_lock_);
+  ++entity_.enabling_;
+  ok_ = !entity_.get_deleted();
+}
+
+EntityImpl::EnableScope::~EnableScope()
+{
+  ACE_Guard<ACE_Thread_Mutex> g(entity_.enable_lock_);
+  --entity_.enabling_;
 }
 
 Observer_rch EntityImpl::get_observer(Observer::Event e)

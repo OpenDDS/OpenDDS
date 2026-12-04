@@ -1035,6 +1035,10 @@ DDS::ReturnCode_t
 DataReaderImpl::wait_for_historical_data(
     const DDS::Duration_t & /* max_wait */)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   // Add your implementation here
   return DDS::RETCODE_OK;
 }
@@ -1110,6 +1114,11 @@ DataReaderImpl::enable()
   // - Calling enable on an already enabled Entity has no effect and returns OK.
   // - Calling enable on an Entity whose factory is not enabled will fail
   //   and return PRECONDITION_NOT_MET.
+
+  const EnableScope enable_scope(*this);
+  if (!enable_scope.ok()) {
+    return DDS::RETCODE_ALREADY_DELETED;
+  }
 
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
@@ -3094,6 +3103,10 @@ DataReaderImpl::enable_multi_topic(MultiTopicImpl* mt)
 void
 DataReaderImpl::update_subscription_params(const DDS::StringSeq& params) const
 {
+  // enable() sends the current parameters
+  if (!enabled_) {
+    return;
+  }
   Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
   disco->update_subscription_params(domain_id_,
       dp_id_,

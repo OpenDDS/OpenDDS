@@ -183,8 +183,8 @@ SubscriberImpl::create_datareader(
           }
           return DDS::DataReader::_nil();
         }
-        multitopic_reader_enabled(dr);
       }
+      add_multitopic_reader(dr);
       return dr._retn();
     } catch (const std::exception& e) {
       if (DCPS_debug_level > 0) {
@@ -302,6 +302,27 @@ SubscriberImpl::delete_datareader(::DDS::DataReader_ptr a_datareader)
           retcode_to_string(rc), reason));
       }
       return rc;
+    }
+
+    bool not_enabled = false;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
+      const DataReaderSet::iterator it = readers_not_enabled_.find(dr_servant);
+      if (it != readers_not_enabled_.end()) {
+        if (!dr_servant->set_deleted_unless_enabling()) {
+          return DDS::RETCODE_PRECONDITION_NOT_MET;
+        }
+        readers_not_enabled_.erase(it);
+        not_enabled = true;
+      }
+    }
+    if (not_enabled) {
+      // Never enabled, or its enable failed; only local cleanup is done.
+      dr_servant->cleanup();
+      return DDS::RETCODE_OK;
+    }
+    if (!dr_servant->is_enabled()) {
+      return DDS::RETCODE_ERROR;
     }
 
     // marks entity as deleted and stops future associating
@@ -450,6 +471,10 @@ SubscriberImpl::delete_contained_entities()
 
     for (it = datareader_map_.begin(); it != itEnd; ++it) {
       drs.push_back(it->second.in());
+    }
+    for (DataReaderSet::iterator nit = readers_not_enabled_.begin();
+         nit != readers_not_enabled_.end(); ++nit) {
+      drs.push_back(nit->in());
     }
   }
 
@@ -879,6 +904,11 @@ SubscriberImpl::enable()
     return DDS::RETCODE_OK;
   }
 
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, enable_guard, enable_readers_lock_, DDS::RETCODE_ERROR);
+  if (this->is_enabled()) {
+    return DDS::RETCODE_OK;
+  }
+
   RcHandle<DomainParticipantImpl> participant = this->participant_.lock();
   if (!participant || !participant->is_enabled()) {
     return DDS::RETCODE_PRECONDITION_NOT_MET;
@@ -893,10 +923,11 @@ SubscriberImpl::enable()
   this->set_enabled();
 
   if (qos_.entity_factory.autoenable_created_entities) {
+    // reader_enabled removes each reader that enables; failures stay tracked
     DataReaderSet readers;
     {
       ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
-      readers_not_enabled_.swap(readers);
+      readers = readers_not_enabled_;
     }
     for (DataReaderSet::iterator it = readers.begin(); it != readers.end(); ++it) {
       (*it)->enable();
@@ -912,11 +943,13 @@ bool SubscriberImpl::is_clean(String* leftover_entities) const
     leftover_entities->clear();
   }
 
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, false);
   size_t reader_count = datareader_map_.size();
   if (reader_count && !TheTransientKludge->is_enabled()) {
     // BIT datareaders.
     reader_count = reader_count == NUMBER_OF_BUILT_IN_TOPICS ? 0 : reader_count;
   }
+  reader_count += readers_not_enabled_.size();
   if (leftover_entities && reader_count) {
     *leftover_entities += to_dds_string(reader_count) + " reader(s)";
   }
@@ -959,10 +992,11 @@ SubscriberImpl::reader_enabled(const char*     topic_name,
 
 #ifndef OPENDDS_NO_MULTI_TOPIC
 DDS::ReturnCode_t
-SubscriberImpl::multitopic_reader_enabled(DDS::DataReader_ptr reader)
+SubscriberImpl::add_multitopic_reader(DDS::DataReader_ptr reader)
 {
   DDS::TopicDescription_var td = reader->get_topicdescription();
   CORBA::String_var topic = td->get_name();
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
   multitopic_reader_map_[topic.in()] = DDS::DataReader::_duplicate(reader);
   return DDS::RETCODE_OK;
 }
