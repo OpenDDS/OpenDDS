@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5366
 
 .. news-start-section: Fixes
 - Docker images are published for releases again.
