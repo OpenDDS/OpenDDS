@@ -207,6 +207,8 @@ namespace {
 
 TEST(dds_DCPS_XTypes_TypeLookupService, AddSccOnlyWhenComplete)
 {
+  OpenDDS::DCPS::LogRestore restore;
+  OpenDDS::DCPS::log_level.set(OpenDDS::DCPS::LogLevel::None);
   const ValidateTypeObjects validate(true);
   const TypeIdentifierTypeObjectPairSeq scc = node_scc(EK_MINIMAL);
 
