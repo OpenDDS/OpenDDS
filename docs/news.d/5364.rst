@@ -2,6 +2,6 @@
 
 .. news-start-section: Fixes
 - Partition names, permissions patterns and governance topic expressions with a ``[`` that has no closing ``]`` now match that ``[`` as a plain character instead of reading past the end of the pattern.
-- Content filter ``LIKE`` patterns now treat ``[`` and ``\\`` as plain characters, since only ``%`` and ``_`` are special there.
+- Content filter ``LIKE`` patterns now treat ``[`` and ``\`` as plain characters, since only ``%`` and ``_`` are special there.
 
 .. news-end-section
