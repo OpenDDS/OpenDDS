@@ -4,6 +4,11 @@
 - Fixed unchecked allocations when deserializing ``TypeObject`` bound and union label sequences, where a small malformed discovery parameter could cause a multi-gigabyte allocation.
 .. news-end-section
 
+.. news-start-section: Fixes
+- Fixed ``serialized_size_bound()`` being too small for ``@final`` types with ``@optional`` members or bounded maps, and for XCDR2 arrays and sequences of non-primitive elements under ``--default-extensibility final``.
+  Writing such a sample could fail.
+.. news-end-section
+
 .. news-start-section: Additions
 - Appendable and mutable structs and unions now report a finite ``serialized_size_bound()`` and ``key_only_serialized_size_bound()`` when their contents are bounded.
   This lets a ``DataWriter`` for such a topic use its preallocated sample buffers instead of always allocating from the heap.

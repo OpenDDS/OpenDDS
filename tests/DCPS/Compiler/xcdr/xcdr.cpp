@@ -188,7 +188,8 @@ template<typename TypeA, typename TypeB>
   const char* a_expr, const char* b_expr,
   const SerializedSizeBound& a, const SerializedSizeBound& b)
 {
-  return a == b ? ::testing::AssertionSuccess() :
+  // No operator==, and comparing through operator bool() ignores the value
+  return a.to_string() == b.to_string() ? ::testing::AssertionSuccess() :
     (::testing::AssertionFailure()
       << a_expr << " (" << a.to_string() << ") isn't the same as "
       << b_expr << " (" << b.to_string() << ").\n");
@@ -322,15 +323,14 @@ void baseline_checks_vwrite(const Encoding& encoding, const Type& value, const D
 
 template<typename Type>
 void baseline_checks(const Encoding& encoding, const DataView& expected_cdr,
-  SerializedSizeBound bound = SerializedSizeBound())
+  SerializedSizeBound bound, SerializedSizeBound key_only_bound)
 {
   EXPECT_PRED_FORMAT2(assert_SerializedSizeBound,
     MarshalTraits<Type>::serialized_size_bound(encoding), bound);
 
-  // Every type exercised here (via COMMON_FIELDS et al.) is keyless, so its
-  // key-only wire form is always empty, regardless of extensibility.
+  // These types are keyless, so the key-only form is at most an XCDR2 DHEADER or XCDR1 list end
   EXPECT_PRED_FORMAT2(assert_SerializedSizeBound,
-    MarshalTraits<Type>::key_only_serialized_size_bound(encoding), SerializedSizeBound(0));
+    MarshalTraits<Type>::key_only_serialized_size_bound(encoding), key_only_bound);
 
   Type value;
   set_values(value);
@@ -448,7 +448,7 @@ const size_t final_xcdr1_struct_max_size = 24;
 
 TEST(BasicTests, FinalXcdr1Struct)
 {
-  baseline_checks<FinalStruct>(xcdr1, final_xcdr1_struct_expected, final_xcdr1_struct_max_size);
+  baseline_checks<FinalStruct>(xcdr1, final_xcdr1_struct_expected, final_xcdr1_struct_max_size, 0);
 }
 
 const DataView appendable_xcdr1_struct_expected(final_xcdr1_struct_expected);
@@ -457,7 +457,7 @@ TEST(BasicTests, AppendableXcdr1Struct)
 {
   // Appendable has no per-member overhead in XCDR1, so it's bounded exactly
   // like FinalStruct.
-  baseline_checks<AppendableStruct>(xcdr1, appendable_xcdr1_struct_expected, final_xcdr1_struct_max_size);
+  baseline_checks<AppendableStruct>(xcdr1, appendable_xcdr1_struct_expected, final_xcdr1_struct_max_size, 0);
 }
 
 const unsigned char mutable_xcdr1_struct_expected[] = {
@@ -482,7 +482,8 @@ const unsigned char mutable_xcdr1_struct_expected[] = {
 TEST(BasicTests, MutableXcdr1Struct)
 {
   // All fields are fixed-size, so the actual size is the bound.
-  baseline_checks<MutableStruct>(xcdr1, mutable_xcdr1_struct_expected, sizeof(mutable_xcdr1_struct_expected));
+  // The key-only form is just the list end
+  baseline_checks<MutableStruct>(xcdr1, mutable_xcdr1_struct_expected, sizeof(mutable_xcdr1_struct_expected), 4);
 }
 
 // XCDR2 =====================================================================
@@ -508,7 +509,7 @@ const size_t final_xcdr2_struct_max_size = 20;
 
 TEST(BasicTests, FinalXcdr2Struct)
 {
-  baseline_checks<FinalStruct>(xcdr2, FinalXcdr2StructExpectedBE::expected, final_xcdr2_struct_max_size);
+  baseline_checks<FinalStruct>(xcdr2, FinalXcdr2StructExpectedBE::expected, final_xcdr2_struct_max_size, 0);
 }
 
 TEST(BasicTests, FinalXcdr2StructLE)
@@ -539,9 +540,9 @@ const unsigned AppendableXcdr2StructExpectedBE::layout[] = {4,2,2,4,1,3,8};
 TEST(BasicTests, AppendableXcdr2Struct)
 {
   // All fields are fixed-size, so the actual size (delimiter included) is
-  // the bound.
+  // the bound. The key-only form is just the DHEADER.
   baseline_checks<AppendableStruct>(
-    xcdr2, AppendableXcdr2StructExpectedBE::expected, sizeof(AppendableXcdr2StructExpectedBE::expected));
+    xcdr2, AppendableXcdr2StructExpectedBE::expected, sizeof(AppendableXcdr2StructExpectedBE::expected), 4);
 }
 
 TEST(BasicTests, AppendableXcdr2StructLE)
@@ -565,9 +566,9 @@ const unsigned MutableXcdr2StructExpectedBE::layout[] = {4,4,2,2,4,4,4,1,3,4,8};
 TEST(BasicTests, MutableXcdr2Struct)
 {
   // All fields are fixed-size, so the actual size (delimiter included) is
-  // the bound.
+  // the bound. The key-only form is just the DHEADER.
   baseline_checks<MutableStruct>(
-    xcdr2, MutableXcdr2StructExpectedBE::expected, sizeof(MutableXcdr2StructExpectedBE::expected));
+    xcdr2, MutableXcdr2StructExpectedBE::expected, sizeof(MutableXcdr2StructExpectedBE::expected), 4);
 }
 
 TEST(BasicTests, MutableXcdr2StructLE)
@@ -1323,9 +1324,9 @@ const unsigned MutableStructExpectedXcdr2BE::layout[] = {4,4,2,2,4,4,4,1,3,4,8};
 
 TEST(MutableTests, BaselineXcdr1Test)
 {
-  // All fields are fixed-size, so the actual size is the bound.
+  // All fields are fixed-size, so the actual size is the bound. The key-only form is just the list end.
   baseline_checks<MutableStructWithExplicitIDs>(
-    xcdr1, mutable_struct_expected_xcdr1, sizeof(mutable_struct_expected_xcdr1));
+    xcdr1, mutable_struct_expected_xcdr1, sizeof(mutable_struct_expected_xcdr1), 4);
 }
 
 // ---------- Extended XCDR1 parameter headers
@@ -1411,9 +1412,9 @@ TEST(MutableTests, ExtendedXcdr1HeaderFromMemberSize)
 TEST(MutableTests, BaselineXcdr2Test)
 {
   // All fields are fixed-size, so the actual size (delimiter included) is
-  // the bound.
+  // the bound. The key-only form is just the DHEADER.
   baseline_checks<MutableStructWithExplicitIDs>(
-    xcdr2, MutableStructExpectedXcdr2BE::expected, sizeof(MutableStructExpectedXcdr2BE::expected));
+    xcdr2, MutableStructExpectedXcdr2BE::expected, sizeof(MutableStructExpectedXcdr2BE::expected), 4);
 }
 
 TEST(MutableTests, BaselineXcdr2TestLE)
