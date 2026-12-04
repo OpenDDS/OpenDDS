@@ -1,6 +1,6 @@
 .. news-prs: none
 
 .. news-start-section: Security
-- The built-in cryptographic plugin now checks the CryptoContent length and the length of encrypted data against the received data before decrypting or verifying it.
+- Encrypted RTPS messages, submessages, and serialized payloads whose CryptoContent length exceeds the received data, or is too large to decrypt or verify, are now rejected by the built-in cryptographic plugin.
 
 .. news-end-section

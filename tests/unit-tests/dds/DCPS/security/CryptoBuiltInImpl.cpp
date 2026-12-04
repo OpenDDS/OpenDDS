@@ -1307,6 +1307,31 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
       EXPECT_FALSE(regr_decode_padded(get_inst(), dwch, encoded, octetsToNext, postfixOffset - 4, plain, ex2));
       EXPECT_STREQ("Submessage length out of bounds", ex2.message.in());
     }
+
+    if (masks[i] != PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED) {
+      continue;
+    }
+
+    // A CryptoContent length that fits in the input but not in the SEC_BODY.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u32(tampered, BodyContentOffset, octetsToNext - 3u);
+      SecurityException ex2;
+      EXPECT_FALSE(get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_STREQ("CryptoContent length out of bounds", ex2.message.in());
+    }
+
+    // A 2-byte SEC_BODY followed by a SEC_POSTFIX that parses; bytes 30-31 are both
+    // the low half of the CryptoContent length (4) and the SEC_POSTFIX id and flags.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u16(tampered, BodyOctetsToNextOffset, 2);
+      regr_tamper_u32(tampered, BodyContentOffset, 4);
+      std::memset(tampered.get_buffer() + BodyContentOffset + 4, 0, 22); // length, MAC, no receiver MACs
+      SecurityException ex2;
+      EXPECT_FALSE(get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_STREQ("CryptoContent length out of bounds", ex2.message.in());
+    }
   }
 }
 
@@ -1331,11 +1356,11 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
   const ParticipantCryptoHandle pch = kef.register_local_participant(1, 1, no_properties, psa, ex);
   ASSERT_NE(DDS::HANDLE_NIL, pch);
 
-  // RTPS Header followed by one 12-byte submessage.
-  init_buffer(32, 3);
+  // RTPS Header followed by one 13-byte submessage, so the SEC_BODY needs padding.
+  init_buffer(33, 3);
   const CORBA::Octet header[] = {'R', 'T', 'P', 'S', 2, 5, 1, 15};
   std::memcpy(get_buffer().get_buffer(), header, sizeof header);
-  const CORBA::Octet submessage[] = {0x80, 0, 0, 8};
+  const CORBA::Octet submessage[] = {0x80, 0, 0, 9};
   std::memcpy(get_buffer().get_buffer() + 20, submessage, sizeof submessage);
 
   ParticipantCryptoHandleSeq receivers;
@@ -1347,6 +1372,8 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
   ASSERT_GT(encoded.length(), RtpsCryptoContentLengthOffset + 4);
   const unsigned int submessageLength = encoded[RtpsCryptoContentLengthOffset - 2] << 8
     | encoded[RtpsCryptoContentLengthOffset - 1];
+  // The ciphertext (plaintext plus a 4-byte INFO_SRC header) is shorter than the padded SEC_BODY allows.
+  ASSERT_LT(get_buffer().length() + 4u, submessageLength - 4u);
 
   {
     DDS::OctetSeq plain;
@@ -1355,7 +1382,7 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
     EXPECT_EQ(get_buffer(), plain);
   }
 
-  // The largest length that fits in the SEC_BODY is within bounds.
+  // The largest length that fits in the padded SEC_BODY is within bounds.
   {
     DDS::OctetSeq tampered(encoded), plain;
     regr_tamper_u32(tampered, RtpsCryptoContentLengthOffset, submessageLength - 4);
@@ -1364,7 +1391,7 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
     EXPECT_STRNE("CryptoContent length out of bounds", ex2.message.in());
   }
 
-  // 0xFFFFFFFC..0xFFFFFFFF wrapped the old "length + 4 > submessageLength" check.
+  // Lengths that don't fit in the SEC_BODY are rejected, up to the 32-bit maximum.
   const unsigned int rejected[] = {submessageLength - 3, 0xFFFFFFFBu,
                                    0xFFFFFFFCu, 0xFFFFFFFDu, 0xFFFFFFFEu, 0xFFFFFFFFu};
   for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; ++i) {
