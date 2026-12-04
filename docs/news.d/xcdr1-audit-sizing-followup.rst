@@ -9,6 +9,7 @@
   Writing such a sample could fail.
 - A ``DataWriter`` now preallocates sample buffers only for types whose serialized size bound is at most 64 KiB; samples of types with larger bounds are allocated by their actual size, like unbounded types.
   Before, a large bound reserved that many bytes per buffer up front, and a failed preallocation could crash.
+- Fixed ``DynamicData`` key comparison treating array and sequence keys of structs or unions as equal, which merged their instances.
 .. news-end-section
 
 .. news-start-section: Additions

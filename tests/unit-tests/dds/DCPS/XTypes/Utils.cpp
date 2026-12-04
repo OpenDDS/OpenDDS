@@ -561,6 +561,106 @@ TEST_F(dds_DCPS_XTypes_Utils, less_than)
   ASSERT_FALSE(is_less_than);
 }
 
+namespace {
+  DDS::DynamicData_var new_data(DDS::DynamicType_ptr type)
+  {
+    return DDS::DynamicDataFactory::get_instance()->create_data(type);
+  }
+
+  // Makes a sample whose key collection (member 0) has elements built by set_elem
+  template <typename SetElem>
+  DDS::DynamicData_var make_sample(DDS::DynamicType_ptr type, const ACE_CDR::Long* values,
+    ACE_CDR::ULong count, SetElem set_elem)
+  {
+    DDS::DynamicData_var sample = new_data(type);
+    DDS::DynamicData_var collection;
+    EXPECT_RC_OK(sample->get_complex_value(collection, 0));
+    DDS::DynamicType_var collection_type = collection->type();
+    DDS::TypeDescriptor_var td;
+    EXPECT_RC_OK(collection_type->get_descriptor(td));
+    DDS::DynamicType_var elem_type = get_base_type(td->element_type());
+    for (ACE_CDR::ULong i = 0; i < count; ++i) {
+      DDS::DynamicData_var elem = new_data(elem_type);
+      set_elem(elem, values[2 * i], values[2 * i + 1]);
+      EXPECT_RC_OK(collection->set_complex_value(collection->get_member_id_at_index(i), elem));
+    }
+    EXPECT_RC_OK(sample->set_complex_value(0, collection));
+    return sample;
+  }
+
+  // KeyElem: key id, then the non-key other
+  void set_key_elem(DDS::DynamicData_ptr elem, ACE_CDR::Long id, ACE_CDR::Long other)
+  {
+    EXPECT_RC_OK(elem->set_int32_value(0, id));
+    EXPECT_RC_OK(elem->set_int32_value(1, other));
+  }
+
+  // KeyUnionElem: discriminator, then the selected branch's value (branch ids start at 1)
+  void set_key_union_elem(DDS::DynamicData_ptr elem, ACE_CDR::Long disc, ACE_CDR::Long value)
+  {
+    if (disc == 0) {
+      EXPECT_RC_OK(elem->set_int32_value(1, value));
+    } else {
+      EXPECT_RC_OK(elem->set_int16_value(2, static_cast<ACE_CDR::Short>(value)));
+    }
+    ACE_CDR::Long actual = -1;
+    EXPECT_RC_OK(elem->get_int32_value(actual, DISCRIMINATOR_ID));
+    EXPECT_EQ(disc, actual);
+  }
+
+  void expect_key_order(DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, bool a_less, bool b_less)
+  {
+    bool result = false;
+    EXPECT_RC_OK(key_less_than(result, a, b));
+    EXPECT_EQ(a_less, result);
+    EXPECT_RC_OK(key_less_than(result, b, a));
+    EXPECT_EQ(b_less, result);
+  }
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_struct_sequence_elements)
+{
+  add_type<StructSeqKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<StructSeqKey>();
+  const ACE_CDR::Long base[] = {1, 10};
+  const ACE_CDR::Long other_differs[] = {1, 20};
+  const ACE_CDR::Long key_differs[] = {2, 10};
+  DDS::DynamicData_var a = make_sample(dt, base, 1, set_key_elem);
+  DDS::DynamicData_var b = make_sample(dt, other_differs, 1, set_key_elem);
+  DDS::DynamicData_var c = make_sample(dt, key_differs, 1, set_key_elem);
+  expect_key_order(a, b, false, false);
+  expect_key_order(a, c, true, false);
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_struct_array_elements)
+{
+  add_type<StructArrayKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<StructArrayKey>();
+  const ACE_CDR::Long base[] = {1, 10, 2, 10};
+  const ACE_CDR::Long other_differs[] = {1, 10, 2, 20};
+  const ACE_CDR::Long key_differs[] = {1, 10, 3, 10};
+  DDS::DynamicData_var a = make_sample(dt, base, 2, set_key_elem);
+  DDS::DynamicData_var b = make_sample(dt, other_differs, 2, set_key_elem);
+  DDS::DynamicData_var c = make_sample(dt, key_differs, 2, set_key_elem);
+  expect_key_order(a, b, false, false);
+  expect_key_order(c, a, false, true);
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_union_sequence_elements)
+{
+  add_type<UnionSeqKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<UnionSeqKey>();
+  const ACE_CDR::Long base[] = {0, 5};
+  const ACE_CDR::Long value_differs[] = {0, 6};
+  const ACE_CDR::Long disc_differs[] = {1, 5};
+  DDS::DynamicData_var a = make_sample(dt, base, 1, set_key_union_elem);
+  DDS::DynamicData_var b = make_sample(dt, value_differs, 1, set_key_union_elem);
+  DDS::DynamicData_var c = make_sample(dt, disc_differs, 1, set_key_union_elem);
+  // Only the discriminator is part of the key
+  expect_key_order(a, b, false, false);
+  expect_key_order(a, c, true, false);
+}
+
 TEST_F(dds_DCPS_XTypes_Utils, MemberPathParser)
 {
 

@@ -831,10 +831,14 @@ namespace {
     }
   }
 
+  DDS::ReturnCode_t compare_values(
+    int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter);
+
   DDS::ReturnCode_t member_compare(int& result,
     DDS::DynamicData_ptr a_data, DDS::MemberId a_id,
-    DDS::DynamicData_ptr b_data, DDS::MemberId b_id)
+    DDS::DynamicData_ptr b_data, DDS::MemberId b_id, Filter filter)
   {
+    result = 0;
     DDS::DynamicType_var a_type;
     DDS::ReturnCode_t rc = get_member_type(a_type, a_data, a_id);
     if (rc != DDS::RETCODE_OK) {
@@ -1071,13 +1075,37 @@ namespace {
             case TK_ARRAY:
             case TK_SEQUENCE:
               {
+                DDS::TypeDescriptor_var td;
+                a_rc = b_rc = a_type->get_descriptor(td);
+                if (a_rc != DDS::RETCODE_OK) {
+                  break;
+                }
+                DDS::DynamicType_var elem_type = get_base_type(td->element_type());
+                const DDS::TypeKind elem_tk = elem_type->get_kind();
+                // Like the generated KeyLessThan, only a struct element's keys or a union's
+                // discriminator count toward a key
+                const bool aggregated = elem_tk == TK_STRUCTURE || elem_tk == TK_UNION;
+                const Filter elem_filter = (filter == Filter_Keys || filter == Filter_NestedKeys) ?
+                  Filter_NestedKeys : Filter_All;
+
                 const DDS::UInt32 a_count = a_value->get_item_count();
                 const DDS::UInt32 b_count = b_value->get_item_count();
                 const DDS::UInt32 count = std::min(a_count, b_count);
                 for (DDS::UInt32 i = 0; a_rc == DDS::RETCODE_OK && i < count && result == 0; ++i) {
-                  a_rc = b_rc = member_compare(result,
-                    a_value, a_value->get_member_id_at_index(i),
-                    b_value, b_value->get_member_id_at_index(i));
+                  const DDS::MemberId a_elem_id = a_value->get_member_id_at_index(i);
+                  const DDS::MemberId b_elem_id = b_value->get_member_id_at_index(i);
+                  if (aggregated) {
+                    DDS::DynamicData_var a_elem;
+                    DDS::DynamicData_var b_elem;
+                    a_rc = a_value->get_complex_value(a_elem, a_elem_id);
+                    b_rc = b_value->get_complex_value(b_elem, b_elem_id);
+                    if (a_rc == DDS::RETCODE_OK && b_rc == DDS::RETCODE_OK) {
+                      a_rc = b_rc = compare_values(result, a_elem, b_elem, elem_filter);
+                    }
+                  } else {
+                    a_rc = b_rc = member_compare(result,
+                      a_value, a_elem_id, b_value, b_elem_id, filter);
+                  }
                 }
                 if (result == 0 && a_count != b_count) {
                   result = count == a_count ? -1 : 1;
@@ -1126,6 +1154,56 @@ namespace {
 
     return DDS::RETCODE_OK;
   }
+
+  // Three-way comparison of the values selected by filter, in get_values() order
+  DDS::ReturnCode_t compare_values(
+    int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter)
+  {
+    DDS::DynamicType_var a_type = a->type();
+    MemberPathVec paths;
+    DDS::ReturnCode_t rc = get_values(a_type, paths, filter);
+    if (rc != DDS::RETCODE_OK) {
+      if (log_level >= LogLevel::Notice) {
+        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: get_keys failed: %C\n",
+          retcode_to_string(rc)));
+      }
+      return rc;
+    }
+
+    result = 0;
+    for (MemberPathVec::iterator it = paths.begin(); it != paths.end(); it++) {
+      DDS::DynamicData_var a_container;
+      DDS::MemberId a_member_id;
+      rc = it->get_member_from_data(a, a_container, a_member_id);
+      if (rc != DDS::RETCODE_OK) {
+        if (log_level >= LogLevel::Notice) {
+          ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
+            "get_member_from_data for a failed: %C\n",
+            retcode_to_string(rc)));
+        }
+        return rc;
+      }
+
+      DDS::DynamicData_var b_container;
+      DDS::MemberId b_member_id;
+      rc = it->get_member_from_data(b, b_container, b_member_id);
+      if (rc != DDS::RETCODE_OK) {
+        if (log_level >= LogLevel::Notice) {
+          ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
+            "get_member_from_data for b failed: %C\n",
+            retcode_to_string(rc)));
+        }
+        return rc;
+      }
+
+      rc = member_compare(result, a_container, a_member_id, b_container, b_member_id, filter);
+      if (rc != DDS::RETCODE_OK || result != 0) {
+        return rc;
+      }
+    }
+
+    return DDS::RETCODE_OK;
+  }
 }
 
 bool dynamic_data_equal(DDS::DynamicData_ptr lhs, DDS::DynamicData_ptr rhs)
@@ -1146,55 +1224,10 @@ bool dynamic_data_equal(DDS::DynamicData_ptr lhs, DDS::DynamicData_ptr rhs)
 DDS::ReturnCode_t less_than(
   bool& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter)
 {
-  DDS::DynamicType_var a_type = a->type();
-  MemberPathVec paths;
-  DDS::ReturnCode_t rc = get_values(a_type, paths, filter);
-  if (rc != DDS::RETCODE_OK) {
-    if (log_level >= LogLevel::Notice) {
-      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: get_keys failed: %C\n",
-        retcode_to_string(rc)));
-    }
-    return rc;
-  }
-
-  result = false;
-  for (MemberPathVec::iterator it = paths.begin(); it != paths.end(); it++) {
-    DDS::DynamicData_var a_container;
-    DDS::MemberId a_member_id;
-    rc = it->get_member_from_data(a, a_container, a_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      if (log_level >= LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
-          "get_member_from_data for a failed: %C\n",
-          retcode_to_string(rc)));
-      }
-      return rc;
-    }
-
-    DDS::DynamicData_var b_container;
-    DDS::MemberId b_member_id;
-    rc = it->get_member_from_data(b, b_container, b_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      if (log_level >= LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
-          "get_member_from_data for b failed: %C\n",
-          retcode_to_string(rc)));
-      }
-      return rc;
-    }
-
-    int compare = 0;
-    rc = member_compare(compare, a_container, a_member_id, b_container, b_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      return rc;
-    }
-    if (compare != 0) {
-      result = compare < 0;
-      return DDS::RETCODE_OK;
-    }
-  }
-
-  return DDS::RETCODE_OK;
+  int compare = 0;
+  const DDS::ReturnCode_t rc = compare_values(compare, a, b, filter);
+  result = rc == DDS::RETCODE_OK && compare < 0;
+  return rc;
 }
 
 DDS::ReturnCode_t key_less_than(bool& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b)
@@ -1204,7 +1237,7 @@ DDS::ReturnCode_t key_less_than(bool& result, DDS::DynamicData_ptr a, DDS::Dynam
 
 DDS::ReturnCode_t compare_members(int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, DDS::MemberId id)
 {
-  return member_compare(result, a, id, b, id);
+  return member_compare(result, a, id, b, id, Filter_All);
 }
 
 DDS::ReturnCode_t get_member_type(DDS::DynamicType_var& member_type,
