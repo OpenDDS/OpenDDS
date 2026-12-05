@@ -225,8 +225,6 @@ Before Running the Release Script
   - The following `Perl CPAN modules <http://www.cpan.org/modules/INSTALL.html>`__ are required (`Perl core modules <https://perldoc.perl.org/modules>`__ should not be listed here):
 
     - ``Pithub``
-    - ``Net::SFTP::Foreign``
-    - ``Time::Piece``
     - ``LWP::UserAgent``
     - ``LWP::Protocol::https``
 
@@ -234,7 +232,7 @@ Before Running the Release Script
 
     .. code-block:: bash
 
-        cpan -T -i Pithub Net::SFTP::Foreign Time::Piece LWP::UserAgent LWP::Protocol::https
+        cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https
 
     If Pithub gives errors about https url not be supported, then it might be necessary to install `Net::SSLeay <https://metacpan.org/pod/Net::SSLeay>`__ which also requires openssl.
 
@@ -271,7 +269,7 @@ The following script demonstrates how to prepare a container to perform a releas
     podman run --rm -ti ubuntu /bin/bash
     apt update
     apt install zip git g++ make libssl-dev zlib1g-dev rustc cargo python3 python3-venv vim
-    cpan -T -i Pithub Net::SFTP::Foreign Time::Piece LWP::UserAgent LWP::Protocol::https Net::SSLeay
+    cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https Net::SSLeay
     git config --global user.email "YOUR EMAIL"
     git config --global user.name "YOUR NAME"
     export GITHUB_TOKEN="YOUR GITHUB TOKEN"
@@ -339,14 +337,20 @@ As stated earlier, a micro release only contains fixes.
 If a bug is found in a release version, the fix should first be applied to the development branch for the corresponding major version and the master branch if they are not the same.
 To start a micro release, cherry pick one or more fixes from the development branch to the release branch.
 See the ``--cherry-pick-prs`` option of the release script for help with this task.
-Release branches have the form ``branch-DDS-X.Y``.
+Release branches have the form ``branch-vX.Y``.
+Older release branches have the form ``branch-DDS-X.Y`` (3.30 and earlier) or ``vX.Y`` (3.31 and 3.32), and 3.33 doesn't have one.
 The cherry-picked commits should include the relevant news files.
+
+Before releasing, make sure the release branch's :ghfile:`.github/workflows/docker_image.yml` triggers on ``vX.Y.Z`` tags and only tags ``latest`` from the ``latest-release`` branch, like master's does.
+If it doesn't, cherry-pick those changes from master.
+Otherwise pushing the release tag might not build a Docker image, and building it manually might move the ``latest`` image tag to this older release.
 
 The release script has a ``--micro`` option which skips steps that probably are not relevant to :ref:`micro releases <release-micro-release>`.
 You must pass the ``--branch`` argument as you should be on the release branch for the minor release.
 As of writing these steps skipped are:
 
-- Merging ``website-next-release`` with ``gh-pages``
+- Creating and pushing the release branch
+- Updating :ghfile:`README.md` for post-release
 
 Some other notes about using ``--micro``:
 
@@ -360,8 +364,8 @@ Here is an example of what to run for a version 1.0.1 release assuming that the 
 
 .. code-block:: bash
 
-    git checkout branch-DDS-1.0
-    tools/scripts/gitrelease.pl ../1.0.1-release-workspace 1.0.1 --micro --branch=branch-DDS-1.0 --remedy
+    git checkout branch-v1.0
+    tools/scripts/gitrelease.pl ../1.0.1-release-workspace 1.0.1 --micro --branch=branch-v1.0 --remedy
 
 Doing Mock Releases with the Release Script
 -------------------------------------------
@@ -392,6 +396,15 @@ Test the release package
 
 A simple test of Messenger will do.
 The git tag is already cloned for you as part of the release process.
+
+Check the Docker Image
+----------------------
+
+Pushing the release tag should start :ghfile:`.github/workflows/docker_image.yml`, which publishes an image tagged with the release version.
+Check that it `ran successfully <https://github.com/OpenDDS/OpenDDS/actions/workflows/docker_image.yml>`__.
+For the :ref:`latest release <release-latest-release>`, also check the run for the ``latest-release`` branch, which publishes the ``latest-release`` and ``latest`` images.
+If the run for the tag didn't start, start it manually on the release tag.
+If the workflow at the tag is older than the one described in :ref:`release-make-micro-release`, a manual run also moves the ``latest`` image tag, so only do this for the latest release.
 
 Update News on Master
 ---------------------

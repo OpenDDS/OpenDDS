@@ -23,8 +23,6 @@ jobs:
       with:
         install-modules: |
           Pithub
-          Net::SFTP::Foreign
-          Time::Piece
           LWP::UserAgent
           LWP::Protocol::https
     - name: Run gitrelease.pl --update-ace-tao

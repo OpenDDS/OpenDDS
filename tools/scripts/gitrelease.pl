@@ -17,13 +17,11 @@ use JSON::PP;
 use Storable qw/dclone/;
 
 use LWP::UserAgent;
-use Net::SFTP::Foreign;
 use Time::Piece;
 use Pithub;
 
 use FindBin;
 use lib "$FindBin::RealBin/modules";
-use ConvertFiles;
 use version_utils;
 use command_utils;
 use ChangeDir;
@@ -38,17 +36,9 @@ my $default_remote = "origin";
 my $default_branch = "master";
 my $release_branch_prefix = "branch-";
 my $repo_name = "OpenDDS";
-my $oci_download = "https://download.objectcomputing.com";
-my $default_download_url = "$oci_download/OpenDDS";
-my $ace_tao_filename = "ACE+TAO-2.2a_with_latest_patches_NO_makefiles.tar.gz";
-my $ace_tao_url = "$oci_download/TAO-2.2a/$ace_tao_filename";
-my $ace_root = "ACE_wrappers";
 my $git_name_prefix = "v";
 my $default_post_release_metadata = "dev";
 my $workspace_info_filename = "info.json";
-my $default_sftp_base_dir = "";
-my $sftp_downloads_path = "downloads/OpenDDS";
-my $sftp_previous_releases_path = 'previous-releases/';
 my $rtd_project_name = 'opendds';
 my $rtd_project_url = "https://readthedocs.org/api/v3/projects/$rtd_project_name/";
 my $rtd_url = "https://$rtd_project_name.readthedocs.io";
@@ -83,7 +73,7 @@ sub get_rtd_link {
   my $settings = shift();
   my $post_release = shift() // 0;
 
-  my $last_tag = 'lastest-release';
+  my $last_tag = 'latest-release';
   if ($settings->{micro}) {
     my $v = $settings->{parsed_version};
     my $last_micro = $v->{micro} - 1;
@@ -136,29 +126,20 @@ sub help {
     "  --branch=NAME          Valid git branch for cloning (default: ${default_branch})\n" .
     "  --github-user=NAME     User or organization name for GitHub updates\n" .
     "                         (default: ${default_github_user})\n" .
-    "  --download-url=URL     URL to verify SFTP uploads\n" .
-    "                         (default: ${default_download_url})\n" .
-    "  --mock                 Enable mock release-specific checks and fake the\n" .
-    "                         Doxygen step if it's not being skipped.\n" .
-    "  --mock-with-doxygen    Same as --mock, but with real Doxygen steps if they're\n" .
-    "                         not being skipped\n" .
+    "  --mock                 Enable mock release-specific checks and don't require\n" .
+    "                         new commits or news fragments\n" .
     "  --micro                Do a patch/micro level release. Requires --branch.\n" .
     "                         (default is no)\n" .
-    "                         The difference from a regular release is that anything\n" .
-    "                         to do with the Doxygen, the website, or creating or\n" .
-    "                         updating a release branch is skipped.\n" .
+    "                         The difference from a regular release is that creating\n" .
+    "                         a release branch and updating README.md after the\n" .
+    "                         release are skipped.\n" .
     "                         Run gitrelease.pl --list --micro to see the exact steps.\n" .
     "  --next-version=VERSION What to set the version to after release. Must be the\n" .
     "                         same format as the VERSION positional argument.\n" .
     "                         (default is to increment the minor version field).\n" .
     "  --metadata=ID          What to append to the post-release version string like\n" .
     "                         X.Y.Z-ID (default: ${default_post_release_metadata})\n" .
-    "  --skip-doxygen         Skip getting ACE/TAO and generating and including the\n" .
-    "                         Doxygen docs\n" .
     "  --skip-website         Skip updating the website\n" .
-    "  --skip-sftp            Skip the SFTP upload\n" .
-    "  --sftp-base-dir        Change to this directory before file operations.\n".
-    "                         (default: \"$default_sftp_base_dir\")\n" .
     "  --skip-github [1|0]    Skip anything having to do with GitHub\n" .
     "                         GitHub is used to determine if the release is the\n" .
     "                         highest version and if --skip-github 1 is passed it will\n" .
@@ -185,8 +166,6 @@ sub help {
     "  GITHUB_TOKEN           GitHub token with repo access to publish release on\n" .
     "                         GitHub.\n" .
     "  READ_THE_DOCS_TOKEN    Access token for Read the Docs Admin\n" .
-    "  SFTP_USERNAME          SFTP Username\n" .
-    "  SFTP_HOST              SFTP Server Address\n" .
     "\n" .
     "Step Expressions\n" .
     "  The STEPS argument accepts a specific notation for what steps to run. They\n" .
@@ -266,23 +245,6 @@ sub yes_no {
     else {
       print "Please answer y or n. ";
     }
-  }
-}
-
-sub touch_file {
-  my $path = shift();
-
-  my $dir = dirname($path);
-  if (not -d $dir) {
-    make_path($dir) or trace("Couldn't make directory $dir for touch_file: $!\n");
-  }
-
-  if (not -f $path) {
-    open(my $fh, '>', $path) or trace("Couldn't open file $path: $!");
-  }
-  else {
-    my $t = time();
-    utime($t, $t, $path) || trace("Couldn't touch file $path: $!");
   }
 }
 
@@ -765,45 +727,6 @@ sub extract_archive {
   }
 
   return run_command($cmd);
-}
-
-sub sftp_missing {
-  my $settings = shift();
-  my $sub_dir = shift();
-
-  my $url = "$settings->{download_url}/";
-  if ($url !~ /^https?:\/\//) {
-    $url = "http://$url";
-  }
-
-  my $content;
-  if (!download($url, content_ref => \$content)) {
-    trace("Couldn't get SFTP contents from $url");
-  }
-
-  my @missing;
-  for my $file (@_) {
-    if ($content !~ /$file/) {
-      push(@missing, $file);
-    }
-  }
-
-  return @missing;
-}
-
-sub new_sftp {
-  my $settings = shift();
-
-  my $sftp = Net::SFTP::Foreign->new(
-    host => $settings->{sftp_host},
-    user => $settings->{sftp_user},
-    autodie => 1,
-  );
-
-  $sftp->setcwd($settings->{sftp_base_dir});
-  $sftp->setcwd($sftp_downloads_path);
-
-  return $sftp;
 }
 
 sub get_actions_url {
@@ -1800,7 +1723,7 @@ sub get_authors {
 
   my @authors = ();
 
-  open(CHANGELOG, "git shortlog -se |") or die "Opening $!";
+  open(CHANGELOG, "git shortlog -se HEAD |") or die "Opening $!";
   while (<CHANGELOG>) {
     if (/^\s*\d+\s+([^<>]+)<(.*)>/) {
       my $name = $1;
@@ -2212,8 +2135,8 @@ sub remedy_git_changes_pushed {
   my $remote = $settings->{remote};
   print "pushing code\n";
   my $result = system("git push $remote $settings->{branch}");
-  print "pushing tags with git push $remote --tags\n";
-  $result = $result || system("git push $remote --tags");
+  print "pushing tag with git push $remote $settings->{git_tag}\n";
+  $result = $result || system("git push $remote $settings->{git_tag}");
   if ($push_latest_release) {
     print "pushing latest-release branch\n";
     $result = $result || !run_command("git push --force $remote $settings->{branch}:latest-release");
@@ -2423,7 +2346,6 @@ sub release_archive_worktree_remedy {
 
 my $exclude_from_release_arc = [
   '.git',
-  'docs/doxygen_ace_tao_generated_links.h',
 ];
 
 sub release_archive_verify {
@@ -2528,142 +2450,6 @@ sub remedy_sha256_checksum {
 
 ############################################################################
 
-sub verify_download_ace_tao {
-  my $settings = shift();
-  my $archive = "$settings->{workspace}/$ace_tao_filename";
-  return -f $archive;
-}
-
-sub message_download_ace_tao {
-  return "Download OCI ACE/TAO";
-}
-
-sub remedy_download_ace_tao {
-  my $settings = shift();
-
-  my $archive = "$settings->{workspace}/$ace_tao_filename";
-
-  if ($settings->{dummy_doxygen}) {
-    print "Touch $archive because of mock release\n";
-    touch_file($archive);
-    return 1;
-  }
-
-  return download($ace_tao_url, save_path => $archive);
-}
-
-############################################################################
-
-sub ace_tao_sanity_file {
-  my $settings = shift();
-
-  return "$settings->{ace_root}/ace/ACE.h";
-}
-
-sub verify_extract_ace_tao {
-  my $settings = shift();
-
-  return -f ace_tao_sanity_file($settings);
-}
-
-sub message_extract_ace_tao {
-  return "Extract OCI ACE/TAO";
-}
-
-sub remedy_extract_ace_tao {
-  my $settings = shift();
-
-  if ($settings->{dummy_doxygen}) {
-    my $file = ace_tao_sanity_file($settings);
-    print "Touch $file because of mock release\n";
-    touch_file($file);
-    return 1;
-  }
-
-  my $archive = "$settings->{workspace}/$ace_tao_filename";
-  print "Extracting $archive...\n";
-  return run_command("tar xzf $archive -C $settings->{workspace}");
-}
-
-############################################################################
-
-sub doxygen_sanity_file {
-  my $settings = shift();
-  return "$settings->{doxygen_inner_dir}/index.html";
-}
-
-sub verify_gen_doxygen {
-  my $settings = shift();
-  return -f doxygen_sanity_file($settings);
-}
-
-sub message_gen_doxygen {
-  my $settings = shift();
-  return "Doxygen documentation needs generating in dir $settings->{doxygen_dir}\n";
-}
-
-sub remedy_gen_doxygen {
-  my $settings = shift();
-
-  if ($settings->{dummy_doxygen}) {
-    my $file = doxygen_sanity_file($settings);
-    print "Touch $file because of mock release\n";
-    touch_file($file);
-    return 1;
-  }
-
-  my $dox_dir = $settings->{doxygen_dir};
-  mkdir($dox_dir) if (!-d $dox_dir);
-  $ENV{DDS_ROOT} = $settings->{tgz_worktree};
-  $ENV{ACE_ROOT} = $settings->{ace_root};
-  run_command(["./tools/scripts/generate_combined_doxygen.pl", $dox_dir, '-is_release'],
-    chdir => $ENV{DDS_ROOT}, autodie => 1);
-
-  print "Converting doxygen files to Windows line endings...\n";
-  my $converter = new ConvertFiles();
-  my ($stat, $error) = $converter->convert($dox_dir);
-  if (!$stat) {
-    print $error;
-    return 0;
-  }
-
-  return 1;
-}
-
-############################################################################
-
-sub dox_values {
-  my $settings = shift();
-  return ($settings->{doxygen_inner_dir}, "$settings->{workspace}/$settings->{zip_dox}");
-}
-
-sub verify_zip_doxygen {
-  my $settings = shift();
-  my $step_options = shift() // {};
-  return verify_archive(dox_values($settings), remedy_verify => $step_options->{remedy_verify});
-}
-
-sub message_zip_doxygen {
-  my $settings = shift();
-
-  my ($dox_dir, $dox_zip) = dox_values($settings);
-  my $message = "$settings->{zip_dox} ";
-  if (-f $dox_zip) {
-    $message .= "is either invalid or doesn't match source directory and needs to be recreated";
-  }
-  else {
-    $message .= "needs to be created";
-  }
-  return $message;
-}
-
-sub remedy_zip_doxygen {
-  my $settings = shift();
-  return create_archive(dox_values($settings));
-}
-
-############################################################################
-
 sub get_mime_type {
   my $filename = shift();
 
@@ -2701,94 +2487,6 @@ sub get_github_release_files {
   push(@files, $settings->{md5_src}, $settings->{sha256_src});
 
   return @files;
-}
-
-sub get_sftp_release_files {
-  my $settings = shift();
-
-  my @files = get_github_release_files($settings);
-  if (!$settings->{skip_doxygen}) {
-    push(@files, $settings->{zip_dox});
-  }
-
-  return @files;
-}
-
-sub verify_sftp_upload {
-  my $settings = shift();
-
-  my $sub_dir = "";
-  $sub_dir = $sftp_previous_releases_path if (!$settings->{is_highest_version});
-  my @missing = sftp_missing($settings, $sub_dir, get_sftp_release_files($settings));
-  for my $file (@missing) {
-    print "$file not found\n";
-  }
-  return scalar(@missing) ? 0 : 1;
-}
-
-sub message_sftp_upload {
-  return "Release needs to be uploaded to SFTP site";
-}
-
-sub remedy_sftp_upload {
-  my $settings = shift();
-
-  my $sftp = new_sftp($settings);
-
-  my @current_release_files = map {$_->{filename}} @{$sftp->ls()};
-  my @new_release_files = get_sftp_release_files($settings);
-
-  if ($settings->{is_highest_version}) {
-    # Identify Old Versioned Release Files Using the New Ones
-    my @release_file_re = ();
-    my $quoted_base_name_prefix = quotemeta($base_name_prefix);
-    my $version_re = qr/\d+\.\d+(.\d+)?/;
-    foreach my $file (@new_release_files) {
-      my $re;
-      my $versioned;
-      if ($file =~ m/^${quoted_base_name_prefix}${version_re}(.*)$/) {
-        my $suffix = ${2} || "";
-        $re = qr/^${quoted_base_name_prefix}${version_re}${suffix}$/;
-        $versioned = 1;
-      }
-      else {
-        $re = qr/^$file$/;
-        $versioned = 0;
-      }
-      push(@release_file_re, {re => $re, versioned => $versioned});
-    }
-
-    # And Move or Delete Them
-    foreach my $file (@current_release_files) {
-      foreach my $file_info (@release_file_re) {
-        if ($file =~ $file_info->{re}) {
-          if ($file_info->{versioned}) {
-            my $new_path = $sftp_previous_releases_path . $file;
-            print "moving $file to $new_path\n";
-            $sftp->rename($file, $new_path);
-          }
-          else {
-            print "deleting $file\n";
-            $sftp->remove($file);
-          }
-          last;
-        }
-      }
-    }
-  }
-  else {
-    print "Not highest version release, cd-ing to $sftp_previous_releases_path\n";
-    $sftp->setcwd($sftp_previous_releases_path);
-  }
-
-  # upload new release files
-  foreach my $file (@new_release_files) {
-    print "uploading $file\n";
-    my $local_file = join("/", $settings->{workspace}, $file);
-    $sftp->put($local_file, $file);
-  }
-
-  return 1;
 }
 
 ############################################################################
@@ -3197,18 +2895,13 @@ my $force = 0;
 my $remote = $default_remote;
 my $branch = $default_branch;
 my $github_user = $default_github_user;
-my $download_url = $default_download_url;
 my $mock = 0;
-my $mock_with_doxygen = 0;
 my $micro = 0;
 my $next_version = "";
 my $metadata = $default_post_release_metadata;
-my $skip_doxygen = 1; # TODO
 my $skip_website = 0;
-my $skip_sftp = 1; # TODO
 my $skip_github = undef;
 my $force_not_highest_version = 0;
-my $sftp_base_dir = $default_sftp_base_dir;
 my $upload_artifacts = 0;
 my $update_authors = 0;
 my $update_ace_tao = 0;
@@ -3224,16 +2917,11 @@ GetOptions(
   'remote=s' => \$remote,
   'branch=s' => \$branch,
   'github-user=s' => \$github_user,
-  'download-url=s' => \$download_url,
   'mock' => \$mock,
-  'mock-with-doxygen' => \$mock_with_doxygen,
   'micro' => \$micro,
   'next-version=s' => \$next_version,
   'metadata=s' => \$metadata,
-  'skip-doxygen' => \$skip_doxygen ,
   'skip-website' => \$skip_website ,
-  'skip-sftp' => \$skip_sftp,
-  'sftp-base-dir=s' => \$sftp_base_dir,
   'skip-github=i' => \$skip_github,
   'upload-artifacts' => \$upload_artifacts,
   'update-authors' => \$update_authors,
@@ -3249,8 +2937,6 @@ if ($print_help) {
 if ($print_list_all) {
   $print_list = 1;
 }
-
-$mock = 1 if ($mock_with_doxygen);
 
 if (defined($skip_github)) {
   $force_not_highest_version = $skip_github ? 0 : 1;
@@ -3278,10 +2964,7 @@ else {
     if ($branch eq $default_branch) {
       arg_error("For micro releases, you must define the branch you want to use with --branch");
     }
-    $skip_doxygen = 1;
   }
-
-  $download_url = remove_end_slash($download_url);
 
   # Process WORKSPACE Argument
   $workspace = $ARGV[0] || "";
@@ -3323,18 +3006,11 @@ else {
   else {
     arg_error("Invalid version: $version");
   }
-
-  if (!$skip_sftp) {
-    trace("SFTP_USERNAME, SFTP_HOST need to be defined")
-      if (!(defined($ENV{SFTP_USERNAME}) && defined($ENV{SFTP_HOST})));
-  }
 }
 
 my $release_timestamp = POSIX::strftime($release_timestamp_fmt, gmtime);
 $release_timestamp =~ s/  / /g; # Single digit days of the month result in an extra space
 
-my $doxygen_dir = "$workspace/doxygen";
-my $doxygen_inner_dir = "$doxygen_dir/html/dds";
 my $this_changelog = "docs/history/ChangeLog-$version";
 my $this_news = "docs/news.d/_releases/v$version.rst";
 my %global_settings = (
@@ -3355,22 +3031,16 @@ my %global_settings = (
     git_tag => git_tag($parsed_version),
     tgz_worktree => "$workspace/tgz/${base_name}",
     zip_worktree => "$workspace/zip/${base_name}",
-    doxygen_dir => $doxygen_dir,
-    doxygen_inner_dir => $doxygen_inner_dir,
     tar_src => "${base_name}.tar",
     tgz_src => "${base_name}.tar.gz",
     zip_src => "${base_name}.zip",
     md5_src => "${base_name}.md5",
     sha256_src => "${base_name}.sha256",
-    zip_dox => "${base_name}-doxygen.zip",
     timestamp => $release_timestamp,
     git_url => "git\@github.com:${github_user}/${repo_name}.git",
     github_repo => $repo_name,
     github_token => $ENV{GITHUB_TOKEN},
     read_the_docs_token => $ENV{READ_THE_DOCS_TOKEN},
-    sftp_user => $ENV{SFTP_USERNAME},
-    sftp_host => $ENV{SFTP_HOST},
-    sftp_base_dir => $sftp_base_dir,
     changelog => $this_changelog,
     news => $this_news,
     modified => {
@@ -3382,15 +3052,10 @@ my %global_settings = (
         $this_changelog => 1,
         $this_news => 1,
     },
-    skip_sftp => $skip_sftp,
-    skip_doxygen => $skip_doxygen,
     skip_website => $skip_website,
     workspace => $workspace,
     workspace_info_file_path => "$workspace/$workspace_info_filename",
-    download_url => $download_url,
-    ace_root => "$workspace/$ace_root",
     mock => $mock,
-    dummy_doxygen => $mock && !$mock_with_doxygen,
     skip_github => $skip_github,
     force_not_highest_version => $force_not_highest_version,
 );
@@ -3402,10 +3067,6 @@ if (!$ignore_args) {
   if ($mock) {
     if (!$skip_github && $github_user eq $default_github_user) {
       trace("--github-user can't be left to default when using --mock!");
-    }
-
-    if (!$skip_sftp && $download_url eq $default_download_url) {
-      trace("--download-url can't be left to default when using --mock!");
     }
   }
 
@@ -3557,44 +3218,6 @@ my @release_steps = (
     verify => sub{verify_sha256_checksum(@_)},
     message => sub{message_sha256_checksum(@_)},
     remedy => sub{remedy_sha256_checksum(@_)},
-  },
-  {
-    name => 'Download OCI ACE/TAO',
-    verify => sub{verify_download_ace_tao(@_)},
-    message => sub{message_download_ace_tao(@_)},
-    remedy => sub{remedy_download_ace_tao(@_)},
-    skip => $global_settings{skip_doxygen},
-  },
-  {
-    name => 'Extract OCI ACE/TAO',
-    prereqs => ['Download OCI ACE/TAO'],
-    verify => sub{verify_extract_ace_tao(@_)},
-    message => sub{message_extract_ace_tao(@_)},
-    remedy => sub{remedy_extract_ace_tao(@_)},
-    skip => $global_settings{skip_doxygen},
-  },
-  {
-    name => 'Generate Doxygen',
-    prereqs => ['Extract OCI ACE/TAO', 'Create Unix Release Worktree'],
-    verify => sub{verify_gen_doxygen(@_)},
-    message => sub{message_gen_doxygen(@_)},
-    remedy => sub{remedy_gen_doxygen(@_)},
-    skip => $global_settings{skip_doxygen},
-  },
-  {
-    name => 'Create Doxygen Archive',
-    prereqs => ['Generate Doxygen'],
-    verify => sub{verify_zip_doxygen(@_)},
-    message => sub{message_zip_doxygen(@_)},
-    remedy => sub{remedy_zip_doxygen(@_)},
-    skip => $global_settings{skip_doxygen},
-  },
-  {
-    name => 'Upload to SFTP Site',
-    verify => sub{verify_sftp_upload(@_)},
-    message => sub{message_sftp_upload(@_)},
-    remedy => sub{remedy_sftp_upload(@_)},
-    skip => $global_settings{skip_sftp},
   },
   {
     name => 'Upload to GitHub',
@@ -3761,7 +3384,7 @@ sub run_step {
   my %args = @_;
   my $run_count_ref = $args{counts}->{run};
   my $skip_count_ref = $args{counts}->{skip};
-  my $fail_count_ref = $args{counts}->{failk};
+  my $fail_count_ref = $args{counts}->{fail};
   my $prereq_of = $args{prereq_of};
 
   my $step = $release_steps->[$step_number-1];
