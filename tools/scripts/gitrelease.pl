@@ -73,7 +73,7 @@ sub get_rtd_link {
   my $settings = shift();
   my $post_release = shift() // 0;
 
-  my $last_tag = 'lastest-release';
+  my $last_tag = 'latest-release';
   if ($settings->{micro}) {
     my $v = $settings->{parsed_version};
     my $last_micro = $v->{micro} - 1;
@@ -2135,8 +2135,8 @@ sub remedy_git_changes_pushed {
   my $remote = $settings->{remote};
   print "pushing code\n";
   my $result = system("git push $remote $settings->{branch}");
-  print "pushing tags with git push $remote --tags\n";
-  $result = $result || system("git push $remote --tags");
+  print "pushing tag with git push $remote $settings->{git_tag}\n";
+  $result = $result || system("git push $remote $settings->{git_tag}");
   if ($push_latest_release) {
     print "pushing latest-release branch\n";
     $result = $result || !run_command("git push --force $remote $settings->{branch}:latest-release");

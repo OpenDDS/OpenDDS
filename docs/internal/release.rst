@@ -393,6 +393,14 @@ Test the release package
 A simple test of Messenger will do.
 The git tag is already cloned for you as part of the release process.
 
+Check the Docker Image
+----------------------
+
+Pushing the release tag should start :ghfile:`.github/workflows/docker_image.yml`, which publishes an image tagged with the release version.
+Check that it `ran successfully <https://github.com/OpenDDS/OpenDDS/actions/workflows/docker_image.yml>`__.
+The workflow only runs if the tagged commit has a version of the workflow that matches the tag, so a release branch might need it cherry-picked from master first.
+If it didn't run, start it manually on the release tag.
+
 Update News on Master
 ---------------------
 
