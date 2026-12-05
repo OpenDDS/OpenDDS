@@ -378,7 +378,7 @@ DDS::Subscriber_ptr
 DomainParticipantImpl::get_builtin_subscriber()
 {
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, g, subscribers_protector_, DDS::Subscriber_ptr());
-  return bit_subscriber_->get();
+  return bit_subscriber_ ? bit_subscriber_->get() : DDS::Subscriber::_nil();
 }
 
 RcHandle<BitSubscriber>
@@ -668,6 +668,11 @@ DDS::ReturnCode_t DomainParticipantImpl::delete_topic_i(
       if (remove_objref || 0 == client_refs) {
         const GUID_t topicId = the_topic_servant->get_id();
         topics_.erase(iter);
+
+        if (topicId == GUID_UNKNOWN) {
+          // The topic was never enabled, so it was never added to discovery.
+          return DDS::RETCODE_OK;
+        }
 
         Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
         TopicStatus status = disco->remove_topic(
@@ -1077,7 +1082,7 @@ DomainParticipantImpl::delete_contained_entities()
   // rest of the entities, so need to report to discovery that
   // BIT is no longer available
   Discovery_rch disc = TheServiceParticipant->get_discovery(this->domain_id_);
-  if (disc)
+  if (disc && is_enabled())
     disc->fini_bit(this);
 
   RcHandle<ShutdownHandler> handler = make_rch<ShutdownHandler>(rchandle_from(this));
@@ -1174,6 +1179,9 @@ DomainParticipantImpl::set_qos(
 
     } else {
       qos_ = qos;
+      if (!enabled_) {
+        return DDS::RETCODE_OK;
+      }
 
       Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
       const bool status =
@@ -1806,16 +1814,31 @@ DomainParticipantImpl::enable()
   }
 
   if (qos_.entity_factory.autoenable_created_entities) {
-
-    for (TopicMap::iterator it = topics_.begin(); it != topics_.end(); ++it) {
-      it->second.pair_.svt_->enable();
+    {
+      // Under topics_protector_, like create_new_topic, so delete_topic can't miss one
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, topics_protector_, DDS::RETCODE_ERROR);
+      for (TopicMap::iterator it = topics_.begin(); it != topics_.end(); ++it) {
+        it->second.pair_.svt_->enable();
+      }
     }
 
-    for (PublisherSet::iterator it = publishers_.begin(); it != publishers_.end(); ++it) {
+    // Enable copies of the publishers and subscribers outside their protectors,
+    // which the liveliness timers take
+    PublisherSet publishers;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, publishers_protector_, DDS::RETCODE_ERROR);
+      publishers = publishers_;
+    }
+    for (PublisherSet::iterator it = publishers.begin(); it != publishers.end(); ++it) {
       it->svt_->enable();
     }
 
-    for (SubscriberSet::iterator it = subscribers_.begin(); it != subscribers_.end(); ++it) {
+    SubscriberSet subscribers;
+    {
+      ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, subscribers_protector_, DDS::RETCODE_ERROR);
+      subscribers = subscribers_;
+    }
+    for (SubscriberSet::iterator it = subscribers.begin(); it != subscribers.end(); ++it) {
       it->svt_->enable();
     }
   }
@@ -2365,8 +2388,6 @@ DomainParticipantImpl::LivelinessTimer::add_adjust(OpenDDS::DCPS::DataWriterImpl
 void
 DomainParticipantImpl::LivelinessTimer::remove_adjust()
 {
-  ACE_GUARD(ACE_Thread_Mutex, guard, lock_);
-
   recalculate_interval_ = true;
 }
 
@@ -2437,11 +2458,12 @@ DomainParticipantImpl::liveliness_check_interval(DDS::LivelinessQosPolicyKind ki
 bool
 DomainParticipantImpl::participant_liveliness_activity_after(const MonotonicTimePoint& tv)
 {
+  // assert_liveliness sets last_liveliness_activity_ under publishers_protector_
+  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, tao_mon, this->publishers_protector_, !tv.is_zero());
+
   if (last_liveliness_activity_ > tv) {
     return true;
   }
-
-  ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, tao_mon, this->publishers_protector_, !tv.is_zero());
 
   for (PublisherSet::iterator it(publishers_.begin());
        it != publishers_.end(); ++it) {

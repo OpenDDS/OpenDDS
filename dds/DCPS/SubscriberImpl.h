@@ -120,7 +120,7 @@ public:
                                    DataReaderImpl* reader);
 
 #ifndef OPENDDS_NO_MULTI_TOPIC
-  DDS::ReturnCode_t multitopic_reader_enabled(DDS::DataReader_ptr reader);
+  DDS::ReturnCode_t add_multitopic_reader(DDS::DataReader_ptr reader);
   void remove_from_datareader_set(DataReaderImpl* reader);
 #endif
 
@@ -211,12 +211,15 @@ private:
   /// General lock protects the data structures in this class.
   /// If datareader_set_ is accessed together with other data members,
   /// acquire dr_set_lock_ in the scope of this lock.
-  ACE_Recursive_Thread_Mutex   si_lock_;
+  mutable ACE_Recursive_Thread_Mutex si_lock_;
 
   /// Monitor object for this entity
   unique_ptr<Monitor> monitor_;
 
   int access_depth_;
+
+  /// Serializes enable(), which enables readers without si_lock_
+  ACE_Thread_Mutex enable_readers_lock_;
 };
 
 } // namespace DCPS
