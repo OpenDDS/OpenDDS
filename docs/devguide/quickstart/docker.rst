@@ -5,7 +5,7 @@ Docker
 This guide will take you through the process of compiling and runnning an OpenDDS application with Docker.
 Docker images containing a pre-built OpenDDS are available in `GitHub Container Registry <https://github.com/OpenDDS/OpenDDS/pkgs/container/opendds>`__.
 An image corresponding to a particular release has a tag of the form ``vX.Y.Z``, e.g., ``v3.35.0``.
-Images for 3.31.0 and earlier have tags of the form ``DDS-X.Y`` or ``DDS-X.Y.Z``, e.g., ``DDS-3.30`` or ``DDS-3.29.1``.
+Images for 3.23.1 through 3.31.0 have tags of the form ``DDS-X.Y`` or ``DDS-X.Y.Z``, e.g., ``DDS-3.30`` or ``DDS-3.29.1``.
 There are no images for 3.32.0 and 3.33.0.
 
 *************

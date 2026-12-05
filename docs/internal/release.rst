@@ -338,8 +338,11 @@ If a bug is found in a release version, the fix should first be applied to the d
 To start a micro release, cherry pick one or more fixes from the development branch to the release branch.
 See the ``--cherry-pick-prs`` option of the release script for help with this task.
 Release branches have the form ``branch-vX.Y``.
-Releases 3.30 and earlier have release branches of the form ``branch-DDS-X.Y``.
+Older release branches have the form ``branch-DDS-X.Y`` (3.30 and earlier) or ``vX.Y`` (3.31 and 3.32), and 3.33 doesn't have one.
 The cherry-picked commits should include the relevant news files.
+
+Before releasing, make sure the release branch's :ghfile:`.github/workflows/docker_image.yml` matches master's, and cherry-pick it from master if it doesn't.
+Otherwise pushing the release tag might not build a Docker image, and building it manually might move the ``latest`` image tag to this older release.
 
 The release script has a ``--micro`` option which skips steps that probably are not relevant to :ref:`micro releases <release-micro-release>`.
 You must pass the ``--branch`` argument as you should be on the release branch for the minor release.
@@ -398,8 +401,8 @@ Check the Docker Image
 
 Pushing the release tag should start :ghfile:`.github/workflows/docker_image.yml`, which publishes an image tagged with the release version.
 Check that it `ran successfully <https://github.com/OpenDDS/OpenDDS/actions/workflows/docker_image.yml>`__.
-The workflow only runs if the tagged commit has a version of the workflow that matches the tag, so a release branch might need it cherry-picked from master first.
-If it didn't run, start it manually on the release tag.
+For the :ref:`latest release <release-latest-release>`, also check the run for the ``latest-release`` branch, which publishes the ``latest-release`` and ``latest`` images.
+If the run for the tag didn't start, start it manually on the release tag, but only if the workflow at the tag matches master's (see :ref:`release-make-micro-release`).
 
 Update News on Master
 ---------------------
