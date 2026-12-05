@@ -126,12 +126,13 @@ sub help {
     "  --branch=NAME          Valid git branch for cloning (default: ${default_branch})\n" .
     "  --github-user=NAME     User or organization name for GitHub updates\n" .
     "                         (default: ${default_github_user})\n" .
-    "  --mock                 Enable mock release-specific checks\n" .
+    "  --mock                 Enable mock release-specific checks and don't require\n" .
+    "                         new commits or news fragments\n" .
     "  --micro                Do a patch/micro level release. Requires --branch.\n" .
     "                         (default is no)\n" .
-    "                         The difference from a regular release is that anything\n" .
-    "                         to do with the website or creating or updating a\n" .
-    "                         release branch is skipped.\n" .
+    "                         The difference from a regular release is that creating\n" .
+    "                         a release branch and updating README.md after the\n" .
+    "                         release are skipped.\n" .
     "                         Run gitrelease.pl --list --micro to see the exact steps.\n" .
     "  --next-version=VERSION What to set the version to after release. Must be the\n" .
     "                         same format as the VERSION positional argument.\n" .
@@ -2345,7 +2346,6 @@ sub release_archive_worktree_remedy {
 
 my $exclude_from_release_arc = [
   '.git',
-  'docs/doxygen_ace_tao_generated_links.h',
 ];
 
 sub release_archive_verify {

@@ -225,7 +225,6 @@ Before Running the Release Script
   - The following `Perl CPAN modules <http://www.cpan.org/modules/INSTALL.html>`__ are required (`Perl core modules <https://perldoc.perl.org/modules>`__ should not be listed here):
 
     - ``Pithub``
-    - ``Time::Piece``
     - ``LWP::UserAgent``
     - ``LWP::Protocol::https``
 
@@ -233,7 +232,7 @@ Before Running the Release Script
 
     .. code-block:: bash
 
-        cpan -T -i Pithub Time::Piece LWP::UserAgent LWP::Protocol::https
+        cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https
 
     If Pithub gives errors about https url not be supported, then it might be necessary to install `Net::SSLeay <https://metacpan.org/pod/Net::SSLeay>`__ which also requires openssl.
 
@@ -270,7 +269,7 @@ The following script demonstrates how to prepare a container to perform a releas
     podman run --rm -ti ubuntu /bin/bash
     apt update
     apt install zip git g++ make libssl-dev zlib1g-dev rustc cargo python3 python3-venv vim
-    cpan -T -i Pithub Time::Piece LWP::UserAgent LWP::Protocol::https Net::SSLeay
+    cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https Net::SSLeay
     git config --global user.email "YOUR EMAIL"
     git config --global user.name "YOUR NAME"
     export GITHUB_TOKEN="YOUR GITHUB TOKEN"
@@ -339,13 +338,15 @@ If a bug is found in a release version, the fix should first be applied to the d
 To start a micro release, cherry pick one or more fixes from the development branch to the release branch.
 See the ``--cherry-pick-prs`` option of the release script for help with this task.
 Release branches have the form ``branch-vX.Y``.
+Releases 3.30 and earlier have release branches of the form ``branch-DDS-X.Y``.
 The cherry-picked commits should include the relevant news files.
 
 The release script has a ``--micro`` option which skips steps that probably are not relevant to :ref:`micro releases <release-micro-release>`.
 You must pass the ``--branch`` argument as you should be on the release branch for the minor release.
 As of writing these steps skipped are:
 
-- Merging ``website-next-release`` with ``gh-pages``
+- Creating and pushing the release branch
+- Updating :ghfile:`README.md` for post-release
 
 Some other notes about using ``--micro``:
 
