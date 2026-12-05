@@ -882,9 +882,9 @@ Value::like(const Value& v) const
     throw std::runtime_error("'like' operator called on non-string arguments.");
   }
   OPENDDS_STRING pattern(v.s_);
-  // escape ? or * in the pattern string so they are not wildcards
-  for (size_t i = pattern.find_first_of("?*"); i < pattern.length();
-      i = pattern.find_first_of("?*", i + 1)) {
+  // escape ?, * and \ in the pattern string so they are plain characters
+  for (size_t i = pattern.find_first_of("?*\\"); i < pattern.length();
+      i = pattern.find_first_of("?*\\", i + 1)) {
     pattern.insert(i++, 1, '\\');
   }
   // translate _ and % wildcards into those used by ACE::wild_match() (?, *)
@@ -892,7 +892,8 @@ Value::like(const Value& v) const
       i = pattern.find_first_of("_%", i + 1)) {
     pattern[i] = (pattern[i] == '_') ? '?' : '*';
   }
-  return ACE::wild_match(s_, pattern.c_str(), true, true);
+  // LIKE has no character classes
+  return ACE::wild_match(s_, pattern.c_str(), true, false);
 }
 
 namespace {
