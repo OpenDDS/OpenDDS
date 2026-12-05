@@ -153,7 +153,7 @@ wild_match(const char* str, const char* pattern)
   // ACE reads past the end of an unclosed class, so escape its '['
   OPENDDS_STRING escaped;
   while (open) {
-    escaped.append(pattern, open - pattern);
+    escaped.append(pattern, open);
     escaped += "\\[";
     pattern = open + 1;
     open = find_unclosed_class(pattern);
