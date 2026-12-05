@@ -70,7 +70,6 @@ public:
   void add(TypeMap::const_iterator begin, TypeMap::const_iterator end);
 
   bool type_object_in_cache(const TypeIdentifier& ti) const;
-  bool extensibility(TypeFlag extensibility_mask, const TypeIdentifier& ti) const;
 
   /// For caching and retrieving TypeInformation of remote endpoints
   void cache_type_info(const DDS::BuiltinTopicKey_t& key, const TypeInformation& type_info);
