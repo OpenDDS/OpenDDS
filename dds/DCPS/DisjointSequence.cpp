@@ -97,13 +97,18 @@ DisjointSequence::insert(SequenceNumber value, ACE_CDR::ULong num_bits,
   const SequenceNumber::Value val = value.getValue();
 
   // See RTPS v2.1 section 9.4.2.6 SequenceNumberSet
+  num_bits = (std::min)(num_bits, ACE_CDR::ULong(256));
+  // Don't go past the largest sequence number
+  if (val >= 0 && SequenceNumber::MAX_VALUE - val < SequenceNumber::Value(num_bits)) {
+    num_bits = ACE_CDR::ULong(SequenceNumber::MAX_VALUE - val + 1);
+  }
   for (ACE_CDR::ULong i = 0, x = 0, bit = 0; i < num_bits; ++i, ++bit) {
 
     if (bit == 32) bit = 0;
 
     if (bit == 0) {
       x = static_cast<ACE_CDR::ULong>(bits[i / 32]);
-      if (x == 0) {
+      if (x == 0 && !range_start_is_valid) {
         // skip an entire Long if it's all 0's (adds 32 due to ++i)
         i += 31;
         bit = 31;
@@ -130,9 +135,13 @@ DisjointSequence::insert(SequenceNumber value, ACE_CDR::ULong num_bits,
 
       if (iter != sequences_.ranges_.end() && iter->second.getValue() != to_insert) {
         // skip ahead: next gap in sequence must be past iter->second
-        ACE_CDR::ULong next_i = ACE_CDR::ULong(iter->second.getValue() - val);
+        const SequenceNumber::Value skip = iter->second.getValue() - val;
+        if (skip >= num_bits) {
+          break;
+        }
+        const ACE_CDR::ULong next_i = ACE_CDR::ULong(skip);
         bit = next_i % 32;
-        if (next_i / 32 != i / 32 && next_i < num_bits) {
+        if (next_i / 32 != i / 32) {
           x = static_cast<ACE_CDR::ULong>(bits[next_i / 32]);
         }
         i = next_i;
@@ -142,7 +151,7 @@ DisjointSequence::insert(SequenceNumber value, ACE_CDR::ULong num_bits,
 
   if (range_start_is_valid) {
     // iteration finished before we saw a "0" (inside a range)
-    SequenceNumber range_end = (value + static_cast<int>(num_bits)).previous();
+    const SequenceNumber::Value range_end = val + SequenceNumber::Value(num_bits - 1);
     if (insert_bitmap_range(iter, SequenceRange(range_start, range_end))) {
       return true;
     }
@@ -159,7 +168,8 @@ DisjointSequence::insert_bitmap_range(RangeSet::Container::iterator& iter,
   // compute the 'gaps'.
 
   const SequenceNumber::Value previous = range.first.getValue() - 1,
-    next = range.second.getValue() + 1;
+    next = range.second.getValue() == SequenceNumber::MAX_VALUE ?
+      SequenceNumber::MAX_VALUE : range.second.getValue() + 1;
 
   if (!sequences_.empty()) {
     if (iter == sequences_.ranges_.end()) {

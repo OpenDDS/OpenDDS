@@ -302,6 +302,18 @@ std::vector<ACE_CDR::Octet> rtps_set_bytes(size_t base_size, ACE_CDR::ULong num_
   return bytes;
 }
 
+// numBits + 31 overflows for these, so a bitmap length derived from it passes
+template <typename Set>
+bool serialize_rtps_set(ACE_CDR::ULong num_bits)
+{
+  Set set;
+  set.numBits = num_bits;
+  set.bitmap.length(num_bits <= 256 ? (num_bits + 31) / 32 : 0);
+  Message_Block_Ptr amb(new ACE_Message_Block(64));
+  Serializer ser(amb.get(), Encoding(Encoding::KIND_XCDR1, ENDIAN_LITTLE));
+  return ser << set;
+}
+
 TEST(RtpsCoreTypeSupportImpl, Serializer_test_SequenceNumberSet_numBits)
 {
   SequenceNumberSet set;
@@ -313,6 +325,10 @@ TEST(RtpsCoreTypeSupportImpl, Serializer_test_SequenceNumberSet_numBits)
   // numBits + 31 overflows, so the bitmap length must not be derived from it
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(8, 0xffffffe1), set));
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(8, 0xffffffff), set));
+
+  EXPECT_TRUE(serialize_rtps_set<SequenceNumberSet>(256));
+  EXPECT_FALSE(serialize_rtps_set<SequenceNumberSet>(0xffffffe1));
+  EXPECT_FALSE(serialize_rtps_set<SequenceNumberSet>(0xffffffff));
 }
 
 TEST(RtpsCoreTypeSupportImpl, Serializer_test_FragmentNumberSet_numBits)
@@ -325,4 +341,9 @@ TEST(RtpsCoreTypeSupportImpl, Serializer_test_FragmentNumberSet_numBits)
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(4, 257), set));
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(4, 0xffffffe1), set));
   EXPECT_FALSE(extract_rtps_set(rtps_set_bytes(4, 0xffffffff), set));
+
+  EXPECT_TRUE(serialize_rtps_set<FragmentNumberSet>(256));
+  EXPECT_FALSE(serialize_rtps_set<FragmentNumberSet>(0xffffffe1));
+  EXPECT_FALSE(serialize_rtps_set<FragmentNumberSet>(0xffffffff));
 }
+

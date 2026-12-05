@@ -79,6 +79,7 @@ public:
   /// the next least significant bits of bits[0] followed by the msb of bits[1],
   /// etc.) indicating presence of the number (value + bit_index) in the set.
   /// bit_index is 0-based.
+  /// At most 256 bits (the RTPS limit) are read.
   /// Precondition: the array 'bits' has at least ceil(num_bits / 32) entries.
   bool insert(SequenceNumber value,
               ACE_CDR::ULong num_bits,
