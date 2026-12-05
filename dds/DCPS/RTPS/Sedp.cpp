@@ -3901,7 +3901,8 @@ bool Sedp::TypeLookupReplyWriter::send_type_lookup_reply(
   return success;
 }
 
-bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
+Sedp::TypeLookupRequestReader::RequestResult
+Sedp::TypeLookupRequestReader::process_type_lookup_request(
   Serializer& ser, XTypes::TypeLookup_Reply& type_lookup_reply)
 {
   XTypes::TypeLookup_Request type_lookup_request;
@@ -3910,7 +3911,7 @@ bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::TypeLookupRequestReader::process_type_lookup_request: ")
                  ACE_TEXT("failed to deserialize type lookup request\n")));
     }
-    return false;
+    return REQUEST_FAILED;
   }
 
   if (DCPS::DCPS_debug_level >= 8) {
@@ -3925,18 +3926,42 @@ bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
     log_progress("receive type lookup request", get_guid(), remote, sedp_.spdp_.get_participant_discovered_at(remote));
   }
 
-  if (OPENDDS_STRING(type_lookup_request.header.instanceName) != instance_name_) {
-    return true;
+  const TypeLookupInstanceMatch match =
+    match_type_lookup_instance_name(type_lookup_request.header.instanceName, get_guid().guidPrefix);
+  if (match == TYPE_LOOKUP_INSTANCE_OTHER) {
+    if (DCPS::DCPS_debug_level >= 8) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) Sedp::TypeLookupRequestReader::process_type_lookup_request: "
+        "ignoring request for instance %C\n", type_lookup_request.header.instanceName.in()));
+    }
+    return REQUEST_IGNORED;
   }
 
+  // A request for the unknown GUID goes to every participant, so only those with the types answer
+  const bool any = match == TYPE_LOOKUP_INSTANCE_ANY;
   switch (type_lookup_request.data._d()) {
   case XTypes::TypeLookup_getTypes_HashId:
-    return process_get_types_request(type_lookup_request, type_lookup_reply);
+    if (process_get_types_request(type_lookup_request, type_lookup_reply)) {
+      return REQUEST_REPLY;
+    }
+    return any ? REQUEST_IGNORED : REQUEST_FAILED;
   case XTypes::TypeLookup_getDependencies_HashId:
-    return process_get_dependencies_request(type_lookup_request, type_lookup_reply);
-  default:
-    return false;
+    if (any && !has_any_type(type_lookup_request.data.getTypeDependencies().type_ids)) {
+      return REQUEST_IGNORED;
+    }
+    return process_get_dependencies_request(type_lookup_request, type_lookup_reply) ?
+      REQUEST_REPLY : REQUEST_FAILED;
   }
+  return REQUEST_FAILED;
+}
+
+bool Sedp::TypeLookupRequestReader::has_any_type(const XTypes::TypeIdentifierSeq& type_ids) const
+{
+  for (CORBA::ULong i = 0; i < type_ids.length(); ++i) {
+    if (sedp_.type_lookup_service_->type_object_in_cache(type_ids[i])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool Sedp::TypeLookupRequestReader::process_get_types_request(
@@ -4706,10 +4731,18 @@ Sedp::TypeLookupRequestReader::data_received_i(const DCPS::ReceivedDataSample& s
   }
 
   XTypes::TypeLookup_Reply type_lookup_reply;
-  if (!process_type_lookup_request(ser, type_lookup_reply)) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::TypeLookupRequestReader::data_received_i: ")
-      ACE_TEXT("failed to take type lookup request\n")));
+  switch (process_type_lookup_request(ser, type_lookup_reply)) {
+  case REQUEST_FAILED:
+    // A peer can cause this at will, so it's only a warning
+    if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: Sedp::TypeLookupRequestReader::data_received_i: ")
+        ACE_TEXT("failed to take type lookup request\n")));
+    }
     return;
+  case REQUEST_IGNORED:
+    return;
+  case REQUEST_REPLY:
+    break;
   }
 
 #if OPENDDS_CONFIG_SECURITY

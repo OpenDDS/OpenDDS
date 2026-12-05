@@ -22,6 +22,7 @@
 
 #include <iostream>
 #include <cstring>
+#include <string>
 
 using namespace OpenDDS::DCPS;
 using namespace OpenDDS::RTPS;
@@ -405,4 +406,31 @@ TEST(dds_DCPS_RTPS_MessageUtils, maintest)
     sns.bitmap[1] = 0x00000001;
     EXPECT_TRUE(bitmapNonEmpty(sns) == true);
   }
+}
+
+TEST(dds_DCPS_RTPS_MessageUtils, match_type_lookup_instance_name)
+{
+  const OpenDDS::DCPS::GuidPrefix_t prefix = {0x01, 0x0f, 0xb3, 0x4b, 0xbe, 0x77, 0xf8, 0x39, 0x00, 0x00, 0x00, 0x00};
+  const std::string base = "dds.builtin.TOS.";
+  const std::string ours = "010fb34bbe77f83900000000";
+  const std::string zeros(32, '0');
+
+  // Full participant GUID, prefix only, and Fast DDS's other entity ids
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + ours + "000001c1").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + ours).c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + ours + "000003c2").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + ours + "000301c3").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + ours + "00000000").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_THIS, match_type_lookup_instance_name((base + "010FB34BBE77F83900000000000001C1").c_str(), prefix));
+
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_ANY, match_type_lookup_instance_name((base + zeros).c_str(), prefix));
+
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name(base.c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name((base + "0").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name((base + std::string(16, '0')).c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name((base + zeros + "0").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name((base + "010fb34bbe77f83900000001000001c1").c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name((base + ours.substr(0, 23)).c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name(("dds.builtin.TOS" + ours).c_str(), prefix));
+  EXPECT_EQ(TYPE_LOOKUP_INSTANCE_OTHER, match_type_lookup_instance_name("", prefix));
 }
