@@ -3440,17 +3440,41 @@ void expect_values_equal(const MutableHoldsFinalMutableThenDouble& a,
   EXPECT_EQ(a.value().after(), b.value().after());
 }
 
+template<>
+void expect_values_equal(const Optional::MutableOptionalSeq& a,
+  const Optional::MutableOptionalSeq& b)
+{
+  EXPECT_EQ(a.seq(), b.seq());
+}
+
+template<>
+void expect_values_equal(const Optional::MutableUnionHoldsOptional& a,
+  const Optional::MutableUnionHoldsOptional& b)
+{
+  ASSERT_EQ(a._d(), b._d());
+  EXPECT_EQ(a.value().value(), b.value().value());
+}
+
+template<>
+void expect_values_equal(const MutableUnionHoldsMutable& a, const MutableUnionHoldsMutable& b)
+{
+  ASSERT_EQ(a._d(), b._d());
+  EXPECT_EQ(a.value().value(), b.value().value());
+}
+
 // XCDR1 serialized_size is an upper bound once the alignment origin moves
 template<typename Type>
 void origin_moves_test(const Encoding& encoding, const DataView& expected_cdr,
-  const Type& value, size_t size_slack)
+  const Type& value, size_t size_slack, bool bounded = true)
 {
   expect_serialized_size(encoding, serialized_size(encoding, value), expected_cdr.size, size_slack);
   Type result;
   amalgam_serializer_test_base<Type, Type, Type, Type>(
     encoding, expected_cdr, value, result, FieldFilter_All, size_slack);
   EXPECT_PRED_FORMAT2(assert_values, value, result);
-  expect_fits_in_bound(encoding, value);
+  if (bounded) {
+    expect_fits_in_bound(encoding, value);
+  }
 }
 
 TEST(OptionalTests, Xcdr1FinalPresent)
@@ -3596,6 +3620,60 @@ TEST(MutableTests, Xcdr1ParameterLengthAfterNestedMutable)
     0x02, 0x3f, 0x00, 0x00
   };
   origin_moves_test(xcdr1_le, little, value, 8);
+}
+
+TEST(MutableTests, Xcdr1UnionBranchLengthAfterNestedMutable)
+{
+  MutableUnionHoldsMutable value;
+  MutableInt32 inner;
+  inner.value(7);
+  value.value(inner);
+  const uint8_t expected[] = {
+    0x40, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, // disc header + value
+    0x00, 0x01, 0x00, 0x0c, // branch PID: id 1, length 12
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07, // inner PID + value
+    0x3f, 0x02, 0x00, 0x00, // inner list end
+    0x3f, 0x02, 0x00, 0x00 // list end
+  };
+  origin_moves_test(xcdr1, expected, value, 8);
+}
+
+TEST(OptionalTests, Xcdr1UnionBranchLengthWithOptional)
+{
+  Optional::MutableUnionHoldsOptional value;
+  Optional::OptionalShort inner;
+  inner.value(static_cast<int16_t>(5));
+  value.value(inner);
+  const uint8_t expected[] = {
+    0x40, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, // disc header + value
+    0x00, 0x01, 0x00, 0x06, // branch PID: id 1, length 6
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x05, // optional member header + value
+    0x00, 0x00, // padding
+    0x3f, 0x02, 0x00, 0x00 // list end
+  };
+  origin_moves_test(xcdr1, expected, value, 8);
+}
+
+TEST(OptionalTests, MutableOptionalSequence)
+{
+  Optional::MutableOptionalSeq value;
+  value.seq(std::vector<int32_t>(1, 3));
+  const uint8_t present[] = {
+    0x00, 0x00, 0x00, 0x08, // PID: id 0, length 8
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, // seq
+    0x3f, 0x02, 0x00, 0x00 // list end
+  };
+  origin_moves_test(xcdr1, present, value, 4, false);
+
+  value.seq(OPENDDS_OPTIONAL_NS::optional<std::vector<int32_t> >());
+  const uint8_t absent[] = {
+    0x3f, 0x02, 0x00, 0x00 // list end
+  };
+  origin_moves_test(xcdr1, absent, value, 4, false);
+  const uint8_t absent_xcdr2[] = {
+    0x00, 0x00, 0x00, 0x00 // delimiter
+  };
+  origin_moves_test(xcdr2, absent_xcdr2, value, 0, false);
 }
 
 TEST(MutableTests, NestedMutableXcdr1FitsBound)

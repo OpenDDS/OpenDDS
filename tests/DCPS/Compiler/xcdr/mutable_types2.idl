@@ -91,3 +91,14 @@ struct FinalMutableThenDouble {
 struct MutableHoldsFinalMutableThenDouble {
   FinalMutableThenDouble value;
 };
+
+@mutable
+struct MutableInt32 {
+  long value;
+};
+
+@mutable
+union MutableUnionHoldsMutable switch (long) {
+case 1:
+  MutableInt32 value;
+};

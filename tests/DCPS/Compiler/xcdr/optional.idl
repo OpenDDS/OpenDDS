@@ -47,4 +47,15 @@ module Optional {
     @optional int16 opt;
     int32 value;
   };
+
+  @mutable
+  struct MutableOptionalSeq {
+    @optional sequence<int32> seq;
+  };
+
+  @mutable
+  union MutableUnionHoldsOptional switch (int32) {
+  case 1:
+    OptionalShort value;
+  };
 };

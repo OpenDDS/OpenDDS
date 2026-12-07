@@ -2316,8 +2316,9 @@ namespace {
                             AST_Type* type, const string& prefix, bool wrap_nested_key_only,
                             Intro& intro, const string& stru)
   {
+    // param_length is declared by the commonFn2 code in generateCaseBody
     return streamCommon(indent, field, name, type, prefix, wrap_nested_key_only, intro, stru)
-      + " && strm.write_list_end_parameter_id()";
+      + " && strm.write_parameter_length(param_length) && strm.write_list_end_parameter_id()";
   }
 
   string initializeUnion(const std::string& indent, AST_Decl* field, const string& /*name*/,
@@ -3154,15 +3155,19 @@ namespace {
           }
           cases <<
             "      case " << id << ": {\n";
+          // An optional value's intro must not run before the member is constructed
+          Intro value_intro;
+          const std::string read = generate_field_stream(indent, field, ">> stru" + value_access,
+            string(field->local_name()->get_string()) + (is_optional ? ".value" : ""),
+            wrap_nested_key_only, is_optional ? value_intro : intro, cpp_name);
           if (is_optional) {
             cases <<
               "        " << field_name << " = "
                        << dds_generator::field_type_name(field, field->field_type()) << "();\n";
+            value_intro.join(cases, "        ");
           }
           cases <<
-            "        if (!" << generate_field_stream(indent, field, ">> stru" + value_access,
-                                                     string(field->local_name()->get_string()) + (is_optional ? ".value" : ""),
-                                                     wrap_nested_key_only, intro, cpp_name) << ") {\n";
+            "        if (!" << read << ") {\n";
           AST_Type* const field_type = resolveActualType(field->field_type());
           const Classification fld_cls = classify(field_type);
 
