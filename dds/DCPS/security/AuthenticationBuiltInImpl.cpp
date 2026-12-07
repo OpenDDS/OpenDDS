@@ -54,7 +54,7 @@ const std::string Handshake_Final_Class_Ext("Final");
 
 const char* AuthenticationBuiltInImpl::PROPERTY_HANDSHAKE_DEBUG = "opendds.sec.auth.handshake_debug";
 
-// Algorithm names are sent with a trailing null (spec 7.3.3.1), but received names may omit it.
+// Algorithm names are sent with a trailing null (DDS Security 1.2 section 7.3.3.1), but received names may omit it.
 static DDS::OctetSeq algo_name(const char* name)
 {
   DDS::OctetSeq value;
