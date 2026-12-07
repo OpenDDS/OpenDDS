@@ -35,7 +35,7 @@ namespace Security {
 
 using DCPS::TimeDuration;
 
-typedef Governance::GovernanceAccessRules::iterator gov_iter;
+typedef Governance::GovernanceAccessRules::const_iterator gov_iter;
 typedef Permissions::Grants::iterator grant_iter;
 typedef Permissions::Rules::iterator perm_topic_rules_iter;
 typedef Permissions::Actions::iterator perm_topic_actions_iter;
@@ -55,7 +55,7 @@ bool AccessControlBuiltInImpl::pattern_match(const char* string, const char* pat
 namespace {
 
 // Only the first domain rule that includes the domain applies to it.
-const Governance::DomainRule* find_domain_rule(Governance& gov, DDS::Security::DomainId_t domain_id)
+const Governance::DomainRule* find_domain_rule(const Governance& gov, DDS::Security::DomainId_t domain_id)
 {
   for (gov_iter giter = gov.access_rules().begin(); giter != gov.access_rules().end(); ++giter) {
     if (giter->domains.has(domain_id)) {
@@ -79,7 +79,7 @@ const Governance::TopicAccessRule* find_topic_rule(const Governance::DomainRule*
   return 0;
 }
 
-const Governance::TopicAccessRule* find_topic_rule(Governance& gov, DDS::Security::DomainId_t domain_id,
+const Governance::TopicAccessRule* find_topic_rule(const Governance& gov, DDS::Security::DomainId_t domain_id,
                                                    const char* topic_name)
 {
   return find_topic_rule(find_domain_rule(gov, domain_id), topic_name);
