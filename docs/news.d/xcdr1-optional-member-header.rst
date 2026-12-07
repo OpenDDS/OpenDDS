@@ -1,4 +1,4 @@
-.. news-prs: xcdr1-optional-member-header
+.. news-prs: 5367
 
 .. news-start-section: Fixes
 - Under XCDR1, ``@optional`` members of ``@final`` and ``@appendable`` types are now preceded by a member header, as the XTypes specification requires, instead of a boolean presence flag.
