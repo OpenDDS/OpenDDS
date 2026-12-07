@@ -184,6 +184,17 @@ template<typename TypeA, typename TypeB>
   return ::testing::AssertionSuccess();
 }
 
+// XCDR1 sizes are an upper bound that can include up to 7 bytes of padding per origin reset
+void expect_serialized_size(const Encoding& encoding, size_t size, size_t expected, size_t slack = 7)
+{
+  if (encoding.xcdr_version() == Encoding::XCDR_VERSION_1) {
+    EXPECT_GE(size, expected);
+    EXPECT_LE(size, expected + slack);
+  } else {
+    EXPECT_EQ(size, expected);
+  }
+}
+
 ::testing::AssertionResult assert_SerializedSizeBound(
   const char* a_expr, const char* b_expr,
   const SerializedSizeBound& a, const SerializedSizeBound& b)
@@ -209,8 +220,10 @@ void deserialize_compare(
 template<typename TypeA, typename RealTypeA, typename TypeB, typename RealTypeB>
 void amalgam_serializer_test_base(
   const Encoding& encoding, const DataView& expected_cdr,
-  const TypeA& value, TypeB& result, FieldFilter field_filter = FieldFilter_All)
+  const TypeA& value, TypeB& result, FieldFilter field_filter = FieldFilter_All,
+  size_t size_slack = 7)
 {
+  ACE_UNUSED_ARG(size_slack);
 #if OPENDDS_HAS_DYNAMIC_DATA_ADAPTER
   const bool test_key_only = field_filter == FieldFilter_KeyOnly;
 #else
@@ -233,7 +246,7 @@ void amalgam_serializer_test_base(
         EXPECT_EQ(serialized_size(encoding, key_only), expected_cdr.size);
         ASSERT_TRUE(serializer << key_only);
       } else {
-        EXPECT_EQ(serialized_size(encoding, dd_ptr), expected_cdr.size);
+        expect_serialized_size(encoding, serialized_size(encoding, dd_ptr), expected_cdr.size, size_slack);
         ASSERT_TRUE(serializer << dd_ptr);
       }
 #else
@@ -333,7 +346,7 @@ void baseline_checks(const Encoding& encoding, const DataView& expected_cdr,
 
   Type value;
   set_values(value);
-  EXPECT_EQ(serialized_size(encoding, value), expected_cdr.size);
+  expect_serialized_size(encoding, serialized_size(encoding, value), expected_cdr.size);
   serializer_test<Type>(encoding, expected_cdr);
 
   baseline_checks_vwrite(encoding, value, expected_cdr);
@@ -358,7 +371,7 @@ void baseline_checks_union(const Encoding& encoding, const DataView& expected_cd
 {
   Type value;
   set_values_union(value, disc);
-  EXPECT_EQ(serialized_size(encoding, value), expected_cdr.size);
+  expect_serialized_size(encoding, serialized_size(encoding, value), expected_cdr.size);
   serializer_test_union<Type>(encoding, expected_cdr, disc);
 
   baseline_checks_vwrite(encoding, value, expected_cdr);
@@ -1356,9 +1369,10 @@ void check_extended_id_struct(const Encoding& encoding, const DataView& expected
   value.ext_id_field(0x0304);
   value.after_field(0x0506);
 
-  EXPECT_EQ(serialized_size(encoding, value), expected.size);
+  const size_t size = serialized_size(encoding, value);
+  expect_serialized_size(encoding, size, expected.size);
 
-  ACE_Message_Block buffer(expected.size);
+  ACE_Message_Block buffer(size);
   Serializer writer(&buffer, encoding);
   ASSERT_TRUE(writer << value);
   EXPECT_PRED_FORMAT2(assert_DataView, expected, buffer);
@@ -1390,12 +1404,12 @@ TEST(MutableTests, ExtendedXcdr1HeaderFromMemberSize)
 
   for (int i = 0; i < 2; ++i) {
     const Encoding& encoding = i ? xcdr1_le : xcdr1;
-    const size_t expected_size = serialized_size(encoding, value);
-    ACE_Message_Block buffer(expected_size);
+    const size_t size = serialized_size(encoding, value);
+    ACE_Message_Block buffer(size);
     Serializer writer(&buffer, encoding);
     ASSERT_TRUE(writer << value);
     // Sizing must count the full 12-byte header
-    EXPECT_EQ(buffer.length(), expected_size);
+    expect_serialized_size(encoding, size, buffer.length());
 
     LargeMemberStruct result;
     Serializer reader(&buffer, encoding);
@@ -3392,6 +3406,196 @@ TEST(OptionalTests, MutableMemberWithOptionalFitsBound)
   value.value().value(OPENDDS_OPTIONAL_NS::optional<int16_t>(1));
   expect_fits_in_bound(xcdr1, value);
   expect_fits_in_bound(xcdr2, value);
+}
+
+template<>
+void expect_values_equal(const Optional::FinalOptionalThenDouble& a,
+  const Optional::FinalOptionalThenDouble& b)
+{
+  EXPECT_EQ(a.value(), b.value());
+  EXPECT_EQ(a.after(), b.after());
+}
+
+template<>
+void expect_values_equal(const Optional::AppendableOptionalOctet& a,
+  const Optional::AppendableOptionalOctet& b)
+{
+  EXPECT_EQ(a.value(), b.value());
+  EXPECT_EQ(a.after(), b.after());
+}
+
+template<>
+void expect_values_equal(const Optional::MutableOptionalMembers& a,
+  const Optional::MutableOptionalMembers& b)
+{
+  EXPECT_EQ(a.opt(), b.opt());
+  EXPECT_EQ(a.value(), b.value());
+}
+
+template<>
+void expect_values_equal(const MutableHoldsFinalMutableThenDouble& a,
+  const MutableHoldsFinalMutableThenDouble& b)
+{
+  EXPECT_EQ(a.value().inner().value(), b.value().inner().value());
+  EXPECT_EQ(a.value().after(), b.value().after());
+}
+
+// XCDR1 serialized_size is an upper bound once the alignment origin moves
+template<typename Type>
+void origin_moves_test(const Encoding& encoding, const DataView& expected_cdr,
+  const Type& value, size_t size_slack)
+{
+  expect_serialized_size(encoding, serialized_size(encoding, value), expected_cdr.size, size_slack);
+  Type result;
+  amalgam_serializer_test_base<Type, Type, Type, Type>(
+    encoding, expected_cdr, value, result, FieldFilter_All, size_slack);
+  EXPECT_PRED_FORMAT2(assert_values, value, result);
+  expect_fits_in_bound(encoding, value);
+}
+
+TEST(OptionalTests, Xcdr1FinalPresent)
+{
+  const uint8_t expected[] = {
+    0x00, 0x00, 0x00, 0x04, // member header: id 0, length 4
+    0x00, 0x00, 0x00, 0x07, // value
+    0x00, 0x00, 0x00, 0x00, // after is aligned from the end of the member header
+    0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 // after
+  };
+  Optional::FinalOptionalThenDouble value;
+  value.value(7);
+  value.after(2.0);
+  origin_moves_test(xcdr1, expected, value, 4);
+}
+
+TEST(OptionalTests, Xcdr1FinalAbsent)
+{
+  const uint8_t expected[] = {
+    0x00, 0x00, 0x00, 0x00, // member header: id 0, length 0
+    0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 // after
+  };
+  Optional::FinalOptionalThenDouble value;
+  value.after(2.0);
+  origin_moves_test(xcdr1, expected, value, 4);
+}
+
+TEST(OptionalTests, Xcdr1AppendableOctet)
+{
+  const uint8_t present[] = {
+    0x00, 0x00, 0x00, 0x01, // member header: id 0, length 1
+    0x05, // value
+    0x00, // padding
+    0x00, 0x06 // after
+  };
+  Optional::AppendableOptionalOctet value;
+  value.value(static_cast<uint8_t>(5));
+  value.after(6);
+  origin_moves_test(xcdr1, present, value, 4);
+
+  const uint8_t absent[] = {
+    0x00, 0x00, 0x00, 0x00, // member header: id 0, length 0
+    0x00, 0x06 // after
+  };
+  value.value(OPENDDS_OPTIONAL_NS::optional<uint8_t>());
+  origin_moves_test(xcdr1, absent, value, 4);
+}
+
+TEST(OptionalTests, Xcdr2AppendableOctet)
+{
+  const uint8_t expected[] = {
+    0x00, 0x00, 0x00, 0x04, // delimiter
+    0x01, // is_present
+    0x05, // value
+    0x00, 0x06 // after
+  };
+  Optional::AppendableOptionalOctet value;
+  value.value(static_cast<uint8_t>(5));
+  value.after(6);
+  Optional::AppendableOptionalOctet result;
+  EXPECT_EQ(serialized_size(xcdr2, value), sizeof(expected));
+  amalgam_serializer_test(xcdr2, expected, value, result);
+}
+
+TEST(OptionalTests, MutableAbsentMemberIsLeftOut)
+{
+  Optional::MutableOptionalMembers value;
+  value.value(3);
+  {
+    const uint8_t expected[] = {
+      0x00, 0x01, 0x00, 0x04, // PID: id 1, length 4
+      0x00, 0x00, 0x00, 0x03, // value
+      0x3f, 0x02, 0x00, 0x00 // list end
+    };
+    origin_moves_test(xcdr1, expected, value, 4);
+  }
+  {
+    const uint8_t expected[] = {
+      0x00, 0x00, 0x00, 0x08, // delimiter
+      0x20, 0x00, 0x00, 0x01, // EMHEADER: id 1, LC 2
+      0x00, 0x00, 0x00, 0x03 // value
+    };
+    Optional::MutableOptionalMembers result;
+    EXPECT_EQ(serialized_size(xcdr2, value), sizeof(expected));
+    amalgam_serializer_test(xcdr2, expected, value, result);
+  }
+}
+
+TEST(OptionalTests, MutablePresentMember)
+{
+  Optional::MutableOptionalMembers value;
+  value.opt(5);
+  value.value(3);
+  {
+    const uint8_t expected[] = {
+      0x00, 0x00, 0x00, 0x02, // PID: id 0, length 2
+      0x00, 0x05, // opt
+      0x00, 0x00, // padding
+      0x00, 0x01, 0x00, 0x04, // PID: id 1, length 4
+      0x00, 0x00, 0x00, 0x03, // value
+      0x3f, 0x02, 0x00, 0x00 // list end
+    };
+    origin_moves_test(xcdr1, expected, value, 4);
+  }
+  {
+    const uint8_t expected[] = {
+      0x00, 0x00, 0x00, 0x10, // delimiter
+      0x10, 0x00, 0x00, 0x00, // EMHEADER: id 0, LC 1
+      0x00, 0x05, // opt
+      0x00, 0x00, // padding
+      0x20, 0x00, 0x00, 0x01, // EMHEADER: id 1, LC 2
+      0x00, 0x00, 0x00, 0x03 // value
+    };
+    Optional::MutableOptionalMembers result;
+    EXPECT_EQ(serialized_size(xcdr2, value), sizeof(expected));
+    amalgam_serializer_test(xcdr2, expected, value, result);
+  }
+}
+
+TEST(MutableTests, Xcdr1ParameterLengthAfterNestedMutable)
+{
+  // The member's length is what was written, not its serialized_size bound
+  MutableHoldsFinalMutableThenDouble value;
+  value.value().inner().value(1);
+  value.value().after(2.0);
+  const uint8_t big[] = {
+    0x00, 0x00, 0x00, 0x1c, // PID: id 0, length 28
+    0x00, 0x00, 0x00, 0x08, // inner PID: id 0, length 8
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, // inner value
+    0x3f, 0x02, 0x00, 0x00, // inner list end
+    0x00, 0x00, 0x00, 0x00, // after is aligned from the inner PID
+    0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // after
+    0x3f, 0x02, 0x00, 0x00 // list end
+  };
+  origin_moves_test(xcdr1, big, value, 8);
+  const uint8_t little[] = {
+    0x00, 0x00, 0x1c, 0x00,
+    0x00, 0x00, 0x08, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x02, 0x3f, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+    0x02, 0x3f, 0x00, 0x00
+  };
+  origin_moves_test(xcdr1_le, little, value, 8);
 }
 
 TEST(MutableTests, NestedMutableXcdr1FitsBound)

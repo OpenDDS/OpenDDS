@@ -86,3 +86,8 @@ struct FinalMutableThenDouble {
   MutableLongLong inner;
   double after;
 };
+
+@mutable
+struct MutableHoldsFinalMutableThenDouble {
+  FinalMutableThenDouble value;
+};

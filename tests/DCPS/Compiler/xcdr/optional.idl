@@ -29,4 +29,22 @@ module Optional {
   struct MutableOptionalShort {
     OptionalShort value;
   };
+
+  @final
+  struct FinalOptionalThenDouble {
+    @optional int32 value;
+    double after;
+  };
+
+  @appendable
+  struct AppendableOptionalOctet {
+    @optional octet value;
+    int16 after;
+  };
+
+  @mutable
+  struct MutableOptionalMembers {
+    @optional int16 opt;
+    int32 value;
+  };
 };

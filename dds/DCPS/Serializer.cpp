@@ -736,7 +736,10 @@ bool Serializer::read_parameter_id(unsigned& id, size_t& size, bool& must_unders
       must_understand = pid & pid_must_understand;
     }
 
-    reset_alignment();
+    // The writer doesn't reset the origin after the list end
+    if (id != pid_list_end) {
+      reset_alignment();
+    }
   } else if (xcdr == Encoding::XCDR_VERSION_2) {
     ACE_CDR::ULong emheader;
     if (!(*this >> emheader)) {
@@ -782,6 +785,63 @@ bool Serializer::read_parameter_id(unsigned& id, size_t& size, bool& must_unders
 
 bool Serializer::write_parameter_id(const unsigned id, const size_t size, const bool must_understand)
 {
+  return write_parameter_id_i(id, size, must_understand, 0);
+}
+
+bool Serializer::write_parameter_id(const unsigned id, const size_t size, const bool must_understand,
+  ParameterLength& length)
+{
+  length.count = 0;
+  return write_parameter_id_i(id, size, must_understand, &length);
+}
+
+bool Serializer::write_length_bytes(ACE_CDR::ULong value, unsigned char count,
+  ParameterLength& length)
+{
+  // Write a byte at a time to record where each one is, even across blocks
+  const bool big = encoding().endianness() == ENDIAN_BIG;
+  for (unsigned char i = 0; i < count; ++i) {
+    while (current_ && current_->space() == 0) {
+      if (encoding().alignment()) {
+        align_cont_w();
+      } else {
+        current_ = current_->cont();
+      }
+    }
+    if (!current_) {
+      good_bit_ = false;
+      return false;
+    }
+    length.bytes[i] = current_->wr_ptr();
+    const unsigned shift = 8 * (big ? count - 1 - i : i);
+    const char byte = static_cast<char>((value >> shift) & 0xff);
+    buffer_write(&byte, 1, false);
+  }
+  length.count = count;
+  return good_bit_;
+}
+
+bool Serializer::write_parameter_length(const ParameterLength& length)
+{
+  if (!length.count) {
+    return true;
+  }
+  const size_t size = wpos_ - length.start;
+  if (size > (length.count == uint16_cdr_size ? 0xffffu : 0xffffffffu)) {
+    good_bit_ = false;
+    return false;
+  }
+  const bool big = encoding().endianness() == ENDIAN_BIG;
+  for (unsigned char i = 0; i < length.count; ++i) {
+    const unsigned shift = 8 * (big ? length.count - 1 - i : i);
+    *length.bytes[i] = static_cast<char>((size >> shift) & 0xff);
+  }
+  return true;
+}
+
+bool Serializer::write_parameter_id_i(const unsigned id, const size_t size, const bool must_understand,
+  ParameterLength* length)
+{
   if (static_cast<ACE_CDR::ULong>(id) > MEMBER_ID_MAX) {
     return false;
   }
@@ -804,19 +864,33 @@ bool Serializer::write_parameter_id(const unsigned id, const size_t size, const 
       return false;
     }
     const ACE_CDR::UShort pid_size = long_pid ? 8 : ACE_CDR::UShort(size);
-    if (!(*this << pid_size)) {
+    if (length && !long_pid) {
+      if (!write_length_bytes(pid_size, uint16_cdr_size, *length)) {
+        return false;
+      }
+    } else if (!(*this << pid_size)) {
       return false;
     }
 
     // If PID is long, write the extended/long part.
-    if (long_pid && (
-          !(*this << static_cast<ACE_CDR::ULong>(id |
-            (must_understand ? xcdr1_emheader_must_understand : 0))) ||
-          !(*this << static_cast<ACE_CDR::ULong>(size)))) {
-      return false;
+    if (long_pid) {
+      if (!(*this << static_cast<ACE_CDR::ULong>(id |
+            (must_understand ? xcdr1_emheader_must_understand : 0)))) {
+        return false;
+      }
+      if (length) {
+        if (!write_length_bytes(static_cast<ACE_CDR::ULong>(size), uint32_cdr_size, *length)) {
+          return false;
+        }
+      } else if (!(*this << static_cast<ACE_CDR::ULong>(size))) {
+        return false;
+      }
     }
 
     reset_alignment();
+    if (length) {
+      length->start = wpos_;
+    }
   } else if (xcdr == Encoding::XCDR_VERSION_2) {
     // Compute Length Code, write EM Header and NEXTINT
     const ACE_CDR::ULong lc = (size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : size == 8 ? 3 : 4);
