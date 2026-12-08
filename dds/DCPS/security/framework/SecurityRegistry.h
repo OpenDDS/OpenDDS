@@ -138,8 +138,12 @@ private:
   typedef ACE_SYNCH_MUTEX LockType;
   typedef ACE_Guard<LockType> GuardType;
 
+  typedef OPENDDS_MAP(OPENDDS_STRING, DCPS::ConfigStoreImpl::StringMap) SectionValuesMap;
+
   ConfigEntryMap config_entries_;
   ConfigMap config_map_;
+  /// Section values that each config created from a [security] section used
+  SectionValuesMap section_config_values_;
   InstMap registered_plugins_;
   LibDirectiveMap lib_directive_map_;
   mutable SecurityConfig_rch default_config_;

@@ -826,15 +826,17 @@ int Service_Participant::parse_args(int& argc, ACE_TCHAR* argv[])
   const String global_security_config = config_store_->get(COMMON_DCPS_GLOBAL_SECURITY_CONFIG,
                                                            COMMON_DCPS_GLOBAL_SECURITY_CONFIG_default);
 #if OPENDDS_CONFIG_SECURITY
-  status = TheSecurityRegistry->load_security_configuration();
-  if (status != 0) {
-    if (log_level >= LogLevel::Error) {
-      ACE_ERROR((LM_ERROR,
-                 "(%P|%t) ERROR: Service_Participant::parse_args: "
-                 "load_security_configuration() returned %d\n",
-                 status));
+  if (get_security()) {
+    status = TheSecurityRegistry->load_security_configuration();
+    if (status != 0) {
+      if (log_level >= LogLevel::Error) {
+        ACE_ERROR((LM_ERROR,
+                   "(%P|%t) ERROR: Service_Participant::parse_args: "
+                   "load_security_configuration() returned %d\n",
+                   status));
+      }
+      return -1;
     }
-    return -1;
   }
 
   if (!global_security_config.empty() && !get_security()) {

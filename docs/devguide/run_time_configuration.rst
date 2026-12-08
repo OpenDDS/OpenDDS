@@ -2527,7 +2527,10 @@ or service-directive metacharacters.
   Factory initialization applies this section only when :prop:`[common]DCPSGlobalSecurityConfig`
   selects its case-sensitive name and security is enabled. Declaring a section alone
   leaves the default configuration in place and does not load its plugins.
+  When security is disabled, factory initialization doesn't read the ``[security]`` or ``[security_plugin]`` sections.
   Applications can also request a configuration explicitly with ``TheSecurityRegistry->create_config(name)``.
+  If a section changes or is removed and the sections are loaded again, its configuration is created again the next time it's requested.
+  Domain Participants already using the old configuration keep its plugins.
 
   .. prop:: AuthConfig=<plugin_name>
     :default: ``BuiltIn``

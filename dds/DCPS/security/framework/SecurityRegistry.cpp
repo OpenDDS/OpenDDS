@@ -177,6 +177,7 @@ SecurityRegistry::release()
   }
   registered_plugins_.clear();
   config_map_.clear();
+  section_config_values_.clear();
   config_entries_.clear();
 }
 
@@ -217,6 +218,9 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
       return SecurityConfig_rch();
     }
   }
+
+  const DCPS::ConfigStoreImpl::StringMap section_values =
+    TheServiceParticipant->config_store()->get_section_values(entry->config_prefix());
 
   SecurityPluginInst_rch auth_plugin_inst = get_plugin_inst(entry->get_auth_name());
   if (auth_plugin_inst.is_nil()) {
@@ -293,6 +297,11 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
                ACE_TEXT("Error storing config instance %C\n"),
                config_name.c_str()));
     return SecurityConfig_rch();
+  }
+
+  {
+    GuardType guard(lock_);
+    section_config_values_[config_name] = section_values;
   }
 
   return new_config;
@@ -409,9 +418,28 @@ SecurityRegistry::load_security_configuration()
     entries[*pos] = DCPS::make_rch<SecurityConfigEntry>(*pos);
   }
 
+  // Configs created from a section that is now gone or different are created again on next use
+  SectionValuesMap created;
+  {
+    GuardType guard(lock_);
+    created = section_config_values_;
+  }
+  OPENDDS_VECTOR(OPENDDS_STRING) stale;
+  for (SectionValuesMap::const_iterator pos = created.begin(); pos != created.end(); ++pos) {
+    const ConfigEntryMap::const_iterator entry = entries.find(pos->first);
+    if (entry == entries.end() ||
+        TheServiceParticipant->config_store()->get_section_values(entry->second->config_prefix()) != pos->second) {
+      stale.push_back(pos->first);
+    }
+  }
+
   GuardType guard(lock_);
   config_entries_.swap(entries);
   lib_directive_map_.swap(directives);
+  for (OPENDDS_VECTOR(OPENDDS_STRING)::const_iterator pos = stale.begin(); pos != stale.end(); ++pos) {
+    config_map_.erase(*pos);
+    section_config_values_.erase(*pos);
+  }
   return 0;
 }
 

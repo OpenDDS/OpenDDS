@@ -222,4 +222,35 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadSections)
   EXPECT_FALSE(TheSecurityRegistry->create_config("test_ephemeral"));
 }
 
+TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadCreatedConfig)
+{
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  const SecurityPluginInst_rch mock = TheSecurityRegistry->get_plugin_inst("SecurityConfigMock", false);
+  const SecurityPluginInst_rch builtin = TheSecurityRegistry->get_plugin_inst("BuiltIn");
+  ASSERT_TRUE(mock && builtin);
+  store->add_section("SECURITY", "test_reload");
+  store->set("SECURITY_TEST_RELOAD_AUTH_CONFIG", "SecurityConfigMock");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch first = TheSecurityRegistry->create_config("test_reload");
+  ASSERT_TRUE(first);
+  EXPECT_EQ(mock->create_authentication().in(), first->get_authentication().in());
+
+  // An unchanged section keeps its config
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_EQ(first.in(), TheSecurityRegistry->create_config("test_reload").in());
+
+  // A changed section gets a new config
+  store->set("SECURITY_TEST_RELOAD_AUTH_CONFIG", "BuiltIn");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch second = TheSecurityRegistry->create_config("test_reload");
+  ASSERT_TRUE(second);
+  EXPECT_NE(first.in(), second.in());
+  EXPECT_EQ(builtin->create_authentication().in(), second->get_authentication().in());
+
+  // A removed section has no config
+  store->unset_section("SECURITY_TEST_RELOAD");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_FALSE(TheSecurityRegistry->create_config("test_reload"));
+}
+
 #endif
