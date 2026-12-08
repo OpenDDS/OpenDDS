@@ -29,14 +29,15 @@ using DCPS::LogLevel;
 using DCPS::log_level;
 
 namespace {
+  enum VisitState { NOT_VISITED, ON_STACK, DONE };
+
   struct TypeNode {
-    TypeNode() : base(0), state(0), level(0), depth(0) {}
+    TypeNode() : base(0), state(NOT_VISITED), level(0), depth(0) {}
     // Types this type contains by value
     OPENDDS_VECTOR(DDS::DynamicType_ptr) by_value;
     // A struct's base type, whose members are at the same level as its own
     DDS::DynamicType_ptr base;
-    // 0: not visited, 1: on the stack, 2: done
-    int state;
+    VisitState state;
     // 1 for structs, unions, and arrays, which the data readers count as a level
     unsigned level;
     unsigned depth;
@@ -129,11 +130,11 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
   // Types contained by value can't form a cycle, and their nesting is limited
   const unsigned max_depth = DCPS::Serializer::max_nesting_depth();
   for (TypeGraph::iterator start = graph.begin(); start != graph.end(); ++start) {
-    if (start->second.state) {
+    if (start->second.state != NOT_VISITED) {
       continue;
     }
     OPENDDS_VECTOR(StackEntry) stack;
-    start->second.state = 1;
+    start->second.state = ON_STACK;
     stack.push_back(std::make_pair(&start->second, size_t(0)));
     while (!stack.empty()) {
       TypeNode* const node = stack.back().first;
@@ -141,11 +142,11 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
       if (next < node->by_value.size()) {
         ++stack.back().second;
         TypeNode& child = graph[node->by_value[next]];
-        if (child.state == 1) {
+        if (child.state == ON_STACK) {
           return false;
         }
-        if (child.state == 0) {
-          child.state = 1;
+        if (child.state == NOT_VISITED) {
+          child.state = ON_STACK;
           stack.push_back(std::make_pair(&child, size_t(0)));
         }
         continue;
@@ -163,7 +164,7 @@ bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
         return false;
       }
       node->depth = depth;
-      node->state = 2;
+      node->state = DONE;
       stack.pop_back();
     }
   }
