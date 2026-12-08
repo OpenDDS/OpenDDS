@@ -226,6 +226,25 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadSections)
   EXPECT_FALSE(TheSecurityRegistry->create_config("test_ephemeral"));
 }
 
+TEST_F(dds_DCPS_security_framework_SecurityConfig, PluginSectionsAreNotProperties)
+{
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  store->add_section("SECURITY", "plugin");
+  store->add_section("SECURITY_PLUGIN", "test_plugin");
+  store->set("SECURITY_PLUGIN_TEST_PLUGIN_LIBRARY", "Lib");
+  store->set("SECURITY_PLUGIN_TEST_PLUGIN_LOADER", "Loader");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch config = TheSecurityRegistry->create_config("plugin");
+  store->unset_section("SECURITY_PLUGIN_TEST_PLUGIN");
+  // unset_section("SECURITY_PLUGIN") would remove every [security_plugin] section
+  store->unset("SECURITY_PLUGIN");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  ASSERT_TRUE(config);
+  DDS::PropertyQosPolicy properties;
+  config->get_properties(properties);
+  EXPECT_EQ(0u, properties.value.length());
+}
+
 TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadCreatedConfig)
 {
   const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();

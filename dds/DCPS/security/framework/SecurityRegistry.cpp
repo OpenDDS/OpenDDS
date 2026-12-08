@@ -137,11 +137,20 @@ SecurityRegistry::SecurityConfigEntry::section_values() const
 {
   const DCPS::RcHandle<DCPS::ConfigStoreImpl> store = TheServiceParticipant->config_store();
   DCPS::ConfigStoreImpl::StringMap values = store->get_section_values(config_prefix_);
-  // [security/a] and [security/aB] share the prefix SECURITY_A, so drop the values of aB
+  // [security/a] and [security/aB] share the prefix SECURITY_A, so drop the values of aB.
+  // [security/plugin] does the same with every [security_plugin] section.
   const DCPS::String own = config_prefix_ + "_";
+  DCPS::ConfigStoreImpl::StringList others;
   const DCPS::ConfigStoreImpl::StringList sections = store->get_section_names("SECURITY");
   for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = sections.begin(); pos != sections.end(); ++pos) {
-    const DCPS::String other = DCPS::ConfigPair::canonicalize("SECURITY_" + *pos);
+    others.push_back("SECURITY_" + *pos);
+  }
+  const DCPS::ConfigStoreImpl::StringList plugins = store->get_section_names("SECURITY_PLUGIN");
+  for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = plugins.begin(); pos != plugins.end(); ++pos) {
+    others.push_back("SECURITY_PLUGIN_" + *pos);
+  }
+  for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = others.begin(); pos != others.end(); ++pos) {
+    const DCPS::String other = DCPS::ConfigPair::canonicalize(*pos);
     if (other.size() <= own.size() || other.compare(0, own.size(), own) != 0) {
       continue;
     }
