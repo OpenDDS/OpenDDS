@@ -112,6 +112,11 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
   known_stat_names["cpu_percent"] = "Cpu Utilization";
   known_stat_names["mem_percent"] = "Memory Utilization";
   known_stat_names["virtual_mem_percent"] = "Virtual Memory Utilization";
+  known_stat_names["network_receive_dropped"] = "Network Receive Drops";
+  known_stat_names["network_transmit_dropped"] = "Network Transmit Drops";
+  known_stat_names["network_receive_errors"] = "Network Receive Errors";
+  known_stat_names["network_transmit_errors"] = "Network Transmit Errors";
+  known_stat_names["network_receive_missed"] = "Network Receive Misses";
   known_stat_names["discovery_delta"] = "Discovery Time Delta";
   known_stat_names["latency"] = "Latency";
   known_stat_names["round_trip_latency"] = "Round Trip Latency";
@@ -176,6 +181,26 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 
     Value& errors_value = find_or_create(full_scenario_value, "Errors", kNumberType, doc_out.GetAllocator());
     errors_value.SetUint64(errors);
+
+    // Write Host Network Warnings Values (unavailable is separate so missing data doesn't read as 0 warnings)
+    uint64_t host_network_warnings = 0;
+    uint64_t host_network_unavailable = 0;
+    const auto warnings_it = doc_in.FindMember("warnings");
+    if (warnings_it != doc_in.MemberEnd()) {
+      const auto host_network_it = warnings_it->value.FindMember("host_network");
+      if (host_network_it != warnings_it->value.MemberEnd()) {
+        host_network_warnings = host_network_it->value.GetUint64();
+      }
+      const auto unavailable_it = warnings_it->value.FindMember("host_network_unavailable");
+      if (unavailable_it != warnings_it->value.MemberEnd()) {
+        host_network_unavailable = unavailable_it->value.GetUint64();
+      }
+    }
+
+    Value& host_network_warnings_value = find_or_create(full_scenario_value, "Host Network Warnings", kNumberType, doc_out.GetAllocator());
+    host_network_warnings_value.SetUint64(host_network_warnings);
+    Value& host_network_unavailable_value = find_or_create(full_scenario_value, "Host Network Stats Unavailable", kNumberType, doc_out.GetAllocator());
+    host_network_unavailable_value.SetUint64(host_network_unavailable);
 
     // Write Max Discovery Time Delta Value
     double discovery_delta_max = 0.0;
