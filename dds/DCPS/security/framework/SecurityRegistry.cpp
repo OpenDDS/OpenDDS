@@ -37,6 +37,12 @@ const char builtin_directive[] =
   "dynamic OpenDDS_Security Service_Object * "
   "OpenDDS_Security:_make_BuiltInPluginLoader()";
 
+bool is_plugin_key(const DCPS::String& name)
+{
+  return name == "AUTH_CONFIG" || name == "ACCESS_CTRL_CONFIG" ||
+    name == "CRYPTO_CONFIG" || name == "UTILITY_CONFIG";
+}
+
 bool is_identifier(const DCPS::String& value)
 {
   const ACE_TString tvalue = ACE_TEXT_CHAR_TO_TCHAR(value.c_str());
@@ -142,7 +148,8 @@ SecurityRegistry::SecurityConfigEntry::section_values() const
     const DCPS::String sub = other.substr(own.size());
     const DCPS::String sub_prefix = sub + "_";
     for (DCPS::ConfigStoreImpl::StringMap::iterator value = values.begin(); value != values.end();) {
-      if (value->first == sub || value->first.compare(0, sub_prefix.size(), sub_prefix) == 0) {
+      if (!is_plugin_key(value->first) &&
+          (value->first == sub || value->first.compare(0, sub_prefix.size(), sub_prefix) == 0)) {
         values.erase(value++);
       } else {
         ++value;
@@ -162,10 +169,7 @@ SecurityRegistry::SecurityConfigEntry::get_properties() const
     const DCPS::String& name = pos->first;
     // get_section_values() strips config_prefix_ and returns canonicalized
     // names relative to the section.
-    if (name != "AUTH_CONFIG" &&
-        name != "ACCESS_CTRL_CONFIG" &&
-        name != "CRYPTO_CONFIG" &&
-        name != "UTILITY_CONFIG") {
+    if (!is_plugin_key(name)) {
       cpl.push_back(ConfigProperty(name, pos->second));
     }
   }

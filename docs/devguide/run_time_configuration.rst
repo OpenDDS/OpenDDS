@@ -2531,6 +2531,8 @@ or service-directive metacharacters.
   When security is disabled, factory initialization doesn't read the ``[security]`` or ``[security_plugin]`` sections.
   An application that enables security after creating the factory must call ``TheSecurityRegistry->load_security_configuration()`` before using these sections.
   If a section changes or is removed and the sections are loaded again, its configuration is created again the next time it's requested.
+  Avoid section names that extend another section's name, such as ``a`` and ``aB``, because names are case-insensitive and ``aB`` is stored like ``a_b``:
+  properties of ``a`` that start with ``B_`` are treated as belonging to ``aB``.
   Domain Participants already using the old configuration keep its plugins.
 
   .. prop:: AuthConfig=<plugin_name>

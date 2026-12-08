@@ -1188,8 +1188,10 @@ ConfigStoreImpl::get_section_values(const String& prefix) const
                        DDS::ANY_SAMPLE_STATE, DDS::ANY_VIEW_STATE, DDS::ALIVE_INSTANCE_STATE);
   StringMap retval;
   for (ConfigReader::SampleSequence::const_iterator pos = samples.begin(), limit = samples.end(); pos != limit; ++pos) {
+    // The prefix must end at a separator, so MY_SECTION doesn't match MY_SECTION2_KEY
     if (pos->key_has_prefix(cprefix) &&
-        pos->key() != cprefix) {
+        pos->key().size() > cprefix.size() + 1 &&
+        pos->key()[cprefix.size()] == '_') {
       retval[pos->key().substr(cprefix.size() + 1)] = pos->value();
     }
   }
