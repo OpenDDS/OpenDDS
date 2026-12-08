@@ -1,0 +1,15 @@
+project(ExternalAuth): dcps_test, opendds_security {
+  sharedname = ExternalAuth
+
+  Source_Files {
+    ExternalAuth.cpp
+  }
+}
+
+project(ExternalPluginFactory): dcpsexe, opendds_security {
+  exename = ExternalPluginFactory
+
+  Source_Files {
+    Factory.cpp
+  }
+}

@@ -51,6 +51,7 @@ TEST(dds_DCPS_RTPS_AssociationRecord, BuiltinAssociationRecord_ctor)
 {
   // Initialize the Service Participant so the TransportClient ctor doesn't block.
   DDS::DomainParticipantFactory_var dpf = TheServiceParticipant->get_domain_participant_factory();
+  ASSERT_TRUE(dpf);
   TransportClient_rch transport_client = make_rch<MockTransportClient>();
 
   GUID_t remote_id = GUID_UNKNOWN;
@@ -81,6 +82,7 @@ TEST(dds_DCPS_RTPS_AssociationRecord, BuiltinAssociationRecord_ctor_with_flags)
 {
   // Initialize the Service Participant so the TransportClient ctor doesn't block.
   DDS::DomainParticipantFactory_var dpf = TheServiceParticipant->get_domain_participant_factory();
+  ASSERT_TRUE(dpf);
   TransportClient_rch transport_client = make_rch<MockTransportClient>();
 
   GUID_t remote_id = GUID_UNKNOWN;
@@ -107,6 +109,7 @@ TEST(dds_DCPS_RTPS_AssociationRecord, BuiltinAssociationRecord_local_tokens_sent
 {
   // Initialize the Service Participant so the TransportClient ctor doesn't block.
   DDS::DomainParticipantFactory_var dpf = TheServiceParticipant->get_domain_participant_factory();
+  ASSERT_TRUE(dpf);
   TransportClient_rch transport_client = make_rch<MockTransportClient>();
 
   GUID_t remote_id = GUID_UNKNOWN;

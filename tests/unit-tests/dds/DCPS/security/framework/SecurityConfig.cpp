@@ -9,11 +9,9 @@
 #endif
 #include "dds/DCPS/security/framework/SecurityConfig.h"
 #include "dds/DCPS/security/framework/SecurityRegistry.h"
-#include "dds/DCPS/security/framework/SecurityPluginInst_rch.h"
-#include "ace/Configuration.h"
-#include "ace/Configuration_Import_Export.h"
+#include <dds/DCPS/security/BuiltInSecurityPluginInst.h>
+#include "dds/DCPS/Service_Participant.h"
 
-// These are just used to meet signature requirements for a test
 #include <gtestWrapper.h>
 
 using namespace OpenDDS::DCPS;
@@ -22,40 +20,65 @@ using namespace testing;
 
 namespace {
 
+class MockPlugin : public BuiltInSecurityPluginInst {
+public:
+  AccessControl_var create_access_control()
+  {
+    return DDS::Security::AccessControl::_nil();
+  }
+};
+
 class dds_DCPS_security_framework_SecurityConfig : public Test
 {
 public:
-   dds_DCPS_security_framework_SecurityConfig()
-  {
-  }
-
-  ~dds_DCPS_security_framework_SecurityConfig()
-  {
-  }
-
   static void SetUpTestCase()
   {
 #if defined(ACE_AS_STATIC_LIBS)
     BuiltInPluginLoader *loader =
-    ACE_Dynamic_Service<BuiltInPluginLoader>::instance("OpenDDS_Security");
-    if (loader == 0) {
-      ACE_ERROR ((LM_ERROR,"could not locate BuiltIn plugin loader\n"));
-    } else {
-      loader->init(0,0);
-    }
+    ACE_Dynamic_Service<BuiltInPluginLoader>::instance(ACE_TEXT("OpenDDS_Security"));
+    ASSERT_TRUE(loader);
+    ASSERT_EQ(0, loader->init(0, 0));
 #endif
-    cf_.open();
-    ACE_Ini_ImpExp import(cf_);
-    ASSERT_EQ(0, import.import_config(ACE_TEXT("dds/DCPS/security/framework/test1.ini")));
-    ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration(cf_));
+    const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+    store->add_section("SECURITY", "test_config_1");
+    store->add_section("SECURITY", "test_config_2");
+    store->add_section("SECURITY", "test_config_empty");
+    store->set("SECURITY_TEST_CONFIG_1_PROP1", "prop1_value");
+    store->set("SECURITY_TEST_CONFIG_1_PROP2", "prop2_value");
+    store->set("SECURITY_TEST_CONFIG_1_AUTH_CONFIG", "BuiltIn");
+    store->set("SECURITY_TEST_CONFIG_1_ACCESS_CTRL_CONFIG", "BuiltIn");
+    store->set("SECURITY_TEST_CONFIG_1_CRYPTO_CONFIG", "BuiltIn");
+    store->set("SECURITY_TEST_CONFIG_1_UTILITY_CONFIG", "BuiltIn");
+    store->set("SECURITY_TEST_CONFIG_2_PROP1", "A");
+    store->set("SECURITY_TEST_CONFIG_2_PROP2", "B");
+    store->set("SECURITY_TEST_CONFIG_2_PROPX", "C");
+    if (!TheSecurityRegistry->get_plugin_inst("SecurityConfigMock", false)) {
+      TheSecurityRegistry->register_plugin("SecurityConfigMock", make_rch<MockPlugin>());
+    }
+    store->add_section("SECURITY", "test_config_mock");
+    store->set("SECURITY_TEST_CONFIG_MOCK_AUTH_CONFIG", "SecurityConfigMock");
+    store->set("SECURITY_TEST_CONFIG_MOCK_UTILITY_CONFIG", "SecurityConfigMock");
+    store->add_section("SECURITY", "test_config_crypto");
+    store->set("SECURITY_TEST_CONFIG_CRYPTO_CRYPTO_CONFIG", "SecurityConfigMock");
+    store->add_section("SECURITY", "test_config_nil");
+    store->set("SECURITY_TEST_CONFIG_NIL_ACCESS_CTRL_CONFIG", "SecurityConfigMock");
+    ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
   }
 
-  static ACE_Configuration_Heap cf_;
+  static void TearDownTestCase()
+  {
+    const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+    store->unset_section("SECURITY_TEST_CONFIG_1");
+    store->unset_section("SECURITY_TEST_CONFIG_2");
+    store->unset_section("SECURITY_TEST_CONFIG_EMPTY");
+    store->unset_section("SECURITY_TEST_CONFIG_MOCK");
+    store->unset_section("SECURITY_TEST_CONFIG_CRYPTO");
+    store->unset_section("SECURITY_TEST_CONFIG_NIL");
+    EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  }
 };
 
 }
-
-ACE_Configuration_Heap dds_DCPS_security_framework_SecurityConfig::cf_;
 
 TEST_F(dds_DCPS_security_framework_SecurityConfig, UnknownSecurityConfig)
 {
@@ -67,7 +90,7 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, UnknownSecurityConfig)
 TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig1)
 {
         SecurityConfig_rch config = TheSecurityRegistry->create_config("test_config_1");
-        EXPECT_FALSE(config.is_nil());
+        ASSERT_FALSE(config.is_nil());
 
         // Interface check
         EXPECT_TRUE(config->get_access_control());
@@ -75,6 +98,7 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig1)
         EXPECT_TRUE(config->get_crypto_key_exchange());
         EXPECT_TRUE(config->get_crypto_key_factory());
         EXPECT_TRUE(config->get_crypto_transform());
+        EXPECT_TRUE(config->get_utility());
 
         //Check the properties
         DDS::Security::PropertyQosPolicy property_data;
@@ -82,16 +106,16 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig1)
         EXPECT_EQ(0U, property_data.binary_value.length());
         ASSERT_EQ(2U, property_data.value.length());
 
-        EXPECT_STREQ("prop1", property_data.value[0].name);
+        EXPECT_STREQ("PROP1", property_data.value[0].name);
         EXPECT_STREQ("prop1_value", property_data.value[0].value);
-        EXPECT_STREQ("prop2", property_data.value[1].name);
+        EXPECT_STREQ("PROP2", property_data.value[1].name);
         EXPECT_STREQ("prop2_value", property_data.value[1].value);
 }
 
 TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig2)
 {
         SecurityConfig_rch config = TheSecurityRegistry->create_config("test_config_2");
-        EXPECT_FALSE(config.is_nil());
+        ASSERT_FALSE(config.is_nil());
 
         // Interface check
         EXPECT_TRUE(config->get_access_control());
@@ -99,6 +123,7 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig2)
         EXPECT_TRUE(config->get_crypto_key_exchange());
         EXPECT_TRUE(config->get_crypto_key_factory());
         EXPECT_TRUE(config->get_crypto_transform());
+        EXPECT_TRUE(config->get_utility());
 
         //Check the properties
         DDS::Security::PropertyQosPolicy property_data;
@@ -106,18 +131,18 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig2)
         EXPECT_EQ(0U, property_data.binary_value.length());
         ASSERT_EQ(3U, property_data.value.length());
 
-        EXPECT_STREQ("prop1", property_data.value[0].name);
+        EXPECT_STREQ("PROP1", property_data.value[0].name);
         EXPECT_STREQ("A", property_data.value[0].value);
-        EXPECT_STREQ("prop2", property_data.value[1].name);
+        EXPECT_STREQ("PROP2", property_data.value[1].name);
         EXPECT_STREQ("B", property_data.value[1].value);
-        EXPECT_STREQ("propX", property_data.value[2].name);
+        EXPECT_STREQ("PROPX", property_data.value[2].name);
         EXPECT_STREQ("C", property_data.value[2].value);
 }
 
 TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig_NoProperties)
 {
         SecurityConfig_rch config = TheSecurityRegistry->create_config("test_config_empty");
-        EXPECT_FALSE(config.is_nil());
+        ASSERT_FALSE(config.is_nil());
 
         // Interface check
         EXPECT_TRUE(config->get_access_control());
@@ -125,12 +150,76 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, TestConfig_NoProperties)
         EXPECT_TRUE(config->get_crypto_key_exchange());
         EXPECT_TRUE(config->get_crypto_key_factory());
         EXPECT_TRUE(config->get_crypto_transform());
+        EXPECT_TRUE(config->get_utility());
 
         //Check the properties
         DDS::Security::PropertyQosPolicy property_data;
         config->get_properties(property_data);
         EXPECT_EQ(0U, property_data.binary_value.length());
         EXPECT_EQ(0U, property_data.value.length());
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, SelectInterfaces)
+{
+  const SecurityPluginInst_rch mock = TheSecurityRegistry->get_plugin_inst("SecurityConfigMock", false);
+  const SecurityPluginInst_rch builtin = TheSecurityRegistry->get_plugin_inst("BuiltIn");
+  const SecurityConfig_rch config = TheSecurityRegistry->create_config("test_config_mock");
+  ASSERT_TRUE(config && mock && builtin);
+  EXPECT_EQ(mock->create_authentication().in(), config->get_authentication().in());
+  EXPECT_EQ(mock->create_utility(), config->get_utility());
+  EXPECT_EQ(builtin->create_access_control().in(), config->get_access_control().in());
+  EXPECT_EQ(builtin->create_crypto_transform().in(), config->get_crypto_transform().in());
+
+  const SecurityConfig_rch crypto = TheSecurityRegistry->create_config("test_config_crypto");
+  ASSERT_TRUE(crypto);
+  EXPECT_EQ(mock->create_crypto_key_exchange().in(), crypto->get_crypto_key_exchange().in());
+  EXPECT_EQ(mock->create_crypto_key_factory().in(), crypto->get_crypto_key_factory().in());
+  EXPECT_EQ(mock->create_crypto_transform().in(), crypto->get_crypto_transform().in());
+  EXPECT_EQ(builtin->create_authentication().in(), crypto->get_authentication().in());
+  EXPECT_EQ(builtin->create_utility(), crypto->get_utility());
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, MissingSelectedInterface)
+{
+  EXPECT_FALSE(TheSecurityRegistry->create_config("test_config_nil"));
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, ValidatePluginDeclarations)
+{
+  const struct {
+    const char* name;
+    const char* library;
+    const char* loader;
+  } cases[] = {
+    {"TestPlugin", "", "Loader"},
+    {"TestPlugin", "Library", ""},
+    {"Test-Plugin", "Library", "Loader"},
+    {"TestPlugin", "Bad Library", "Loader"},
+    {"TestPlugin", "Library", "Bad-Loader"},
+    {"BuiltIn", "Library", "Loader"}
+  };
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    SCOPED_TRACE(i);
+    const String prefix = String("SECURITY_PLUGIN_") + cases[i].name;
+    store->add_section("SECURITY_PLUGIN", cases[i].name);
+    store->set(prefix + "_LIBRARY", cases[i].library);
+    store->set(prefix + "_LOADER", cases[i].loader);
+    EXPECT_EQ(-1, TheSecurityRegistry->load_security_configuration());
+    store->unset_section(prefix);
+  }
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadSections)
+{
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  store->add_section("SECURITY", "test_ephemeral");
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  store->unset_section("SECURITY_TEST_EPHEMERAL");
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_FALSE(TheSecurityRegistry->create_config("test_ephemeral"));
 }
 
 #endif
