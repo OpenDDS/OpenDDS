@@ -111,6 +111,8 @@ private:
     DCPS::String get_utility_name() const;
 
     ConfigPropertyList get_properties() const;
+    /// Values of this section, without those of sections whose names extend this one
+    DCPS::ConfigStoreImpl::StringMap section_values() const;
 
   private:
     const DCPS::String name_;

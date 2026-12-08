@@ -126,11 +126,36 @@ SecurityRegistry::SecurityConfigEntry::get_utility_name() const
     config_key("UTILITY_CONFIG").c_str(), DEFAULT_PLUGIN_NAME);
 }
 
+DCPS::ConfigStoreImpl::StringMap
+SecurityRegistry::SecurityConfigEntry::section_values() const
+{
+  const DCPS::RcHandle<DCPS::ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  DCPS::ConfigStoreImpl::StringMap values = store->get_section_values(config_prefix_);
+  // [security/a] and [security/aB] share the prefix SECURITY_A, so drop the values of aB
+  const DCPS::String own = config_prefix_ + "_";
+  const DCPS::ConfigStoreImpl::StringList sections = store->get_section_names("SECURITY");
+  for (DCPS::ConfigStoreImpl::StringList::const_iterator pos = sections.begin(); pos != sections.end(); ++pos) {
+    const DCPS::String other = DCPS::ConfigPair::canonicalize("SECURITY_" + *pos);
+    if (other.size() <= own.size() || other.compare(0, own.size(), own) != 0) {
+      continue;
+    }
+    const DCPS::String sub = other.substr(own.size());
+    const DCPS::String sub_prefix = sub + "_";
+    for (DCPS::ConfigStoreImpl::StringMap::iterator value = values.begin(); value != values.end();) {
+      if (value->first == sub || value->first.compare(0, sub_prefix.size(), sub_prefix) == 0) {
+        values.erase(value++);
+      } else {
+        ++value;
+      }
+    }
+  }
+  return values;
+}
+
 ConfigPropertyList
 SecurityRegistry::SecurityConfigEntry::get_properties() const
 {
-  const DCPS::ConfigStoreImpl::StringMap sm =
-    TheServiceParticipant->config_store()->get_section_values(config_prefix());
+  const DCPS::ConfigStoreImpl::StringMap sm = section_values();
   ConfigPropertyList cpl;
   for (DCPS::ConfigStoreImpl::StringMap::const_iterator pos = sm.begin(), limit = sm.end();
        pos != limit; ++pos) {
@@ -219,8 +244,7 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
     }
   }
 
-  const DCPS::ConfigStoreImpl::StringMap section_values =
-    TheServiceParticipant->config_store()->get_section_values(entry->config_prefix());
+  const DCPS::ConfigStoreImpl::StringMap section_values = entry->section_values();
 
   SecurityPluginInst_rch auth_plugin_inst = get_plugin_inst(entry->get_auth_name());
   if (auth_plugin_inst.is_nil()) {
@@ -291,19 +315,14 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
 #endif
                                    entry->get_properties());
 
-  if (!add_config(config_name, new_config)) {
-    ACE_ERROR((LM_ERROR,
-               ACE_TEXT("(%P|%t) SecurityRegistry::create_config: ")
-               ACE_TEXT("Error storing config instance %C\n"),
-               config_name.c_str()));
-    return SecurityConfig_rch();
+  GuardType guard(lock_);
+  const ConfigMap::const_iterator existing = config_map_.find(config_name);
+  if (existing != config_map_.end()) {
+    // Another thread created it first
+    return existing->second;
   }
-
-  {
-    GuardType guard(lock_);
-    section_config_values_[config_name] = section_values;
-  }
-
+  config_map_[config_name] = new_config;
+  section_config_values_[config_name] = section_values;
   return new_config;
 }
 
@@ -428,7 +447,7 @@ SecurityRegistry::load_security_configuration()
   for (SectionValuesMap::const_iterator pos = created.begin(); pos != created.end(); ++pos) {
     const ConfigEntryMap::const_iterator entry = entries.find(pos->first);
     if (entry == entries.end() ||
-        TheServiceParticipant->config_store()->get_section_values(entry->second->config_prefix()) != pos->second) {
+        entry->second->section_values() != pos->second) {
       stale.push_back(pos->first);
     }
   }

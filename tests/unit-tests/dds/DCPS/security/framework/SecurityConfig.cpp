@@ -74,6 +74,8 @@ public:
     store->unset_section("SECURITY_TEST_CONFIG_MOCK");
     store->unset_section("SECURITY_TEST_CONFIG_CRYPTO");
     store->unset_section("SECURITY_TEST_CONFIG_NIL");
+    store->unset_section("SECURITY_TEST_RELOAD");
+    store->unset_section("SECURITY_TEST_RELOAD_OTHER");
     EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
   }
 };
@@ -235,7 +237,9 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadCreatedConfig)
   ASSERT_TRUE(first);
   EXPECT_EQ(mock->create_authentication().in(), first->get_authentication().in());
 
-  // An unchanged section keeps its config
+  // An unchanged section keeps its config, even with a section whose name extends its name
+  store->add_section("SECURITY", "test_reloadOther");
+  store->set("SECURITY_TEST_RELOAD_OTHER_AUTH_CONFIG", "BuiltIn");
   ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
   EXPECT_EQ(first.in(), TheSecurityRegistry->create_config("test_reload").in());
 
@@ -246,6 +250,10 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadCreatedConfig)
   ASSERT_TRUE(second);
   EXPECT_NE(first.in(), second.in());
   EXPECT_EQ(builtin->create_authentication().in(), second->get_authentication().in());
+  DDS::PropertyQosPolicy properties;
+  second->get_properties(properties);
+  EXPECT_EQ(0u, properties.value.length());
+  store->unset_section("SECURITY_TEST_RELOAD_OTHER");
 
   // A removed section has no config
   store->unset_section("SECURITY_TEST_RELOAD");
