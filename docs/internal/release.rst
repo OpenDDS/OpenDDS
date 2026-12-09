@@ -78,7 +78,7 @@ The release script creates or moves these branches:
 ``vX.Y-dev``
     The branch for :ref:`micro releases <release-micro-release>` of ``X.Y``.
     The ``X.Y.0`` release creates it with a post-release commit for ``X.Y.1-dev``.
-    Micro releases of ``X.Y`` are made on it, so it's always in a post-release state.
+    Micro releases of ``X.Y`` are made on it, so the release script always leaves it in a post-release state.
 
 ``vX.Y``
     The latest release of ``X.Y``.
@@ -87,11 +87,15 @@ The release script creates or moves these branches:
 ``vX``
     The highest release of major version ``X``.
     Only a release that's the highest of its major version moves it, so a micro release of an older ``X.Y`` doesn't.
+    It's force-pushed, because moving it from a micro release to the next minor release isn't a fast-forward.
+    The release script stops instead if ``vX`` already exists and isn't at a ``vX.*.*`` release tag.
+    For example, ``v4`` is currently a development branch for OpenDDS 4, so it would have to be renamed, e.g., to ``v4-dev``, before 4.0.0 is released.
 
 ``latest-release``
     The :ref:`latest release <release-latest-release>`.
 
 Releases before 3.31.0 have a ``branch-DDS-X.Y`` branch instead of ``vX.Y-dev`` and ``vX.Y``.
+Releases from 3.31.0 to 3.34.0 were branched by hand, so their ``vX.Y-dev`` branches might not have a post-release commit.
 ``branch-v3.34`` is an older name for ``v3.34-dev``.
 
 ********************
