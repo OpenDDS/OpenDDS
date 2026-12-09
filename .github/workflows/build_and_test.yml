@@ -3712,46 +3712,18 @@ jobs:
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c00_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}
-    - name: setup for run-vcpkg
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+        key-version: c00
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -3773,21 +3745,19 @@ jobs:
         msbuild -p:Configuration=Debug,Platform=x64 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Debug,Platform=x64 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w25_p1_stat_js0:
 
@@ -3796,42 +3766,20 @@ jobs:
     needs: ACE_TAO_w25_p1_stat_js0
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -3864,20 +3812,12 @@ jobs:
         cd OpenDDS
         call setenv.cmd
         msbuild -p:Configuration=Debug,Platform=x64 -m DDS_no_tests.sln
-    - name: create OpenDDS tar.xz artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        rm -rf ACE_TAO
-        find . -iname "*\.obj" -o -iname "*\.pdb" -o -iname "*\.idb" -o -type f -iname "*\.tlog" | xargs rm
-        tar cvf ../${{ github.job }}.tar setenv.cmd
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../${{ github.job }}.tar
-        xz -3 ../${{ github.job }}.tar
-    - name: upload OpenDDS artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS
+        initial-files: setenv.cmd
+        remove: ACE_TAO
+        delete-patterns: '*.obj *.pdb *.idb *.tlog'
 
   cmake_w25_p1_stat_js0:
 
@@ -3889,58 +3829,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_p1_stat_js0_artifact
+        job: build_w25_p1_stat_js0
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_p1_stat_js0.tar.xz
-        rm -f build_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - uses: ammaraskar/msvc-problem-matcher@0.3.0
@@ -3956,75 +3863,10 @@ jobs:
       run: |
         cd OpenDDS
         perl tools\scripts\show_build_config.pl
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS --no-dcps --cmake"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_w25_p1_stat_js0:
 
@@ -4037,58 +3879,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_p1_stat_js0_artifact
+        job: build_w25_p1_stat_js0
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_p1_stat_js0.tar.xz
-        rm -f build_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -4136,74 +3945,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\C++11
         msbuild -p:Configuration=Debug,Platform=x64 -m C++11.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_w25_p1_stat_js0:
 
@@ -4216,49 +3962,24 @@ jobs:
       id-token: write
 
     steps:
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_p1_stat_js0_artifact
+        job: build_w25_p1_stat_js0
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_p1_stat_js0.tar.xz
-        rm -f build_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -4304,74 +4025,11 @@ jobs:
         cd tests\DCPS\Compiler
         dir
         msbuild -p:Configuration=Debug,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_COMPILER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_COMPILER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler2_w25_p1_stat_js0:
 
@@ -4384,49 +4042,24 @@ jobs:
       id-token: write
 
     steps:
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_p1_stat_js0_artifact
+        job: build_w25_p1_stat_js0
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_p1_stat_js0.tar.xz
-        rm -f build_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -4474,74 +4107,11 @@ jobs:
         cd tests\DCPS\Compiler
         dir
         msbuild -p:Configuration=Debug,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_COMPILER2 -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_COMPILER2 -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_w25_p1_stat_js0:
 
@@ -4554,58 +4124,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_p1_stat_js0
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_p1_stat_js0_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_p1_stat_js0.tar.xz
-        rm -f ACE_TAO_w25_p1_stat_js0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_p1_stat_js0_artifact
+        job: build_w25_p1_stat_js0
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_p1_stat_js0.tar.xz
-        rm -f build_w25_p1_stat_js0.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -4639,74 +4176,11 @@ jobs:
         call setenv.cmd
         cd tests\unit-tests
         msbuild -p:Configuration=Debug,Platform=x64 -m unit_tests.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config CXX11"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Debug -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config CXX11
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_w25_re_p1_stat_FM-08:
 
@@ -4718,46 +4192,18 @@ jobs:
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c00_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}
-    - name: setup for run-vcpkg
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+        key-version: c00
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -4781,21 +4227,19 @@ jobs:
         msbuild -p:Configuration=Release,Platform=x64 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Release,Platform=x64 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w25_re_p1_stat_FM-08:
 
@@ -4804,42 +4248,20 @@ jobs:
     needs: ACE_TAO_w25_re_p1_stat_FM-08
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -4874,20 +4296,12 @@ jobs:
         cd OpenDDS
         call setenv.cmd
         msbuild -p:Configuration=Release,Platform=x64 -m DDS_no_tests.sln
-    - name: create OpenDDS tar.xz artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        rm -rf ACE_TAO
-        find . -iname "*\.obj" -o -iname "*\.pdb" -o -iname "*\.idb" -o -type f -iname "*\.tlog" | xargs rm
-        tar cvf ../${{ github.job }}.tar setenv.cmd
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../${{ github.job }}.tar
-        xz -3 ../${{ github.job }}.tar
-    - name: upload OpenDDS artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS
+        initial-files: setenv.cmd
+        remove: ACE_TAO
+        delete-patterns: '*.obj *.pdb *.idb *.tlog'
 
   cmake_w25_re_p1_stat_FM-08:
 
@@ -4900,58 +4314,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_p1_stat_FM-08_artifact
+        job: build_w25_re_p1_stat_FM-08
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_p1_stat_FM-08.tar.xz
-        rm -f build_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: check build configuration
       shell: cmd
       run: |
@@ -4967,75 +4348,10 @@ jobs:
         call setenv.cmd
         cmake -S . -B build -DOPENDDS_JUST_BUILD_TESTS=TRUE
         cmake --build build --config Release
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS --no-dcps --cmake --cmake-build-cfg Release"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake --cmake-build-cfg Release
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_w25_re_p1_stat_FM-08:
 
@@ -5048,58 +4364,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_p1_stat_FM-08_artifact
+        job: build_w25_re_p1_stat_FM-08
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_p1_stat_FM-08.tar.xz
-        rm -f build_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -5151,74 +4434,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\C++11
         msbuild -p:Configuration=Release,Platform=x64 -m C++11.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC -Config STATIC_MESSENGER -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config CXX11 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC -Config STATIC_MESSENGER -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config CXX11 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_w25_re_p1_stat_FM-08:
 
@@ -5231,49 +4451,24 @@ jobs:
       id-token: write
 
     steps:
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_p1_stat_FM-08_artifact
+        job: build_w25_re_p1_stat_FM-08
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_p1_stat_FM-08.tar.xz
-        rm -f build_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -5320,74 +4515,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\Compiler
         msbuild -p:Configuration=Release,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_COMPILER -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_COMPILER -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler2_w25_re_p1_stat_FM-08:
 
@@ -5400,49 +4532,24 @@ jobs:
       id-token: write
 
     steps:
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_p1_stat_FM-08_artifact
+        job: build_w25_re_p1_stat_FM-08
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_p1_stat_FM-08.tar.xz
-        rm -f build_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -5491,74 +4598,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\Compiler
         msbuild -p:Configuration=Release,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_COMPILER2 -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_COMPILER2 -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_w25_re_p1_stat_FM-08:
 
@@ -5571,58 +4615,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_p1_stat_FM-08
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_p1_stat_FM-08_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-        rm -f ACE_TAO_w25_re_p1_stat_FM-08.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_p1_stat_FM-08_artifact
+        job: build_w25_re_p1_stat_FM-08
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_p1_stat_FM-08.tar.xz
-        rm -f build_w25_re_p1_stat_FM-08.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -5658,74 +4669,11 @@ jobs:
         call setenv.cmd
         cd tests\unit-tests
         msbuild -p:Configuration=Release,Platform=x64 -m unit_tests.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_UNIT_TESTS -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Static_Release -Config STATIC_UNIT_TESTS -Config STATIC -Config NO_BUILT_IN_TOPICS -Config DDS_NO_OBJECT_MODEL_PROFILE -Config DDS_NO_OWNERSHIP_PROFILE -Config DDS_NO_PERSISTENCE_PROFILE -Config DDS_NO_CONTENT_SUBSCRIPTION -Config IPV6 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_w25_re_o1p1_sec:
 
@@ -5734,59 +4682,30 @@ jobs:
     needs: openssl3_w25
 
     steps:
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: openssl3_w25_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_w25.tar.xz
-        rm -f openssl3_w25.tar.xz
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c00_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
+        key-version: c00
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
+        job: openssl3_w25
+        path: .
+        remove-archive: true
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/MPC
-        path: MPC
+        openssl: false
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -5811,21 +4730,19 @@ jobs:
         msbuild -p:Configuration=Release,Platform=x64 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Release,Platform=x64 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w25_re_o1p1_sec:
 
@@ -5834,51 +4751,27 @@ jobs:
     needs: ACE_TAO_w25_re_o1p1_sec
 
     steps:
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: openssl3_w25_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_w25.tar.xz
-        rm -f openssl3_w25.tar.xz
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        name: ACE_TAO_w25_re_o1p1_sec_artifact
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: openssl3_w25
+        path: .
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_o1p1_sec
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_o1p1_sec.tar.xz
-        rm -f ACE_TAO_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -5927,20 +4820,12 @@ jobs:
         cd OpenDDS
         git clean -nd -e ext | tee ../output.txt
         if [ -s ../output.txt ]; then exit 1; fi
-    - name: create OpenDDS tar.xz artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        rm -rf ACE_TAO
-        find . -iname "*\.obj" -o -iname "*\.pdb" -o -iname "*\.idb" -o -type f -iname "*\.tlog" | xargs rm
-        tar cvf ../${{ github.job }}.tar setenv.cmd
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../${{ github.job }}.tar
-        xz -3 ../${{ github.job }}.tar
-    - name: upload OpenDDS artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS
+        initial-files: setenv.cmd
+        remove: ACE_TAO
+        delete-patterns: '*.obj *.pdb *.idb *.tlog'
 
   cmake_w25_re_o1p1_sec:
 
@@ -5953,67 +4838,32 @@ jobs:
       id-token: write
 
     steps:
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: openssl3_w25_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_w25.tar.xz
-        rm -f openssl3_w25.tar.xz
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: openssl3_w25
+        path: .
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_o1p1_sec
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_o1p1_sec_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_o1p1_sec.tar.xz
-        rm -f ACE_TAO_w25_re_o1p1_sec.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_o1p1_sec_artifact
+        job: build_w25_re_o1p1_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_o1p1_sec.tar.xz
-        rm -f build_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -6032,75 +4882,10 @@ jobs:
       run: |
         cd OpenDDS
         perl tools\scripts\show_build_config.pl
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS --no-dcps --cmake --cmake-build-cfg Release"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake --cmake-build-cfg Release
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_w25_re_o1p1_sec:
 
@@ -6113,67 +4898,32 @@ jobs:
       id-token: write
 
     steps:
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: openssl3_w25_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_w25.tar.xz
-        rm -f openssl3_w25.tar.xz
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: openssl3_w25
+        path: .
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_o1p1_sec
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_o1p1_sec_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_o1p1_sec.tar.xz
-        rm -f ACE_TAO_w25_re_o1p1_sec.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_o1p1_sec_artifact
+        job: build_w25_re_o1p1_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_o1p1_sec.tar.xz
-        rm -f build_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -6224,74 +4974,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\C++11
         msbuild -p:Configuration=Release,Platform=x64 -m C++11.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_w25_re_o1p1_sec:
 
@@ -6304,58 +4991,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_o1p1_sec
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_o1p1_sec_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_o1p1_sec.tar.xz
-        rm -f ACE_TAO_w25_re_o1p1_sec.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_o1p1_sec_artifact
+        job: build_w25_re_o1p1_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_o1p1_sec.tar.xz
-        rm -f build_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -6390,74 +5044,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\Compiler
         msbuild -p:Configuration=Release,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_COMPILER -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_COMPILER -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_w25_re_o1p1_sec:
 
@@ -6470,69 +5061,34 @@ jobs:
       id-token: write
 
     steps:
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: openssl3_w25_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_w25.tar.xz
-        rm -f openssl3_w25.tar.xz
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        name: ACE_TAO_w25_re_o1p1_sec_artifact
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: openssl3_w25
+        path: .
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_o1p1_sec
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_o1p1_sec.tar.xz
-        rm -f ACE_TAO_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: build_w25_re_o1p1_sec_artifact
+        job: build_w25_re_o1p1_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_o1p1_sec.tar.xz
-        rm -f build_w25_re_o1p1_sec.tar.xz
+        remove-archive: true
     - name: check build configuration
       shell: cmd
       run: |
@@ -6566,74 +5122,11 @@ jobs:
         call setenv.cmd
         cd tests\unit-tests
         msbuild -p:Configuration=Release,Platform=x64 -m unit_tests.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   wireshark_w25-release:
 
@@ -6726,51 +5219,19 @@ jobs:
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: get jdk version
-      shell: bash
-      run: |
-        export JDK_VERSION=$(java -version 2>&1 | grep -i version)
-        echo "JDK_VERSION=$JDK_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c00_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}_${{ env.JDK_VERSION }}
-    - name: setup for run-vcpkg
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+        key-version: c00
+        jdk: true
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -6792,21 +5253,19 @@ jobs:
         msbuild -p:Configuration=Release,Platform=x64 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Release,Platform=x64 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w25_re_j_ws_FM-1f:
 
@@ -6815,51 +5274,25 @@ jobs:
     needs: [ACE_TAO_w25_re_j_ws_FM-1f, wireshark_w25-release]
 
     steps:
-    - name: download Wireshark artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: wireshark_w25-release_artifact
-    - name: extract Wireshark artifact
-      shell: bash
-      run: |
-        tar xvJf wireshark_w25-release.tar.xz
-        rm -f wireshark_w25-release.tar.xz
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_j_ws_FM-1f_artifact
+        job: wireshark_w25-release
+        path: .
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_j_ws_FM-1f
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-        rm -f ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -6902,20 +5335,12 @@ jobs:
         call setenv.cmd
         cmake -S . -B build -DOPENDDS_JUST_BUILD_TESTS=TRUE
         cmake --build build --config Release
-    - name: create OpenDDS tar.xz artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        rm -rf ACE_TAO
-        find . -iname "*\.obj" -o -iname "*\.pdb" -o -iname "*\.idb" -o -type f -iname "*\.tlog" | xargs rm
-        tar cvf ../${{ github.job }}.tar setenv.cmd
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../${{ github.job }}.tar
-        xz -3 ../${{ github.job }}.tar
-    - name: upload OpenDDS artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS
+        initial-files: setenv.cmd
+        remove: ACE_TAO
+        delete-patterns: '*.obj *.pdb *.idb *.tlog'
 
   cmake_w25_re_j_ws_FM-1f:
 
@@ -6928,58 +5353,27 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_j_ws_FM-1f
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_j_ws_FM-1f_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-        rm -f ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_j_ws_FM-1f_artifact
+        job: build_w25_re_j_ws_FM-1f
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_j_ws_FM-1f.tar.xz
-        rm -f build_w25_re_j_ws_FM-1f.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -6998,75 +5392,10 @@ jobs:
         mkdir install
         cmake -DCMAKE_INSTALL_PREFIX=./install -DBUILD_SHARED_LIBS=ON ..
         cmake --build . --target install --config Release
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS --no-dcps --cmake --cmake-build-cfg Release"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake --cmake-build-cfg Release
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_w25_re_j_ws_FM-1f:
 
@@ -7079,58 +5408,27 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_j_ws_FM-1f
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_j_ws_FM-1f_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-        rm -f ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_j_ws_FM-1f_artifact
+        job: build_w25_re_j_ws_FM-1f
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_j_ws_FM-1f.tar.xz
-        rm -f build_w25_re_j_ws_FM-1f.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -7180,74 +5478,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\C++11
         msbuild -p:Configuration=Release,Platform=x64 -m C++11.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_MESSENGER -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_MESSENGER -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_w25_re_j_ws_FM-1f:
 
@@ -7260,58 +5495,27 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_j_ws_FM-1f
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_j_ws_FM-1f_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-        rm -f ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_j_ws_FM-1f_artifact
+        job: build_w25_re_j_ws_FM-1f
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_j_ws_FM-1f.tar.xz
-        rm -f build_w25_re_j_ws_FM-1f.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -7346,74 +5550,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\Compiler
         msbuild -p:Configuration=Release,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_COMPILER -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_COMPILER -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_w25_re_j_ws_FM-1f:
 
@@ -7426,58 +5567,27 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        openssl: false
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w25_re_j_ws_FM-1f
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w25_re_j_ws_FM-1f_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-        rm -f ACE_TAO_w25_re_j_ws_FM-1f.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w25_re_j_ws_FM-1f_artifact
+        job: build_w25_re_j_ws_FM-1f
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w25_re_j_ws_FM-1f.tar.xz
-        rm -f build_w25_re_j_ws_FM-1f.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -7512,74 +5622,11 @@ jobs:
         call setenv.cmd
         cd tests\unit-tests
         msbuild -p:Configuration=Release,Platform=x64 -m unit_tests.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_UNIT_TESTS -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Release -Config STATIC_UNIT_TESTS -Config XERCES3 -Config CXX11 -Config RAPIDJSON -Config NO_BUILT_IN_TOPICS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_w22_x86_i0:
 
@@ -7591,52 +5638,21 @@ jobs:
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: get jdk version
-      shell: bash
-      run: |
-        export JDK_VERSION=$(java -version 2>&1 | grep -i version)
-        echo "JDK_VERSION=$JDK_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c02_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}_${{ env.JDK_VERSION }}
-    - name: setup for run-vcpkg
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install openssl & xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
+        key-version: c02
+        jdk: true
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+        triplet: x86-windows
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -7659,21 +5675,19 @@ jobs:
         msbuild -p:Configuration=Debug,Platform=Win32 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Debug,Platform=Win32 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w22_x86_i0_sec:
 
@@ -7682,48 +5696,27 @@ jobs:
     needs: ACE_TAO_w22_x86_i0
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: remove unused files
-      shell: bash
-      run: |
-        cd vcpkg
-        rm -rf buildtrees downloads
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        triplet: x86-windows
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        name: ACE_TAO_w22_x86_i0_artifact
-        path: ACE_TAO
-    - name: extract ACE_TAO artifact
+        ace-tao-path: ACE_TAO
+    - name: remove unused files
       shell: bash
       run: |
-        cd ACE_TAO
-        tar xvfJ ACE_TAO_w22_x86_i0.tar.xz
-        rm -f ACE_TAO_w22_x86_i0.tar.xz
+        cd vcpkg
+        rm -rf buildtrees downloads
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w22_x86_i0
+        path: ACE_TAO
+        remove-archive: true
     - name: move OpenDDS to C drive
       shell: bash
       run: |
@@ -7775,59 +5768,32 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+      with:
+        triplet: x86-windows
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: ACE_TAO
+    - name: checkout autobuild
       uses: actions/checkout@v7
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        repository: DOCGroup/autobuild
+        path: autobuild
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_x86_i0_artifact
+        job: ACE_TAO_w22_x86_i0
         path: ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd ACE_TAO
-        tar xvfJ ACE_TAO_w22_x86_i0.tar.xz
-        rm -f ACE_TAO_w22_x86_i0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: build_w22_x86_i0_sec_artifact
+        job: build_w22_x86_i0_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_x86_i0_sec.tar.xz
-        rm -f build_w22_x86_i0_sec.tar.xz
+        remove-archive: true
     - name: move OpenDDS to C drive
       shell: bash
       run: |
@@ -7928,59 +5894,32 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+      with:
+        triplet: x86-windows
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: ACE_TAO
+    - name: checkout autobuild
       uses: actions/checkout@v7
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        repository: DOCGroup/autobuild
+        path: autobuild
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_x86_i0_artifact
+        job: ACE_TAO_w22_x86_i0
         path: ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd ACE_TAO
-        tar xvfJ ACE_TAO_w22_x86_i0.tar.xz
-        rm -f ACE_TAO_w22_x86_i0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: build_w22_x86_i0_sec_artifact
+        job: build_w22_x86_i0_sec
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_x86_i0_sec.tar.xz
-        rm -f build_w22_x86_i0_sec.tar.xz
+        remove-archive: true
     - name: move OpenDDS to C drive
       shell: bash
       run: |
@@ -8078,43 +6017,23 @@ jobs:
     needs: ACE_TAO_w22_x86_i0
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        openssl: false
+        triplet: x86-windows
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        name: ACE_TAO_w22_x86_i0_artifact
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w22_x86_i0
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_x86_i0.tar.xz
-        rm -f ACE_TAO_w22_x86_i0.tar.xz
+        remove-archive: true
     - name: Move OpenDDS to C Drive
       shell: bash
       run: |
@@ -8166,59 +6085,32 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-        echo "VCPKG_DEFAULT_TRIPLET=x86-windows" >> $GITHUB_ENV
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+      with:
+        triplet: x86-windows
+    - uses: ./OpenDDS/.github/actions/checkout-deps
+      with:
+        ace-tao-path: OpenDDS/ACE_TAO
+    - name: checkout autobuild
       uses: actions/checkout@v7
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        repository: DOCGroup/autobuild
+        path: autobuild
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_x86_i0_artifact
+        job: ACE_TAO_w22_x86_i0
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_x86_i0.tar.xz
-        rm -f ACE_TAO_w22_x86_i0.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: build_w22_x86_i0_j_FM-1f_artifact
+        job: build_w22_x86_i0_j_FM-1f
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_x86_i0_j_FM-1f.tar.xz
-        rm -f build_w22_x86_i0_j_FM-1f.tar.xz
+        remove-archive: true
     - name: Move OpenDDS to C Drive
       shell: bash
       run: |
@@ -8319,46 +6211,18 @@ jobs:
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
-      id: cache-artifact
-      uses: actions/cache@v6
+        ace-tao-path: OpenDDS/ACE_TAO
+        mpc: false
+    - id: cache-artifact
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c02_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}
-    - name: setup for run-vcpkg
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+        key-version: c02
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/checkout-deps
+    - if: steps.cache-artifact.outputs.cache-hit != 'true'
+      uses: ./OpenDDS/.github/actions/setup-vcpkg
     - name: set up msvc env
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       uses: ilammy/msvc-dev-cmd@v1
@@ -8378,21 +6242,19 @@ jobs:
         msbuild -p:Configuration=Debug,Platform=x64 -m ace.sln
         cd ..\TAO
         msbuild -p:Configuration=Debug,Platform=x64 -m tao.sln
-    - name: create ACE_TAO tar.xz artifact
+    - name: remove opendds features from default.features
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       shell: bash
       run: |
         cd OpenDDS/ACE_TAO
-        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features # remove opendds features from here, let individual build configure scripts handle those
-        find . -iname "*\.obj" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+        # let individual build configure scripts handle opendds features
+        perl -ni.bak -e "print unless /opendds/" ACE/bin/MakeProjectCreator/config/default.features
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        delete-patterns: '*.obj'
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_w22_p1:
 
@@ -8401,42 +6263,20 @@ jobs:
     needs: ACE_TAO_w22_p1
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_p1_artifact
+        job: ACE_TAO_w22_p1
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_p1.tar.xz
-        rm -f ACE_TAO_w22_p1.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: setup gtest
@@ -8467,20 +6307,12 @@ jobs:
         cd OpenDDS
         call setenv.cmd
         msbuild -p:Configuration=Debug,Platform=x64 -m DDS_no_tests.sln
-    - name: create OpenDDS tar.xz artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        rm -rf ACE_TAO
-        find . -iname "*\.obj" -o -iname "*\.pdb" -o -iname "*\.idb" -o -type f -iname "*\.tlog" | xargs rm
-        tar cvf ../${{ github.job }}.tar setenv.cmd
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../${{ github.job }}.tar
-        xz -3 ../${{ github.job }}.tar
-    - name: upload OpenDDS artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS
+        initial-files: setenv.cmd
+        remove: ACE_TAO
+        delete-patterns: '*.obj *.pdb *.idb *.tlog'
 
   cmake_w22_p1:
 
@@ -8493,58 +6325,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w22_p1
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_p1_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_p1.tar.xz
-        rm -f ACE_TAO_w22_p1.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w22_p1_artifact
+        job: build_w22_p1
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_p1.tar.xz
-        rm -f build_w22_p1.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - uses: ammaraskar/msvc-problem-matcher@0.3.0
@@ -8560,75 +6359,10 @@ jobs:
       run: |
         cd OpenDDS
         perl tools\scripts\show_build_config.pl
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS --no-dcps --cmake"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS CMake tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_w22_p1:
 
@@ -8641,58 +6375,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w22_p1
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_p1_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_p1.tar.xz
-        rm -f ACE_TAO_w22_p1.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w22_p1_artifact
+        job: build_w22_p1
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_p1.tar.xz
-        rm -f build_w22_p1.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -8729,74 +6430,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\C++11
         msbuild -p:Configuration=Debug,Platform=x64 -m C++11.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS -Config RAPIDJSON"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS Messenger tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_MESSENGER -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS -Config RAPIDJSON
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_w22_p1:
 
@@ -8809,58 +6447,25 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
+      with:
+        job: ACE_TAO_w22_p1
         path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        remove-archive: true
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_p1_artifact
-        path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_p1.tar.xz
-        rm -f ACE_TAO_w22_p1.tar.xz
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: build_w22_p1_artifact
+        job: build_w22_p1
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_p1.tar.xz
-        rm -f build_w22_p1.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
     - name: check build configuration
@@ -8894,74 +6499,11 @@ jobs:
         call setenv.cmd
         cd tests\DCPS\Compiler
         msbuild -p:Configuration=Debug,Platform=x64 -m Compiler.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_COMPILER -Config STATIC_COMPILER2 -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS -Config RAPIDJSON"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS compiler tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_COMPILER -Config STATIC_COMPILER2 -Config IPV6 -Config XERCES3 -Config CXX11 -Config NO_UNIT_TESTS -Config RAPIDJSON
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_w22_p1:
 
@@ -8974,60 +6516,27 @@ jobs:
       id-token: write
 
     steps:
-    - name: setup for run-vcpkg
-      shell: bash
-      run: |
-        echo '{ "name": "opendds", "version-string": "github-actions", "dependencies": [ "openssl", "xerces-c" ] }' > vcpkg.json
-    - name: install openssl & xerces-c
-      uses: lukka/run-vcpkg@v11
-      with:
-        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
-        runVcpkgInstall: true
-    - name: checkout MPC
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - name: checkout OpenDDS
       uses: actions/checkout@v7
       with:
         path: OpenDDS
         submodules: true
-    - name: checkout ACE_TAO
-      uses: actions/checkout@v7
+    - uses: ./OpenDDS/.github/actions/setup-vcpkg
+    - uses: ./OpenDDS/.github/actions/checkout-deps
       with:
-        repository: DOCGroup/ACE_TAO
-        ref: ace6tao2
-        path: OpenDDS/ACE_TAO
-    - name: download ACE_TAO artifact
-      uses: actions/download-artifact@v8
+        ace-tao-path: OpenDDS/ACE_TAO
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: ACE_TAO_w22_p1_artifact
+        job: ACE_TAO_w22_p1
         path: OpenDDS/ACE_TAO
-    - name: extract ACE_TAO artifact
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        tar xvfJ ACE_TAO_w22_p1.tar.xz
-        rm -f ACE_TAO_w22_p1.tar.xz
+        remove-archive: true
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
-    - name: download OpenDDS artifact
-      uses: actions/download-artifact@v8
+    - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: build_w22_p1_artifact
+        job: build_w22_p1
         path: OpenDDS
-    - name: extract OpenDDS artifact
-      shell: bash
-      run: |
-        cd OpenDDS
-        tar xvfJ build_w22_p1.tar.xz
-        rm -f build_w22_p1.tar.xz
+        remove-archive: true
     - name: check build configuration
       shell: cmd
       run: |
@@ -9059,74 +6568,11 @@ jobs:
         call setenv.cmd
         cd tests\unit-tests
         msbuild -p:Configuration=Debug,Platform=x64 -m unit_tests.sln
-    - name: create autobuild config
-      shell: bash
-      run: |
-        cd OpenDDS
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$FS_GHW/OpenDDS"/>
-        <variable name="root" value="$FS_GHW/OpenDDS/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="msvc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/OpenDDS tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config CXX11 -Config RAPIDJSON"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        cat config.xml
-    - name: run OpenDDS unit tests
-      shell: cmd
-      run: |
-        cd OpenDDS
-        call setenv.cmd
-        cd ${{ github.job }}_autobuild_workspace
-        perl "${{ github.workspace }}\autobuild\autobuild.pl" "${{ github.workspace }}\OpenDDS\${{ github.job }}_autobuild_workspace\config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild-windows
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS\${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests\core_ci_tests.lst -ExeSubDir Debug -Config STATIC_UNIT_TESTS -Config IPV6 -Config XERCES3 -Config CXX11 -Config RAPIDJSON
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   # macOS 15
 

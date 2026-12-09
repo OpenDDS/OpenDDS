@@ -11,6 +11,9 @@ inputs:
   remove:
     description: Paths inside dir to delete before packing, e.g. ACE_TAO when it is nested and has its own artifact
     default: ''
+  delete-patterns:
+    description: Space-separated case-insensitive file name globs to delete before packing
+    default: '*.o'
   skip-pack:
     description: Only upload, used when the tar.xz was restored from cache
     default: 'false'
@@ -25,13 +28,23 @@ runs:
         PACK_DIR: ${{ inputs.dir }}
         INITIAL_FILES: ${{ inputs.initial-files }}
         REMOVE: ${{ inputs.remove }}
+        DELETE_PATTERNS: ${{ inputs.delete-patterns }}
       run: |
+        # GITHUB_WORKSPACE has a drive letter and backslashes on Windows, which tar misreads
+        TAR="$(cd "$GITHUB_WORKSPACE" && pwd)/${{ github.job }}.tar"
         cd "$PACK_DIR"
         if [ -n "$REMOVE" ]; then rm -rf $REMOVE; fi
-        find . -iname "*\.o" | xargs rm
-        tar cvf $GITHUB_WORKSPACE/${{ github.job }}.tar $INITIAL_FILES
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf $GITHUB_WORKSPACE/${{ github.job }}.tar
-        xz -3 $GITHUB_WORKSPACE/${{ github.job }}.tar
+        find_args=()
+        set -f
+        for pattern in $DELETE_PATTERNS; do
+          if [ ${#find_args[@]} -gt 0 ]; then find_args+=(-o); fi
+          find_args+=(-iname "$pattern")
+        done
+        set +f
+        find . -type f \( "${find_args[@]}" \) | xargs rm
+        tar cvf "$TAR" $INITIAL_FILES
+        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf "$TAR"
+        xz -3 "$TAR"
     - name: upload ${{ github.job }} artifact
       uses: actions/upload-artifact@v7
       with:

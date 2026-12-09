@@ -9,7 +9,7 @@ inputs:
     description: ACE_TAO branch or tag, used in the cache key
     default: ace6tao2
   compiler:
-    description: C++ compiler command whose version is part of the cache key
+    description: C++ compiler command whose version is part of the cache key, ignored on Windows where the Visual Studio version is used
     default: c++
   jdk:
     description: Include the JDK version in the cache key if 'true'
@@ -38,7 +38,12 @@ runs:
       env:
         COMPILER: ${{ inputs.compiler }}
       run: |
-        echo "COMPILER_VERSION=$($COMPILER --version 2>&1 | head -n 1)" >> $GITHUB_ENV
+        if [ "$RUNNER_OS" = Windows ]; then
+          COMPILER_VERSION=$("C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -property catalog_productDisplayVersion)
+        else
+          COMPILER_VERSION=$($COMPILER --version 2>&1 | head -n 1)
+        fi
+        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
     - name: get jdk version
       if: inputs.jdk == 'true'
       shell: bash
