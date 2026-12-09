@@ -672,7 +672,7 @@ private:
 #if OPENDDS_CONFIG_SECURITY
   DDS::Security::ExtendedBuiltinEndpointSet_t available_extended_builtin_endpoints_;
   Security::SecurityConfig_rch security_config_;
-  bool security_enabled_;
+  const bool security_enabled_;
 
   DCPS::SequenceNumber stateless_sequence_number_;
 
