@@ -2228,7 +2228,7 @@ sub remote_heads {
     $ref =~ s|^refs/heads/||;
     $heads{$ref} = $hash;
   }
-  close($fh);
+  close($fh) or trace("git ls-remote --heads $settings->{remote} failed");
   return \%heads;
 }
 
@@ -2353,8 +2353,8 @@ sub remedy_dev_branch_post_release {
 ############################################################################
 
 # Where the remote vX is relative to this release: "absent", "move" (it's at
-# an earlier vX.*.* release), "newer" (it's at a later or equal release), or
-# "not_release". Returns the status and the remote vX hash.
+# an earlier vX.*.* release), "newer" (it or another remote vX.*.* tag is a
+# later release), or "not_release". Returns the status and the remote vX hash.
 sub major_branch_status {
   my $settings = shift();
   my $remote_heads = shift() // remote_heads($settings);
@@ -2372,16 +2372,18 @@ sub major_branch_status {
     # Annotated tags are listed again with ^{} for the commit
     $tag_commits{$1} = $hash if ($2 || !exists($tag_commits{$1}));
   }
-  close($fh);
+  close($fh) or trace("git ls-remote --tags $settings->{remote} failed");
 
-  my $highest;
+  my $at_branch;
+  my $newer = 0;
   for my $tag (keys(%tag_commits)) {
-    next if ($tag_commits{$tag} ne $pushed);
     my $version = parse_release_tag($tag);
-    $highest = $version if (!$highest || version_greater($version, $highest));
+    $newer ||= version_greater($version, $settings->{parsed_version});
+    next if ($tag_commits{$tag} ne $pushed);
+    $at_branch = $version if (!$at_branch || version_greater($version, $at_branch));
   }
-  return ('not_release', $pushed) if (!$highest);
-  return ('newer', $pushed) if (version_greater_equal($highest, $settings->{parsed_version}));
+  return ('not_release', $pushed) if (!$at_branch);
+  return ('newer', $pushed) if ($newer || version_greater_equal($at_branch, $settings->{parsed_version}));
   return ('move', $pushed);
 }
 
