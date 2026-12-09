@@ -2269,7 +2269,7 @@ sub remedy_create_release_branches {
     my $start = $settings->{git_tag};
     # Resuming in another clone after vX.Y-dev was pushed: keep the pushed
     # post-release commit so the push stays a fast-forward.
-    if ($branch eq $dev && remote_heads($settings)->{$dev} &&
+    if ($branch eq $dev && !$settings->{skip_github} && remote_heads($settings)->{$dev} &&
         run_command("git fetch $settings->{remote} $dev") &&
         system("git merge-base --is-ancestor $settings->{git_tag} FETCH_HEAD") == 0) {
       $start = git_rev('FETCH_HEAD');
@@ -2352,15 +2352,15 @@ sub remedy_dev_branch_post_release {
 
 ############################################################################
 
-# Where the remote vX is relative to this release: "absent", "move" (it's at
-# an earlier vX.*.* release), "newer" (it or another remote vX.*.* tag is a
-# later release), or "not_release". Returns the status and the remote vX hash.
+# Where the remote vX is relative to this release: "newer" (it's already at
+# this release or a remote vX.*.* tag is a later release), "absent", "move"
+# (it's at an earlier vX.*.* release), or "not_release". Returns the status and
+# the remote vX hash.
 sub major_branch_status {
   my $settings = shift();
   my $remote_heads = shift() // remote_heads($settings);
 
   my $pushed = $remote_heads->{$settings->{major_branch}};
-  return ('absent', undef) if (!$pushed);
 
   my $release_pat = quotemeta("$settings->{major_branch}.") . '\d+\.\d+';
   my %tag_commits;
@@ -2379,11 +2379,15 @@ sub major_branch_status {
   for my $tag (keys(%tag_commits)) {
     my $version = parse_release_tag($tag);
     $newer ||= version_greater($version, $settings->{parsed_version});
-    next if ($tag_commits{$tag} ne $pushed);
+    next if (!$pushed || $tag_commits{$tag} ne $pushed);
     $at_branch = $version if (!$at_branch || version_greater($version, $at_branch));
   }
+  return ('newer', $pushed) if ($newer);
+  return ('absent', undef) if (!$pushed);
+  # Already at this release, even if the tag wasn't pushed yet
+  return ('newer', $pushed) if ($pushed eq (git_rev($settings->{git_tag}) // ''));
   return ('not_release', $pushed) if (!$at_branch);
-  return ('newer', $pushed) if ($newer || version_greater_equal($at_branch, $settings->{parsed_version}));
+  return ('newer', $pushed) if (version_greater_equal($at_branch, $settings->{parsed_version}));
   return ('move', $pushed);
 }
 
@@ -3411,7 +3415,12 @@ my @release_steps = (
   },
   {
     name => 'Push Release Branches',
-    prereqs => ['Create Release Branches', 'Update Development Branch for Post-Release', 'Verify Remote'],
+    prereqs => [
+      'Create Release Branches',
+      'Update Development Branch for Post-Release',
+      'Verify Remote',
+      'Push Release Changes',
+    ],
     verify => sub{verify_push_release_branches(@_)},
     message => sub{message_push_release_branches(@_)},
     remedy => sub{remedy_push_release_branches(@_)},
