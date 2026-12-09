@@ -12,7 +12,6 @@
 #include <dds/DCPS/RTPS/RtpsDiscovery.h>
 
 #include <dds/DdsDcpsCoreTypeSupportC.h>
-#include <dds/OpenDDSConfigWrapper.h>
 
 #include <ace/Arg_Shifter.h>
 #include <ace/OS_NS_stdlib.h>
@@ -115,26 +114,17 @@ private:
     // Nothing listens on these; they only give from_relay() something to compare against.
     const NetworkAddress relay_a("127.0.0.1:4444");
     const NetworkAddress relay_b("127.0.0.1:4445");
-#if OPENDDS_CONFIG_SECURITY
-    const bool orig_use_ice = config->use_ice();
-#endif
 
     for (unsigned int i = 0; !done; ++i) {
       config->spdp_rtps_relay_address(i % 2 ? relay_a : relay_b);
       config->use_rtps_relay(i % 2 == 0);
       config->rtps_relay_only(i % 4 == 1);
-#if OPENDDS_CONFIG_SECURITY
-      config->use_ice(i % 3 == 0);
-#endif
       ACE_OS::sleep(ACE_Time_Value(0, 100000));
     }
 
     config->rtps_relay_only(false);
     config->use_rtps_relay(false);
     config->spdp_rtps_relay_address(NetworkAddress());
-#if OPENDDS_CONFIG_SECURITY
-    config->use_ice(orig_use_ice);
-#endif
     return 0;
   }
 
