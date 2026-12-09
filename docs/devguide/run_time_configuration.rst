@@ -607,6 +607,15 @@ For example:
 
     See :ref:`run_time_configuration--logging` for details.
 
+  .. prop:: DCPSMaxNestingDepth=<n>
+    :default: ``256``
+
+    The maximum depth of nested structs, unions, and collections read from a received sample, a ``TypeObject``, or JSON input for dynamic data.
+    Content filter and query expressions are limited to the same number of parentheses and ``AND``, ``OR``, and ``NOT`` operators.
+    Input that exceeds the limit is rejected, which prevents stack exhaustion from deeply nested or recursive data.
+    The readers count levels slightly differently (for example, generated code doesn't count collections of primitives), so data right at the limit may be accepted by one and rejected by another.
+    Increase it if an application uses deeper recursive data.
+
   .. prop:: DCPSMonitor=<boolean>
     :default: ``0``
 
