@@ -3144,20 +3144,11 @@ jobs:
         make -j4
         cd ../TAO
         make -j4
-    - name: create ACE_TAO tar.xz artifact
-      if: steps.cache-artifact.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        find . -iname "*\.o" | xargs rm
-        tar cvf ../../${{ github.job }}.tar ACE/ace/config.h
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf ../../${{ github.job }}.tar
-        xz -3 ../../${{ github.job }}.tar
-    - name: upload ACE_TAO artifact
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/pack-artifact
       with:
-        name: ${{ github.job }}_artifact
-        path: ${{ github.job }}.tar.xz
+        dir: OpenDDS/ACE_TAO
+        initial-files: ACE/ace/config.h
+        skip-pack: ${{ steps.cache-artifact.outputs.cache-hit == 'true' }}
 
   build_u22_stat_qt_ws_sec:
 
