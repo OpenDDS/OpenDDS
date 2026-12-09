@@ -88,8 +88,8 @@ The release script creates or moves these branches:
     The highest release of major version ``X``.
     Only a release that's the highest of its major version moves it, so a micro release of an older ``X.Y`` doesn't.
     It's force-pushed, because moving it from a micro release to the next minor release isn't a fast-forward.
-    The release script stops instead if ``vX`` already exists and isn't at a ``vX.*.*`` release tag.
-    For example, ``v4`` is currently a development branch for OpenDDS 4, so it would have to be renamed, e.g., to ``v4-dev``, before 4.0.0 is released.
+    The release script stops before pushing anything if ``vX`` already exists and isn't at a ``vX.*.*`` release tag.
+    For example, ``v4`` is currently a development branch for OpenDDS 4, so it would have to be renamed or removed before 4.0.0 is released.
 
 ``latest-release``
     The :ref:`latest release <release-latest-release>`.

@@ -2321,11 +2321,22 @@ sub remedy_dev_branch_post_release {
   my $settings = shift();
 
   my $worktree = "$settings->{workspace}/dev";
-  if (-d $worktree) {
-    run_command("git worktree remove --force $worktree", autodie => 1);
-  }
   # In case the worktree directory was deleted without git knowing
   run_command("git worktree prune", autodie => 1);
+  if (-d $worktree) {
+    my $ours = 0;
+    open(my $fh, "git worktree list --porcelain |") or trace("git worktree list: $!");
+    while (<$fh>) {
+      chomp;
+      $ours = 1 if ($_ eq "worktree " . Cwd::realpath($worktree));
+    }
+    close($fh);
+    if (!$ours) {
+      print STDERR "ERROR: $worktree exists, but isn't a worktree of this repo. Remove it.\n";
+      return 0;
+    }
+    run_command("git worktree remove --force $worktree", autodie => 1);
+  }
   run_command("git worktree add $worktree $settings->{dev_branch}", autodie => 1);
   {
     my $chdir = ChangeDir->new($worktree);
@@ -2341,12 +2352,63 @@ sub remedy_dev_branch_post_release {
 
 ############################################################################
 
+# Where the remote vX is relative to this release: "absent", "move" (it's at
+# an earlier vX.*.* release), "newer" (it's at a later or equal release), or
+# "not_release". Returns the status and the remote vX hash.
+sub major_branch_status {
+  my $settings = shift();
+  my $remote_heads = shift() // remote_heads($settings);
+
+  my $pushed = $remote_heads->{$settings->{major_branch}};
+  return ('absent', undef) if (!$pushed);
+
+  my $release_pat = quotemeta("$settings->{major_branch}.") . '\d+\.\d+';
+  my %tag_commits;
+  open(my $fh, "git ls-remote --tags $settings->{remote} |") or trace("git ls-remote: $!");
+  while (<$fh>) {
+    chomp;
+    my ($hash, $ref) = split(/\t/);
+    next unless ($ref =~ m|^refs/tags/($release_pat)(\^\{\})?$|);
+    # Annotated tags are listed again with ^{} for the commit
+    $tag_commits{$1} = $hash if ($2 || !exists($tag_commits{$1}));
+  }
+  close($fh);
+
+  my $highest;
+  for my $tag (keys(%tag_commits)) {
+    next if ($tag_commits{$tag} ne $pushed);
+    my $version = parse_release_tag($tag);
+    $highest = $version if (!$highest || version_greater($version, $highest));
+  }
+  return ('not_release', $pushed) if (!$highest);
+  return ('newer', $pushed) if (version_greater_equal($highest, $settings->{parsed_version}));
+  return ('move', $pushed);
+}
+
+sub verify_major_branch {
+  my $settings = shift();
+  my ($status) = major_branch_status($settings);
+  return $status ne 'not_release';
+}
+
+sub message_major_branch {
+  my $settings = shift();
+  my ($status, $pushed) = major_branch_status($settings);
+  return "$settings->{remote}/$settings->{major_branch} is $pushed, which isn't a " .
+    "$settings->{major_branch}.*.* release, so the release can't move it.\n" .
+    "  Rename or remove that branch, then run the release script again.";
+}
+
 sub release_branches_to_push {
   my $settings = shift();
   my $remote_heads = shift() // remote_heads($settings);
 
   my @branches;
   for my $branch (release_branches($settings)) {
+    if ($branch eq $settings->{major_branch}) {
+      my ($status) = major_branch_status($settings, $remote_heads);
+      next if ($status eq 'newer');
+    }
     my $local = git_rev("refs/heads/$branch");
     my $pushed = $remote_heads->{$branch};
     push(@branches, $branch) if (!$local || !$pushed || $local ne $pushed);
@@ -2371,20 +2433,15 @@ sub remedy_push_release_branches {
   my $remote_heads = remote_heads($settings);
   for my $branch (release_branches_to_push($settings, $remote_heads)) {
     my $force = '';
-    my $pushed = $remote_heads->{$branch};
-    if ($branch eq $settings->{major_branch} && $pushed) {
-      # Moving vX from a micro release to the next minor release isn't a
-      # fast-forward, but only replace vX if it's a release.
-      run_command("git fetch --tags $settings->{remote}", autodie => 1);
-      my $release_pat = quotemeta("$settings->{major_branch}.") . '\d+\.\d+';
-      my $is_release = grep {/^$release_pat$/}
-        split(/\n/, `git tag --points-at $pushed`);
-      if (!$is_release) {
-        print STDERR "ERROR: $settings->{remote}/$branch is $pushed, which isn't a release.\n" .
-          "Rename or remove that branch, then run this step again.\n";
+    if ($branch eq $settings->{major_branch}) {
+      my ($status, $pushed) = major_branch_status($settings, $remote_heads);
+      if ($status eq 'not_release') {
+        print STDERR "ERROR: " . message_major_branch($settings) . "\n";
         return 0;
       }
-      $force = "--force-with-lease=refs/heads/$branch:$pushed ";
+      # Moving vX from a micro release to the next minor release isn't a
+      # fast-forward.
+      $force = "--force-with-lease=refs/heads/$branch:$pushed " if ($status eq 'move');
     }
     return 0 if (!run_command("git push $force$settings->{remote} $branch"));
   }
@@ -3321,8 +3378,15 @@ my @release_steps = (
     skip => $global_settings{skip_github},
   },
   {
-    name => 'Push Release Changes',
+    name => 'Check Major Version Branch',
     prereqs => ['Verify Remote'],
+    verify => sub{verify_major_branch(@_)},
+    message => sub{message_major_branch(@_)},
+    skip => $global_settings{skip_github} || !$global_settings{is_highest_in_major},
+  },
+  {
+    name => 'Push Release Changes',
+    prereqs => ['Verify Remote', 'Check Major Version Branch'],
     verify => sub{verify_git_changes_pushed(@_)},
     message => sub{message_git_changes_pushed(@_)},
     remedy => sub{remedy_git_changes_pushed(@_)},
