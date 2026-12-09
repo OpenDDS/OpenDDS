@@ -326,21 +326,24 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_Using
 
 TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSubjectNameFormats)
 {
+  // Shared attribute values: the cases differ only in format, or in the CA's O and CN
+#define CA_SN_LOC_SLASH "/C=US/ST=MO/L=Saint Louis"
+#define CA_SN_LOC_COMMA "C = US, ST = MO, L = Saint Louis"
+#define CA_SN_TEST_CA "Object Computing (Test Identity CA)"
+#define CA_SN_OTHER_CA "Some Other CA"
+#define CA_SN_EMAIL "info@objectcomputing.com"
   const std::string oversized = "C = US, O = " + std::string(5000, 'x');
   const struct {
     const char* ca_sn;
     bool rejected;
   } cases[] = {
     // Same CA in the format other implementations use (OpenSSL X509_NAME_oneline)
-    {"/C=US/ST=MO/L=Saint Louis/O=Object Computing (Test Identity CA)/CN=Object Computing (Test Identity CA)"
-     "/emailAddress=info@objectcomputing.com", false},
-    {"C = US, ST = MO, L = Saint Louis, O = Object Computing (Test Identity CA), CN = Object Computing (Test Identity CA)"
-     ", emailAddress = info@objectcomputing.com", false},
-    {"/C=US/ST=MO/L=Saint Louis/O=Some Other CA/CN=Some Other CA", true},
-    {"C = US, ST = MO, L = Saint Louis, O = Some Other CA, CN = Some Other CA", true},
+    {CA_SN_LOC_SLASH "/O=" CA_SN_TEST_CA "/CN=" CA_SN_TEST_CA "/emailAddress=" CA_SN_EMAIL, false},
+    {CA_SN_LOC_COMMA ", O = " CA_SN_TEST_CA ", CN = " CA_SN_TEST_CA ", emailAddress = " CA_SN_EMAIL, false},
+    {CA_SN_LOC_SLASH "/O=" CA_SN_OTHER_CA "/CN=" CA_SN_OTHER_CA, true},
+    {CA_SN_LOC_COMMA ", O = " CA_SN_OTHER_CA ", CN = " CA_SN_OTHER_CA, true},
     // RFC 2253 order
-    {"emailAddress=info@objectcomputing.com,CN=Object Computing (Test Identity CA)"
-     ",O=Object Computing (Test Identity CA),L=Saint Louis,ST=MO,C=US", false},
+    {"emailAddress=" CA_SN_EMAIL ",CN=" CA_SN_TEST_CA ",O=" CA_SN_TEST_CA ",L=Saint Louis,ST=MO,C=US", false},
     {"", true},
     // Unparsable names are left to the handshake
     {"not a subject name", false},
@@ -350,6 +353,11 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
     // Oversized names aren't parsed
     {oversized.c_str(), false},
   };
+#undef CA_SN_LOC_SLASH
+#undef CA_SN_LOC_COMMA
+#undef CA_SN_TEST_CA
+#undef CA_SN_OTHER_CA
+#undef CA_SN_EMAIL
 
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
     SCOPED_TRACE(cases[i].ca_sn);
