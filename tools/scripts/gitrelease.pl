@@ -34,7 +34,6 @@ my $base_name_prefix = "OpenDDS-";
 my $default_github_user = "OpenDDS";
 my $default_remote = "origin";
 my $default_branch = "master";
-my $release_branch_prefix = "branch-";
 my $repo_name = "OpenDDS";
 my $git_name_prefix = "v";
 my $default_post_release_metadata = "dev";
@@ -128,11 +127,11 @@ sub help {
     "                         (default: ${default_github_user})\n" .
     "  --mock                 Enable mock release-specific checks and don't require\n" .
     "                         new commits or news fragments\n" .
-    "  --micro                Do a patch/micro level release. Requires --branch.\n" .
-    "                         (default is no)\n" .
+    "  --micro                Do a patch/micro level release. Requires --branch,\n" .
+    "                         which should be vX.Y-dev. (default is no)\n" .
     "                         The difference from a regular release is that creating\n" .
-    "                         a release branch and updating README.md after the\n" .
-    "                         release are skipped.\n" .
+    "                         vX.Y-dev and updating README.md after the release are\n" .
+    "                         skipped.\n" .
     "                         Run gitrelease.pl --list --micro to see the exact steps.\n" .
     "  --next-version=VERSION What to set the version to after release. Must be the\n" .
     "                         same format as the VERSION positional argument.\n" .
@@ -391,6 +390,7 @@ sub write_workspace_info {
     version => $settings->{version},
     next_version => $settings->{next_version},
     is_highest_version => $settings->{is_highest_version},
+    is_highest_in_major => $settings->{is_highest_in_major},
     force_not_highest_version => $settings->{force_not_highest_version},
     release_occurred => $settings->{release_occurred},
   });
@@ -432,6 +432,7 @@ sub check_workspace {
     }
 
     $settings->{is_highest_version} = $info->{is_highest_version};
+    $settings->{is_highest_in_major} = $info->{is_highest_in_major} // $info->{is_highest_version};
     if ($info->{force_not_highest_version} && $info->{is_highest_version}) {
       trace("force_not_highest_version and is_highest_version can't both be true");
     }
@@ -445,8 +446,14 @@ sub check_workspace {
     $settings->{is_highest_version} = scalar(@{$previous_releases}) == 0 ||
       version_greater_equal($settings->{parsed_version},
         $previous_releases->[0]->{version});
+    my @same_major = grep {
+      $_->{version}->{major} == $settings->{parsed_version}->{major}
+    } @{$previous_releases};
+    $settings->{is_highest_in_major} = scalar(@same_major) == 0 ||
+      version_greater_equal($settings->{parsed_version}, $same_major[0]->{version});
     if ($settings->{force_not_highest_version}) {
       $settings->{is_highest_version} = 0;
+      $settings->{is_highest_in_major} = 0;
     }
     $settings->{release_occurred} = 0;
     write_workspace_info($settings);
@@ -2179,62 +2186,160 @@ sub remedy_git_tag {
 
 ############################################################################
 
-sub verify_create_release_branch {
+# Branches the release creates or moves. vX.Y-dev is only created by a
+# non-micro release. A micro release is made on vX.Y-dev.
+sub release_branches {
   my $settings = shift();
-  my $branch = quotemeta($settings->{release_branch});
-  my $found;
-  open(GIT, "git branch |") or die "Opening $!";
-  while (<GIT>) {
-    chomp;
-    if (/$branch/) {
-      $found = 1;
-    }
-  }
-  close GIT;
-  if (!$settings->{skip_github} && !$found && verify_push_release_branch($settings)) {
-    print("$settings->{release_branch} not here, but already pushed\n");
-    return 1;
-  }
-  return $found;
+
+  my @branches = ($settings->{series_branch});
+  push(@branches, $settings->{dev_branch}) if (!$settings->{micro});
+  push(@branches, $settings->{major_branch}) if ($settings->{is_highest_in_major});
+  return @branches;
 }
 
-sub message_create_release_branch {
-  my $settings = shift();
-  print "Create a Git Branch Called $settings->{release_branch}\n";
+sub git_rev {
+  my $rev = shift();
+
+  open(my $fh, "git rev-parse --verify --quiet '$rev^{commit}' |") or trace("git rev-parse: $!");
+  my $hash = <$fh>;
+  close($fh);
+  chomp($hash) if (defined($hash));
+  return $hash;
 }
 
-sub remedy_create_release_branch {
+sub release_branch_correct {
   my $settings = shift();
-  return run_command("git branch --force $settings->{release_branch} $settings->{git_tag}");
+  my $branch = shift();
+
+  my $hash = git_rev("refs/heads/$branch");
+  return 0 if (!$hash);
+  if ($branch eq $settings->{dev_branch}) {
+    # Might already have the post-release commit
+    return system("git merge-base --is-ancestor $settings->{git_tag} $branch") == 0;
+  }
+  return $hash eq git_rev($settings->{git_tag});
+}
+
+sub verify_create_release_branches {
+  my $settings = shift();
+
+  for my $branch (release_branches($settings)) {
+    return 0 if (!release_branch_correct($settings, $branch));
+  }
+  return 1;
+}
+
+sub message_create_release_branches {
+  my $settings = shift();
+  return "Create or move these branches to $settings->{git_tag}: " .
+    join(', ', release_branches($settings));
+}
+
+sub remedy_create_release_branches {
+  my $settings = shift();
+
+  for my $branch (release_branches($settings)) {
+    next if (release_branch_correct($settings, $branch));
+    return 0 if (!run_command("git branch --force $branch $settings->{git_tag}"));
+  }
+  return 1;
 }
 
 ############################################################################
 
-sub verify_push_release_branch {
+sub dev_branch_settings {
+  my $settings = shift();
+  return {
+    %{$settings},
+    next_version => $settings->{dev_next_version},
+    parsed_next_version => $settings->{parsed_dev_next_version},
+  };
+}
+
+sub verify_dev_branch_post_release {
   my $settings = shift();
 
-  my $find = get_current_branch(get_hash => 1) . "\trefs/heads/$settings->{release_branch}";
-  my $found;
-  open(GIT, "git ls-remote --heads $settings->{remote} |") or die "Opening $!";
-  while (<GIT>) {
-    chomp;
-    if ($_ eq $find) {
+  my $line = get_version_line(dev_branch_settings($settings), 1);
+  open(my $fh, "git show $settings->{dev_branch}:VERSION.txt 2>/dev/null |") or trace("git show: $!");
+  my $found = 0;
+  while (<$fh>) {
+    if (index($_, $line) != -1) {
       $found = 1;
-      last;
     }
   }
-  close GIT;
+  close($fh);
   return $found;
 }
 
-sub message_push_release_branch {
+sub message_dev_branch_post_release {
   my $settings = shift();
-  print "Push a Git Branch Called $settings->{release_branch} to $settings->{remote}\n";
+  return "$settings->{dev_branch} needs a post-release commit for $settings->{dev_next_version}";
 }
 
-sub remedy_push_release_branch {
+sub remedy_dev_branch_post_release {
   my $settings = shift();
-  return run_command("git push --set-upstream $settings->{remote} --force $settings->{release_branch}");
+
+  my $worktree = "$settings->{workspace}/dev";
+  if (-d $worktree) {
+    run_command("git worktree remove --force $worktree", autodie => 1);
+  }
+  run_command("git worktree add $worktree $settings->{dev_branch}", autodie => 1);
+  {
+    my $chdir = ChangeDir->new($worktree);
+    my $dev_settings = dev_branch_settings($settings);
+    remedy_update_version_file($dev_settings, 1);
+    remedy_update_version_h_file($dev_settings, 1);
+    remedy_update_prf_file($dev_settings, 1);
+    return 0 if (!remedy_git_status_clean($dev_settings, 1));
+  }
+  run_command("git worktree remove $worktree", autodie => 1);
+  return 1;
+}
+
+############################################################################
+
+sub release_branches_to_push {
+  my $settings = shift();
+
+  my %remote;
+  open(my $fh, "git ls-remote --heads $settings->{remote} |") or trace("git ls-remote: $!");
+  while (<$fh>) {
+    chomp;
+    my ($hash, $ref) = split(/\t/);
+    $remote{$ref} = $hash;
+  }
+  close($fh);
+
+  my @branches;
+  for my $branch (release_branches($settings)) {
+    my $local = git_rev("refs/heads/$branch");
+    my $pushed = $remote{"refs/heads/$branch"};
+    push(@branches, $branch) if (!$local || !$pushed || $local ne $pushed);
+  }
+  return @branches;
+}
+
+sub verify_push_release_branches {
+  my $settings = shift();
+  return scalar(release_branches_to_push($settings)) == 0;
+}
+
+sub message_push_release_branches {
+  my $settings = shift();
+  return "Push these branches to $settings->{remote}: " .
+    join(', ', release_branches_to_push($settings));
+}
+
+sub remedy_push_release_branches {
+  my $settings = shift();
+
+  for my $branch (release_branches_to_push($settings)) {
+    # Moving vX from a micro release to the next minor release isn't a
+    # fast-forward.
+    my $force = $branch eq $settings->{major_branch} ? '--force ' : '';
+    return 0 if (!run_command("git push $force$settings->{remote} $branch"));
+  }
+  return 1;
 }
 
 ############################################################################
@@ -2948,7 +3053,11 @@ my $parsed_version;
 my $parsed_next_version;
 my $version = "";
 my $base_name = "";
-my $release_branch = "";
+my $series_branch = "";
+my $dev_branch = "";
+my $major_branch = "";
+my $dev_next_version = "";
+my $parsed_dev_next_version;
 
 my $ignore_args = $update_authors || $print_list_all || $update_ace_tao || $cherry_pick_prs;
 if ($ignore_args) {
@@ -2978,17 +3087,26 @@ else {
     $version = $parsed_version->{string};
     print("Version to release is $version\n");
     $base_name = "${base_name_prefix}$parsed_version->{tag_string}";
+    $series_branch = "${git_name_prefix}$parsed_version->{series_string}";
+    $dev_branch = "${series_branch}-dev";
+    $major_branch = "${git_name_prefix}$parsed_version->{major}";
     if (!$micro) {
-      $release_branch =
-        "${release_branch_prefix}${git_name_prefix}$parsed_version->{series_string}";
+      $dev_next_version = "$parsed_version->{series_string}.1-${metadata}";
+      $parsed_dev_next_version = parse_version($dev_next_version);
       if ($parsed_version->{micro} != 0) {
         exit(0) if (!yes_no(
           "Version looks like a micro release, but --micro wasn't passed! Continue?"));
       }
     }
-    elsif ($parsed_version->{micro} == 0) {
-      exit(0) if (!yes_no(
-        "Version looks like a major or minor release, but --micro was passed! Continue?"));
+    else {
+      if ($parsed_version->{micro} == 0) {
+        exit(0) if (!yes_no(
+          "Version looks like a major or minor release, but --micro was passed! Continue?"));
+      }
+      if ($branch ne $dev_branch) {
+        exit(0) if (!yes_no(
+          "Micro releases are normally made on $dev_branch, but --branch is $branch! Continue?"));
+      }
     }
     if (!$next_version) {
       my $next_minor = int($parsed_version->{minor}) + ($micro ? 0 : 1);
@@ -3021,7 +3139,11 @@ my %global_settings = (
     micro => $micro,
     remote => $remote,
     branch => $branch,
-    release_branch => $release_branch,
+    series_branch => $series_branch,
+    dev_branch => $dev_branch,
+    major_branch => $major_branch,
+    dev_next_version => $dev_next_version,
+    parsed_dev_next_version => $parsed_dev_next_version,
     github_user => $github_user,
     version => $version,
     parsed_version => $parsed_version,
@@ -3157,19 +3279,27 @@ my @release_steps = (
     skip => $global_settings{skip_github},
   },
   {
-    name => 'Create Release Branch',
-    verify => sub{verify_create_release_branch(@_)},
-    message => sub{message_create_release_branch(@_)},
-    remedy => sub{remedy_create_release_branch(@_)},
-    skip => !$global_settings{release_branch},
+    name => 'Create Release Branches',
+    prereqs => ['Create Tag'],
+    verify => sub{verify_create_release_branches(@_)},
+    message => sub{message_create_release_branches(@_)},
+    remedy => sub{remedy_create_release_branches(@_)},
   },
   {
-    name => 'Push Release Branch',
-    prereqs => ['Create Release Branch', 'Verify Remote'],
-    verify => sub{verify_push_release_branch(@_)},
-    message => sub{message_push_release_branch(@_)},
-    remedy => sub{remedy_push_release_branch(@_)},
-    skip => !$global_settings{release_branch} || $global_settings{skip_github},
+    name => 'Update Development Branch for Post-Release',
+    prereqs => ['Create Release Branches'],
+    verify => sub{verify_dev_branch_post_release(@_)},
+    message => sub{message_dev_branch_post_release(@_)},
+    remedy => sub{remedy_dev_branch_post_release(@_)},
+    skip => $global_settings{micro},
+  },
+  {
+    name => 'Push Release Branches',
+    prereqs => ['Create Release Branches', 'Verify Remote'],
+    verify => sub{verify_push_release_branches(@_)},
+    message => sub{message_push_release_branches(@_)},
+    remedy => sub{remedy_push_release_branches(@_)},
+    skip => $global_settings{skip_github},
   },
   {
     name => 'Create Unix Release Worktree',
