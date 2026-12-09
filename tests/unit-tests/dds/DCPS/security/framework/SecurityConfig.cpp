@@ -233,7 +233,7 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, PluginSectionsAreNotPropertie
   store->add_section("SECURITY_PLUGIN", "test_plugin");
   store->set("SECURITY_PLUGIN_TEST_PLUGIN_LIBRARY", "Lib");
   store->set("SECURITY_PLUGIN_TEST_PLUGIN_LOADER", "Loader");
-  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
   const SecurityConfig_rch config = TheSecurityRegistry->create_config("plugin");
   store->unset_section("SECURITY_PLUGIN_TEST_PLUGIN");
   // unset_section("SECURITY_PLUGIN") would remove every [security_plugin] section

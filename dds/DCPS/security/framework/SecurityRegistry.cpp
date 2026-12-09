@@ -313,9 +313,7 @@ SecurityRegistry::create_config(const OPENDDS_STRING& config_name)
   }
 #endif
 
-  // Create the new config and try to add it to the container
-  // of existing configs.  If this fails for some reason, then
-  // release the new config and fail
+  // Add the new config unless another thread created it first
   SecurityConfig_rch new_config =
     DCPS::make_rch<SecurityConfig>(config_name,
 #if OPENDDS_CONFIG_SECURITY

@@ -562,6 +562,7 @@ For example:
     and makes that configuration the process-wide default for Domain Participants.
     This replaces any default the application set with ``TheSecurityRegistry->default_config(...)``
     before creating the factory. OpenDDS warns and ignores this setting when security is disabled.
+    Calling ``TheSecurityRegistry->load_security_configuration()`` later doesn't change the default.
 
   .. prop:: DCPSInfoRepo=<objref>
     :default: ``file://repo.ior``
@@ -2530,10 +2531,11 @@ or service-directive metacharacters.
   Applications can also request a configuration explicitly with ``TheSecurityRegistry->create_config(name)``.
   When security is disabled, factory initialization doesn't read the ``[security]`` or ``[security_plugin]`` sections.
   An application that enables security after creating the factory must call ``TheSecurityRegistry->load_security_configuration()`` before using these sections.
-  If a section changes or is removed and the sections are loaded again, its configuration is created again the next time it's requested.
+  If a section changes and the sections are loaded again, its configuration is created again from the new values the next time it's requested.
+  If a section is removed, requesting its configuration fails.
+  Domain Participants already using the old configuration keep its plugins, and so does the process-wide default until it's set again.
   Avoid section names that extend another section's name, such as ``a`` and ``aB``, because names are case-insensitive and ``aB`` is stored like ``a_b``:
-  properties of ``a`` that start with ``B_`` are treated as belonging to ``aB``.
-  Domain Participants already using the old configuration keep its plugins.
+  properties of ``a`` named ``B`` or starting with ``B_`` are treated as belonging to ``aB``.
 
   .. prop:: AuthConfig=<plugin_name>
     :default: ``BuiltIn``
