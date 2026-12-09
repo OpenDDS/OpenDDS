@@ -1051,11 +1051,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces
       run: sudo apt-get -y install libxerces-c-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_clang18_i0w1_sec
@@ -1069,83 +1064,11 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install lldb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install lldb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS --no-dcps --cmake"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake
+        debugger: lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u24_clang20_sec_js0:
 
@@ -1317,11 +1240,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces
       run: sudo apt-get -y install libxerces-c-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_clang20_sec_js0
@@ -1335,83 +1253,11 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install lldb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install lldb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS --no-dcps --cmake -Config OPENDDS_TESTING_FEATURES"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake -Config OPENDDS_TESTING_FEATURES
+        debugger: lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u24_gcc13_d0w1_cpp03:
 
@@ -2338,11 +2184,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces
       run: sudo apt-get -y install libxerces-c-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_p1_asan
@@ -2356,83 +2197,11 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install lldb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install lldb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --security -Config GH_ACTIONS_ASAN --cmake"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --security -Config GH_ACTIONS_ASAN --cmake
+        debugger: lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u24_p1_tsan:
 
@@ -2570,11 +2339,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces
       run: sudo apt-get -y install libxerces-c-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_p1_tsan
@@ -2588,83 +2352,11 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install lldb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install lldb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/tsan_tests.lst"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/tsan_tests.lst
+        debugger: lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u24_p1_ubsan:
 
@@ -2816,11 +2508,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces
       run: sudo apt-get -y install libxerces-c-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_p1_ubsan
@@ -2834,83 +2521,11 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install lldb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install lldb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/ubsan_tests.lst"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/ubsan_tests.lst
+        debugger: lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u24_p1:
 
@@ -3119,11 +2734,6 @@ jobs:
       run: sudo apt-get -y update
     - name: install xerces and valgrind
       run: sudo apt-get -y install libxerces-c-dev valgrind
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u24_p1
@@ -3137,73 +2747,15 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_RUN_VALGRIND_CMD=\"valgrind --leak-check=yes --show-leak-kinds=definite --errors-for-leak-kinds=definite --num-callers=50 --error-exitcode=86\"" >> setenv.sh
-        echo "export ACE_RUNTEST_DELAY=10" >> setenv.sh
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/valgrind_tests.lst"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: -Config IPV6 -Config XERCES3 -Config OPENDDS_SECURITY -Config CXX11 -Config RAPIDJSON --no-dcps tests/valgrind_tests.lst
+        debugger: none
+        extra-setenv: |
+          export ACE_RUN_VALGRIND_CMD="valgrind --leak-check=yes --show-leak-kinds=definite --errors-for-leak-kinds=definite --num-callers=50 --error-exitcode=86"
+          export ACE_RUNTEST_DELAY=10
+          export ACE_TEST_DEBUGGER=lldb
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   build_u24_p1_j8_FM-1f:
 
@@ -3685,11 +3237,6 @@ jobs:
       run: sudo apt-get update
     - name: install dependencies
       run: sudo apt-get -y install libxerces-c-dev wireshark-dev qtbase5-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u22_stat_qt_ws_sec
@@ -3705,18 +3252,6 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install gdb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install gdb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
     - uses: ammaraskar/gcc-problem-matcher@0.3.0
     - name: Build CMake Tests
       run: |
@@ -3724,70 +3259,10 @@ jobs:
         source setenv.sh
         cmake -S . -B build -DOPENDDS_JUST_BUILD_TESTS=TRUE
         cmake --build build -- -j4
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_cmake_version"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS --no-dcps --cmake"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: --no-dcps --cmake
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   messenger_u22_stat_qt_ws_sec:
 
@@ -3814,11 +3289,6 @@ jobs:
       run: sudo apt-get update
     - name: install qt
       run: sudo apt-get -y install qtbase5-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u22_stat_qt_ws_sec
@@ -3844,18 +3314,6 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install gdb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install gdb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
     - name: configure messenger tests
       shell: bash
       run: |
@@ -3885,69 +3343,11 @@ jobs:
         . setenv.sh
         cd tests/DCPS/C++11
         make
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS tests/core_ci_tests.lst -Config STATIC_MESSENGER -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests/core_ci_tests.lst -Config STATIC_MESSENGER -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   compiler_u22_stat_qt_ws_sec:
 
@@ -3974,11 +3374,6 @@ jobs:
       run: sudo apt-get update
     - name: install qt
       run: sudo apt-get -y install qtbase5-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u22_stat_qt_ws_sec
@@ -4004,18 +3399,6 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install gdb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install gdb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
     - name: configure compiler tests
       shell: bash
       run: |
@@ -4031,69 +3414,11 @@ jobs:
         . setenv.sh
         cd tests/DCPS/Compiler
         make
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS tests/core_ci_tests.lst -Config STATIC_COMPILER -Config STATIC_COMPILER2 -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests/core_ci_tests.lst -Config STATIC_COMPILER -Config STATIC_COMPILER2 -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11 -Config NO_UNIT_TESTS
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   unit_u22_stat_qt_ws_sec:
 
@@ -4120,11 +3445,6 @@ jobs:
       run: sudo apt-get update
     - name: install qt
       run: sudo apt-get -y install qtbase5-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u22_stat_qt_ws_sec
@@ -4150,18 +3470,6 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install gdb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install gdb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
     - name: configure unit tests
       shell: bash
       run: |
@@ -4177,69 +3485,11 @@ jobs:
         . setenv.sh
         cd tests/unit-tests
         make
-    - name: run OpenDDS tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS tests/core_ci_tests.lst -Config STATIC_UNIT_TESTS -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests/core_ci_tests.lst -Config STATIC_UNIT_TESTS -Config STATIC -Config XERCES3 -Config OPENDDS_SECURITY -Config RAPIDJSON -Config CXX11
+        print-cmake-version: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   security_u22_stat_qt_ws_sec:
 
@@ -4267,11 +3517,6 @@ jobs:
       run: sudo apt-get update
     - name: install qt
       run: sudo apt-get -y install qtbase5-dev
-    - name: checkout autobuild
-      uses: actions/checkout@v7
-      with:
-        repository: DOCGroup/autobuild
-        path: autobuild
     - uses: ./OpenDDS/.github/actions/extract-artifact
       with:
         job: ACE_TAO_u22_stat_qt_ws_sec
@@ -4287,18 +3532,6 @@ jobs:
       run: |
         cd OpenDDS
         tools/scripts/show_build_config.pl
-    - name: install gdb
-      shell: bash
-      run: |
-        sudo apt-get update
-        sudo apt-get install gdb
-        echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
-    - name: change core file pattern
-      shell: bash
-      run: |
-        sudo sysctl -w kernel.core_pattern=core.%e.%p
-        echo Core file pattern set to:
-        cat /proc/sys/kernel/core_pattern
     - name: configure security tests
       shell: bash
       run: |
@@ -4314,68 +3547,12 @@ jobs:
         . setenv.sh
         cd tests/security/attributes
         make -j $(getconf _NPROCESSORS_ONLN)
-    - name: run security tests
-      shell: bash
-      run: |
-        ulimit -c unlimited
-        cd OpenDDS
-        . setenv.sh
-        mkdir ${{ github.job }}_autobuild_workspace
-        cd ${{ github.job }}_autobuild_workspace
-        echo using commit $TRIGGERING_COMMIT for SHA
-        echo $TRIGGERING_COMMIT >> ./SHA
-        cat > config.xml <<EOF
-        <autobuild>
-        <configuration>
-        <variable name="log_file" value="output"/>
-        <variable name="log_root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace/logs"/>
-        <variable name="project_root" value="$DDS_ROOT"/>
-        <variable name="root" value="$DDS_ROOT/${{ github.job }}_autobuild_workspace"/>
-        <variable name="junit_xml_output" value="Tests"/>
-        </configuration>
-        <command name="log" options="on"/>
-        <command name="print_os_version"/>
-        <command name="print_ace_config"/>
-        <command name="print_make_version"/>
-        <command name="check_compiler" options="gcc"/>
-        <command name="print_perl_version"/>
-        <command name="print_autobuild_config"/>
-        <command name="auto_run_tests" options="script_path=tests dir=$GITHUB_WORKSPACE/OpenDDS tests/core_ci_tests.lst -Config STATIC_SECURITY"/>
-        <command name="log" options="off"/>
-        <command name="process_logs" options="move prettify index"/>
-        </autobuild>
-        EOF
-        $GITHUB_WORKSPACE/autobuild/autobuild.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/config.xml"
-    - name: upload autobuild output
-      uses: actions/upload-artifact@v7
+    - uses: ./OpenDDS/.github/actions/run-autobuild
       with:
-        name: ${{ github.job }}_autobuild_output
-        path: OpenDDS/${{ github.job }}_autobuild_workspace
-    - name: Authenticate to Google Cloud
-      uses: google-github-actions/auth@v3
-      with:
-        workload_identity_provider: projects/30587790497/locations/global/workloadIdentityPools/gha-scoreboard-upload/providers/gha-provider
-        service_account: gha-scoreboard-uploader@opendds-support.iam.gserviceaccount.com
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: get OpenDDS version
-      shell: bash
-      run: |
-        cd OpenDDS
-        echo "OPENDDS_MAJOR_VERSION=$(grep '#define OPENDDS_MAJOR_VERSION' dds/Version.h | cut -d' ' -f3)" >> $GITHUB_ENV
-    - name: upload to Google Cloud
-      uses: 'google-github-actions/upload-cloud-storage@v3'
-      with:
-        path: OpenDDS/${{ github.job }}_autobuild_workspace/logs
-        destination: opendds-gha-scoreboard-uploads/${{ env.OPENDDS_MAJOR_VERSION }}/${{ github.job }}
-        parent: false
-        process_gcloudignore: false
-      if: ${{ github.repository == 'OpenDDS/OpenDDS' && github.ref == env.SCOREBOARD_UPLOAD_BRANCH }}
-    - name: check results
-      shell: bash
-      run: |
-        $GITHUB_WORKSPACE/OpenDDS/tools/scripts/autobuild_brief_html_to_text.pl "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/"*_Brief.html
-        cat "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
-        grep -q 'Failures: 0' "$GITHUB_WORKSPACE/OpenDDS/${{ github.job }}_autobuild_workspace/logs/latest.txt"
+        test-options: tests/core_ci_tests.lst -Config STATIC_SECURITY
+        print-cmake-version: false
+        log-stuck-stacks: false
+    - uses: ./OpenDDS/.github/actions/scoreboard-upload
 
   ACE_TAO_u22_j_cft0_FM-37:
 

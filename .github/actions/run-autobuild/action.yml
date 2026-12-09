@@ -11,6 +11,15 @@ inputs:
   print-cmake-version:
     description: Add the print_cmake_version autobuild command if 'true'
     default: 'true'
+  debugger:
+    description: Debugger to install for core files, gdb or lldb, or none to skip debugger and core pattern setup
+    default: gdb
+  log-stuck-stacks:
+    description: Export ACE_TEST_LOG_STUCK_STACKS=1 if 'true'
+    default: 'true'
+  extra-setenv:
+    description: Extra lines appended to setenv.sh
+    default: ''
 
 runs:
   using: composite
@@ -20,13 +29,17 @@ runs:
       with:
         repository: DOCGroup/autobuild
         path: autobuild
-    - name: install gdb
+    - name: install ${{ inputs.debugger }}
+      if: inputs.debugger != 'none'
       shell: bash
+      env:
+        DEBUGGER: ${{ inputs.debugger }}
       run: |
         sudo apt-get update
-        sudo apt-get install gdb
+        sudo apt-get install "$DEBUGGER"
         echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
     - name: change core file pattern
+      if: inputs.debugger != 'none'
       shell: bash
       run: |
         sudo sysctl -w kernel.core_pattern=core.%e.%p
@@ -38,10 +51,15 @@ runs:
         SETENV_DIR: ${{ inputs.setenv-dir }}
         TEST_OPTIONS: ${{ inputs.test-options }}
         PRINT_CMAKE_VERSION: ${{ inputs.print-cmake-version }}
+        DEBUGGER: ${{ inputs.debugger }}
+        LOG_STUCK_STACKS: ${{ inputs.log-stuck-stacks }}
+        EXTRA_SETENV: ${{ inputs.extra-setenv }}
       run: |
         ulimit -c unlimited
         cd "$SETENV_DIR"
-        echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh
+        if [ "$LOG_STUCK_STACKS" = true ]; then echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh; fi
+        if [ "$DEBUGGER" = lldb ]; then echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh; fi
+        if [ -n "$EXTRA_SETENV" ]; then printf '%s\n' "$EXTRA_SETENV" >> setenv.sh; fi
         . setenv.sh
         mkdir ${{ github.job }}_autobuild_workspace
         cd ${{ github.job }}_autobuild_workspace
