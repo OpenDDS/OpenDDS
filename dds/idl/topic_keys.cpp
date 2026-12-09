@@ -332,8 +332,8 @@ TopicKeys::Iterator& TopicKeys::Iterator::operator++()
   } else if (root_type_ == MapType) {
     throw Error(root_, "map types are not supported as keys");
 
-  // Primitives and sequences are single key leaves; a sequence's length isn't
-  // known until runtime, so it cannot be expanded like an array
+  // A primitive or a sequence is one key value. An array is expanded into a key
+  // per element, but a sequence's length isn't known until runtime.
   } else if (root_type_ == PrimitiveType || root_type_ == SequenceType) {
     if (pos_ == 0) { // Only Allow One Iteration
       pos_ = 1;

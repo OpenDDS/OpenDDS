@@ -25,11 +25,7 @@ const Encoding xcdr2_encoding(Encoding::KIND_XCDR2);
 bool check_bound(const Encoding& enc, const char* type_name,
   SerializedSizeBound actual_bound, SerializedSizeBound expected_bound)
 {
-  // SerializedSizeBound has no operator==, and comparing through operator bool()
-  // ignores the value, so check both explicitly
-  const bool match = static_cast<bool>(actual_bound) == static_cast<bool>(expected_bound) &&
-    (!expected_bound || actual_bound.get() == expected_bound.get());
-  if (!match) {
+  if (actual_bound != expected_bound) {
     ACE_ERROR((LM_ERROR, "KeyTest/IsBounded: ERROR: %C (%C): "
       "expected to bound to be %C, but it is %C\n",
       type_name, enc.to_string().c_str(),

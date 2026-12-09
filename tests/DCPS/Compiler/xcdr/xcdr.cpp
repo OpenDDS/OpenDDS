@@ -188,8 +188,7 @@ template<typename TypeA, typename TypeB>
   const char* a_expr, const char* b_expr,
   const SerializedSizeBound& a, const SerializedSizeBound& b)
 {
-  // No operator==, and comparing through operator bool() ignores the value
-  return a.to_string() == b.to_string() ? ::testing::AssertionSuccess() :
+  return a == b ? ::testing::AssertionSuccess() :
     (::testing::AssertionFailure()
       << a_expr << " (" << a.to_string() << ") isn't the same as "
       << b_expr << " (" << b.to_string() << ").\n");

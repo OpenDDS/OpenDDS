@@ -177,8 +177,8 @@ public:
    * If recursive is false, do a shallow iteration.
    * If implied is true, apply the implied-key rule at the root, as for a sequence key's elements.
    */
-  TopicKeys(AST_Structure* root, bool recursive = true, bool implied = false);
-  TopicKeys(AST_Union* root, bool implied = false);
+  explicit TopicKeys(AST_Structure* root, bool recursive = true, bool implied = false);
+  explicit TopicKeys(AST_Union* root, bool implied = false);
   ~TopicKeys();
 
   TopicKeys& operator=(const TopicKeys& other);

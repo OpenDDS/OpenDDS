@@ -155,7 +155,7 @@ Fields marked with ``@key(FALSE)`` are always excluded from being a key, such as
   They can't be applied to individual array elements.
 
 * Sequences of any of the previous data types.
-  Unlike an array, a sequence doesn't have a fixed number of elements known at compile time, so ``@key`` treats the whole sequence as a single key value rather than one key per element.
+  When applied to a sequence, ``@key`` makes its length and all of its elements part of the key.
 
 .. _getting_started--union-topic-types:
 
