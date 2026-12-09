@@ -2382,12 +2382,13 @@ sub major_branch_status {
     next if (!$pushed || $tag_commits{$tag} ne $pushed);
     $at_branch = $version if (!$at_branch || version_greater($version, $at_branch));
   }
-  return ('newer', $pushed) if ($newer);
-  return ('absent', undef) if (!$pushed);
+  if (!$pushed) {
+    return ($newer ? 'newer' : 'absent', undef);
+  }
   # Already at this release, even if the tag wasn't pushed yet
   return ('newer', $pushed) if ($pushed eq (git_rev($settings->{git_tag}) // ''));
   return ('not_release', $pushed) if (!$at_branch);
-  return ('newer', $pushed) if (version_greater_equal($at_branch, $settings->{parsed_version}));
+  return ('newer', $pushed) if ($newer || version_greater_equal($at_branch, $settings->{parsed_version}));
   return ('move', $pushed);
 }
 
