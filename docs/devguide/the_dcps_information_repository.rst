@@ -16,8 +16,8 @@ There is no interoperability guarantee between multiple OpenDDS releases when yo
 All applications using a specific DCPS Information Repository must use the same OpenDDS release as that DCPS Information Repository.
 
 The DCPS Information Repository doesn't support :ref:`DDS Security <dds_security>` and doesn't authenticate the applications or other repositories that connect to it.
-The same is true of the transports other than ``rtps_udp``.
-Only use the DCPS Information Repository on a trusted network, where every host that can reach the repository or its applications is trusted.
+The transports other than ``rtps_udp`` also don't support DDS Security (see :ref:`dds_security--required-opendds-configuration`).
+Only use the DCPS Information Repository on a trusted network (see :ref:`internet_enabled_rtps--run-participants-in-a-secure-network`), where every host that can reach the repository or its applications is trusted.
 
 .. _the_dcps_information_repository--dcps-information-repository-options:
 
