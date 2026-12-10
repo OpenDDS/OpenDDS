@@ -65,6 +65,39 @@ Latest release
     The release that has the highest version number.
     Some parts of the release process are only done for the latest release.
 
+.. _release-tags-branches:
+
+Tags and Branches
+=================
+
+Each release has a tag of the form ``vX.Y.Z``, e.g., ``v3.35.0``.
+Releases before 3.31.0 have tags of the form ``DDS-X.Y`` or ``DDS-X.Y.Z``, e.g., ``DDS-3.30`` or ``DDS-3.29.1``.
+
+The release script creates or moves these branches:
+
+``vX.Y-dev``
+    The branch for :ref:`micro releases <release-micro-release>` of ``X.Y``.
+    The ``X.Y.0`` release creates it with a post-release commit for ``X.Y.1-dev``.
+    Micro releases of ``X.Y`` are made on it, so the release script always leaves it in a post-release state.
+
+``vX.Y``
+    The latest release of ``X.Y``.
+    The ``X.Y.0`` release creates it and each micro release of ``X.Y`` moves it.
+
+``vX``
+    The highest release of major version ``X``.
+    Only a release that's the highest of its major version moves it, so a micro release of an older ``X.Y`` doesn't.
+    It's force-pushed, because moving it from a micro release to the next minor release isn't a fast-forward.
+    The release script stops before pushing anything if ``vX`` already exists and isn't at a ``vX.*.*`` release tag.
+    For example, ``v4`` is currently a development branch for OpenDDS 4, so it would have to be renamed or removed before 4.0.0 is released.
+
+``latest-release``
+    The :ref:`latest release <release-latest-release>`.
+
+Releases before 3.31.0 have a ``branch-DDS-X.Y`` branch instead of ``vX.Y-dev`` and ``vX.Y``.
+Releases from 3.31.0 to 3.34.0 were branched by hand, so their ``vX.Y-dev`` branches might not have a post-release commit.
+``branch-v3.34`` is an older name for ``v3.34-dev``.
+
 ********************
 Prior to the Release
 ********************
@@ -173,7 +206,7 @@ Check if GHA Workflows need Updating
 For non-micro releases, if the release workflows haven't been updated in a while, manually trigger them to make sure they work.
 If any don't, then make changes as necessary.
 
-For micro releases check to see if the workflows have been updated on master and backport those changes to the release series branch.
+For micro releases check to see if the workflows have been updated on master and backport those changes to the ``vX.Y-dev`` branch.
 Then manually trigger them to make sure they work.
 
 The workflows are:
@@ -225,8 +258,6 @@ Before Running the Release Script
   - The following `Perl CPAN modules <http://www.cpan.org/modules/INSTALL.html>`__ are required (`Perl core modules <https://perldoc.perl.org/modules>`__ should not be listed here):
 
     - ``Pithub``
-    - ``Net::SFTP::Foreign``
-    - ``Time::Piece``
     - ``LWP::UserAgent``
     - ``LWP::Protocol::https``
 
@@ -234,7 +265,7 @@ Before Running the Release Script
 
     .. code-block:: bash
 
-        cpan -T -i Pithub Net::SFTP::Foreign Time::Piece LWP::UserAgent LWP::Protocol::https
+        cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https
 
     If Pithub gives errors about https url not be supported, then it might be necessary to install `Net::SSLeay <https://metacpan.org/pod/Net::SSLeay>`__ which also requires openssl.
 
@@ -249,7 +280,7 @@ Before Running the Release Script
 
       git clone git@github.com:OpenDDS/OpenDDS.git
 
-  For micro releases, check out the relevant branch that the release will come from and pass ``--branch=BRANCH`` along with the ``--micro`` argument.
+  For micro releases, check out the ``vX.Y-dev`` branch and pass ``--branch=vX.Y-dev`` along with the ``--micro`` argument.
 
 - Set tokens the release script needs to interact with web services by exporting them as environment variables.
   These are ``GITHUB_TOKEN`` for your `GitHub Personal Access Token <https://help.github.com/articles/creating-an-access-token-for-command-line-use/>`__ and ``READ_THE_DOCS_TOKEN`` for your `Read the Docs API token <https://readthedocs.org/accounts/tokens/>`__ as shown below:
@@ -271,7 +302,7 @@ The following script demonstrates how to prepare a container to perform a releas
     podman run --rm -ti ubuntu /bin/bash
     apt update
     apt install zip git g++ make libssl-dev zlib1g-dev rustc cargo python3 python3-venv vim
-    cpan -T -i Pithub Net::SFTP::Foreign Time::Piece LWP::UserAgent LWP::Protocol::https Net::SSLeay
+    cpan -T -i Pithub LWP::UserAgent LWP::Protocol::https Net::SSLeay
     git config --global user.email "YOUR EMAIL"
     git config --global user.name "YOUR NAME"
     export GITHUB_TOKEN="YOUR GITHUB TOKEN"
@@ -288,7 +319,7 @@ The following script demonstrates how to prepare a container to perform a releas
     git clone git@github.com:OpenDDS/OpenDDS.git
     cd OpenDDS
 
-Then, you can execute the release script or, for a micro release, check out the appropriate branch and then execute the release script.
+Then, you can execute the release script or, for a micro release, check out the ``vX.Y-dev`` branch and then execute the release script.
 
 Running the Release Script
 ==========================
@@ -337,16 +368,20 @@ Micro Releases
 
 As stated earlier, a micro release only contains fixes.
 If a bug is found in a release version, the fix should first be applied to the development branch for the corresponding major version and the master branch if they are not the same.
-To start a micro release, cherry pick one or more fixes from the development branch to the release branch.
+To start a micro release, cherry pick one or more fixes from the development branch to the ``vX.Y-dev`` branch (see :ref:`release-tags-branches`).
 See the ``--cherry-pick-prs`` option of the release script for help with this task.
-Release branches have the form ``branch-DDS-X.Y``.
 The cherry-picked commits should include the relevant news files.
 
+Before releasing, make sure the ``vX.Y-dev`` branch's :ghfile:`.github/workflows/docker_image.yml` triggers on ``vX.Y.Z`` tags and only tags ``latest`` from the ``latest-release`` branch, like master's does.
+If it doesn't, cherry-pick those changes from master.
+Otherwise pushing the release tag might not build a Docker image, and building it manually might move the ``latest`` image tag to this older release.
+
 The release script has a ``--micro`` option which skips steps that probably are not relevant to :ref:`micro releases <release-micro-release>`.
-You must pass the ``--branch`` argument as you should be on the release branch for the minor release.
+You must pass ``--branch=vX.Y-dev`` and have that branch checked out.
 As of writing these steps skipped are:
 
-- Merging ``website-next-release`` with ``gh-pages``
+- Creating ``vX.Y-dev`` and its post-release commit, because the release's own post-release commit goes on ``vX.Y-dev``
+- Updating :ghfile:`README.md` for post-release
 
 Some other notes about using ``--micro``:
 
@@ -360,8 +395,8 @@ Here is an example of what to run for a version 1.0.1 release assuming that the 
 
 .. code-block:: bash
 
-    git checkout branch-DDS-1.0
-    tools/scripts/gitrelease.pl ../1.0.1-release-workspace 1.0.1 --micro --branch=branch-DDS-1.0 --remedy
+    git checkout v1.0-dev
+    tools/scripts/gitrelease.pl ../1.0.1-release-workspace 1.0.1 --micro --branch=v1.0-dev --remedy
 
 Doing Mock Releases with the Release Script
 -------------------------------------------
@@ -392,6 +427,15 @@ Test the release package
 
 A simple test of Messenger will do.
 The git tag is already cloned for you as part of the release process.
+
+Check the Docker Image
+----------------------
+
+Pushing the release tag should start :ghfile:`.github/workflows/docker_image.yml`, which publishes an image tagged with the release version.
+Check that it `ran successfully <https://github.com/OpenDDS/OpenDDS/actions/workflows/docker_image.yml>`__.
+For the :ref:`latest release <release-latest-release>`, also check the run for the ``latest-release`` branch, which publishes the ``latest-release`` and ``latest`` images.
+If the run for the tag didn't start, start it manually on the release tag.
+If the workflow at the tag is older than the one described in :ref:`release-make-micro-release`, a manual run also moves the ``latest`` image tag, so only do this for the latest release.
 
 Update News on Master
 ---------------------
