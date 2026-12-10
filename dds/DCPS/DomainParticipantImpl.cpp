@@ -378,7 +378,7 @@ DDS::Subscriber_ptr
 DomainParticipantImpl::get_builtin_subscriber()
 {
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, g, subscribers_protector_, DDS::Subscriber_ptr());
-  return bit_subscriber_->get();
+  return bit_subscriber_ ? bit_subscriber_->get() : DDS::Subscriber::_nil();
 }
 
 RcHandle<BitSubscriber>
@@ -668,6 +668,11 @@ DDS::ReturnCode_t DomainParticipantImpl::delete_topic_i(
       if (remove_objref || 0 == client_refs) {
         const GUID_t topicId = the_topic_servant->get_id();
         topics_.erase(iter);
+
+        if (topicId == GUID_UNKNOWN) {
+          // The topic was never enabled, so it was never added to discovery.
+          return DDS::RETCODE_OK;
+        }
 
         Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
         TopicStatus status = disco->remove_topic(
@@ -1077,7 +1082,7 @@ DomainParticipantImpl::delete_contained_entities()
   // rest of the entities, so need to report to discovery that
   // BIT is no longer available
   Discovery_rch disc = TheServiceParticipant->get_discovery(this->domain_id_);
-  if (disc)
+  if (disc && is_enabled())
     disc->fini_bit(this);
 
   RcHandle<ShutdownHandler> handler = make_rch<ShutdownHandler>(rchandle_from(this));
@@ -1174,6 +1179,9 @@ DomainParticipantImpl::set_qos(
 
     } else {
       qos_ = qos;
+      if (!enabled_) {
+        return DDS::RETCODE_OK;
+      }
 
       Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
       const bool status =
