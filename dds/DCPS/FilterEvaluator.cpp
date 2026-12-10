@@ -325,6 +325,12 @@ namespace {
 
     Value eval(FilterEvaluator::DataForEval& data)
     {
+      if (param_ >= data.params_.length()) {
+        std::stringstream ss;
+        ss << "Parameter %" << param_ << " is not one of the "
+           << data.params_.length() << " expression parameters";
+        throw std::runtime_error(ss.str());
+      }
       return Value(data.params_[static_cast<CORBA::ULong>(param_)], true);
     }
 
