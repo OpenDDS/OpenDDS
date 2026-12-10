@@ -1206,13 +1206,14 @@ DataWriterImpl::assert_liveliness()
     return DDS::RETCODE_NOT_ENABLED;
   }
 
-  ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+  // Liveliness QoS can't change once enabled
   switch (this->qos_.liveliness.kind) {
   case DDS::AUTOMATIC_LIVELINESS_QOS:
     // Do nothing.
     break;
   case DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS:
     {
+      // Not under lock_, since the participant takes every writer's lock_
       RcHandle<DomainParticipantImpl> participant = this->participant_servant_.lock();
       if (participant) {
         return participant->assert_liveliness();
@@ -1220,8 +1221,11 @@ DataWriterImpl::assert_liveliness()
     }
     break;
   case DDS::MANUAL_BY_TOPIC_LIVELINESS_QOS:
-    if (!send_liveliness(MonotonicTimePoint::now())) {
-      return DDS::RETCODE_ERROR;
+    {
+      ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+      if (!send_liveliness(MonotonicTimePoint::now())) {
+        return DDS::RETCODE_ERROR;
+      }
     }
     break;
   }
