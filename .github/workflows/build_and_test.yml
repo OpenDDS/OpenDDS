@@ -5721,6 +5721,9 @@ jobs:
       shell: bash
       run: |
         mv OpenDDS /c/
+        # post steps of the local actions are resolved from here
+        mkdir -p OpenDDS
+        cp -r /c/OpenDDS/.github OpenDDS/
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
       with:
@@ -5798,6 +5801,9 @@ jobs:
       shell: bash
       run: |
         mv OpenDDS /c/
+        # post steps of the local actions are resolved from here
+        mkdir -p OpenDDS
+        cp -r /c/OpenDDS/.github OpenDDS/
         cd /c/OpenDDS
         git clean -dfX tests DevGuideExamples examples
     - name: set up msvc env
@@ -5924,6 +5930,9 @@ jobs:
       shell: bash
       run: |
         mv OpenDDS /c/
+        # post steps of the local actions are resolved from here
+        mkdir -p OpenDDS
+        cp -r /c/OpenDDS/.github OpenDDS/
     - name: setup gtest
       shell: cmd
       run: |
@@ -6038,6 +6047,9 @@ jobs:
       shell: bash
       run: |
         mv OpenDDS /c/
+        # post steps of the local actions are resolved from here
+        mkdir -p OpenDDS
+        cp -r /c/OpenDDS/.github OpenDDS/
     - uses: ammaraskar/msvc-problem-matcher@0.3.0
     - name: set up msvc env
       uses: ilammy/msvc-dev-cmd@v1
@@ -6115,6 +6127,9 @@ jobs:
       shell: bash
       run: |
         mv OpenDDS /c/
+        # post steps of the local actions are resolved from here
+        mkdir -p OpenDDS
+        cp -r /c/OpenDDS/.github OpenDDS/
         cd /c/OpenDDS
         git clean -dfX tests DevGuideExamples examples
     - name: set up msvc env
