@@ -679,8 +679,8 @@ namespace {
   // Identifiers found so far, and TypeObjects whose references haven't been walked.
   // Walking each TypeObject from a list instead of recursing keeps long chains off the stack.
   struct DependencyWalk {
-    explicit DependencyWalk(TypeIdentifierSet& ids)
-      : ids(ids)
+    explicit DependencyWalk(TypeIdentifierSet& id_set)
+      : ids(id_set)
     {}
     TypeIdentifierSet& ids;
     OPENDDS_VECTOR(const TypeObject*) pending;

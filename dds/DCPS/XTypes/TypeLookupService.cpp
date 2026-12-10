@@ -422,7 +422,9 @@ void TypeLookupService::add_type_objects_to_cache(const TypeIdentifierTypeObject
     sent = &participant_types_[participant];
     size_t added = 0;
     for (TypeMap::const_iterator pos = valid.begin(); pos != valid.end(); ++pos) {
-      added += sent->count(pos->first) ? 0 : 1;
+      if (!sent->count(pos->first)) {
+        ++added;
+      }
     }
     if (sent->size() + added > max_per_participant) {
       if (DCPS::log_level >= DCPS::LogLevel::Warning) {
