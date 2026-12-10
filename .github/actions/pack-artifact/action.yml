@@ -14,6 +14,9 @@ inputs:
   delete-patterns:
     description: Space-separated case-insensitive file name globs to delete before packing
     default: '*.o'
+  manifest-dirs:
+    description: Space-separated directories to list with shasum into manifest and manifest_errors, which are added to the tar
+    default: ''
   skip-pack:
     description: Only upload, used when the tar.xz was restored from cache
     default: 'false'
@@ -29,7 +32,11 @@ runs:
         INITIAL_FILES: ${{ inputs.initial-files }}
         REMOVE: ${{ inputs.remove }}
         DELETE_PATTERNS: ${{ inputs.delete-patterns }}
+        MANIFEST_DIRS: ${{ inputs.manifest-dirs }}
       run: |
+        # macOS needs GNU tar
+        TAR_CMD=tar
+        if [ "$RUNNER_OS" = macOS ]; then TAR_CMD=gtar; fi
         # GITHUB_WORKSPACE has a drive letter and backslashes on Windows, which tar misreads
         TAR="$(cd "$GITHUB_WORKSPACE" && pwd)/${{ github.job }}.tar"
         cd "$PACK_DIR"
@@ -42,8 +49,12 @@ runs:
         done
         set +f
         find . -type f \( "${find_args[@]}" \) | xargs rm
-        tar cvf "$TAR" $INITIAL_FILES
-        git clean -xdfn | cut -d ' ' -f 3- | xargs tar uvf "$TAR"
+        if [ -n "$MANIFEST_DIRS" ]; then
+          find $MANIFEST_DIRS -type f -print0 | xargs -0 shasum > manifest 2> manifest_errors || true
+          INITIAL_FILES="$INITIAL_FILES manifest manifest_errors"
+        fi
+        $TAR_CMD cvf "$TAR" $INITIAL_FILES
+        git clean -xdfn | cut -d ' ' -f 3- | xargs $TAR_CMD uvf "$TAR"
         xz -3 "$TAR"
     - name: upload ${{ github.job }} artifact
       uses: actions/upload-artifact@v7

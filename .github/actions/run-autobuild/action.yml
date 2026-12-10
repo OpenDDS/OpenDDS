@@ -1,5 +1,5 @@
 name: run OpenDDS tests with autobuild
-description: Run auto_run_tests through autobuild on Linux and upload the autobuild workspace.
+description: Run auto_run_tests through autobuild on Linux or macOS and upload the autobuild workspace.
 
 inputs:
   setenv-dir:
@@ -56,6 +56,7 @@ runs:
         EXTRA_SETENV: ${{ inputs.extra-setenv }}
       run: |
         ulimit -c unlimited
+        if [ "$RUNNER_OS" = macOS ]; then sudo chmod o+w /cores; fi
         cd "$SETENV_DIR"
         if [ "$LOG_STUCK_STACKS" = true ]; then echo "export ACE_TEST_LOG_STUCK_STACKS=1" >> setenv.sh; fi
         if [ "$DEBUGGER" = lldb ]; then echo "export ACE_TEST_DEBUGGER=lldb" >> setenv.sh; fi

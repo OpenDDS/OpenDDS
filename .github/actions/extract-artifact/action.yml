@@ -28,5 +28,6 @@ runs:
         REMOVE_ARCHIVE: ${{ inputs.remove-archive }}
       run: |
         cd "$ARTIFACT_PATH"
-        tar xvfJ "$ARTIFACT_JOB.tar.xz"
+        if [ "$RUNNER_OS" = macOS ]; then TAR_CMD=gtar; else TAR_CMD=tar; fi
+        $TAR_CMD xvfJ "$ARTIFACT_JOB.tar.xz"
         if [ "$REMOVE_ARCHIVE" = true ]; then rm "$ARTIFACT_JOB.tar.xz"; fi
