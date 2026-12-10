@@ -58,6 +58,16 @@ public:
     return bound_;
   }
 
+  bool operator==(const SerializedSizeBound& other) const
+  {
+    return bounded_ == other.bounded_ && (!bounded_ || bound_ == other.bound_);
+  }
+
+  bool operator!=(const SerializedSizeBound& other) const
+  {
+    return !(*this == other);
+  }
+
   OPENDDS_STRING to_string() const
   {
     return bounded_ ? to_dds_string(bound_) : "<unbounded>";
