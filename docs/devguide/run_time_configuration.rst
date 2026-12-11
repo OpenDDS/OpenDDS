@@ -734,7 +734,7 @@ For example:
       Verbose, in addition to "lite" has host name, PID, program name
 
   .. prop:: pool_size=<n_bytes>
-    :default: ``41943040`` bytes (40 MiB)
+    :default: ``16777216`` bytes (16 MiB)
 
     Size of :ref:`safety_profile` memory pool, in bytes.
 
