@@ -584,7 +584,7 @@ struct GeneratorBase {
     const ScopedNamespaceGuard guard(name, be_global->impl_);
 
     be_global->impl_ <<
-      nm << "::" << nm << "() { std::memset (this, 0, sizeof (" << nm << ")); }\n\n" <<
+      nm << "::" << nm << "() : _discriminator() { std::memset(&_u, 0, sizeof _u); }\n\n" <<
       nm << "::" << nm << "(const " << nm << "& other)\n"
       "{\n"
       "  this->_discriminator = other._discriminator;\n";
