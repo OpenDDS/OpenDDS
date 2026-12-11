@@ -21,7 +21,7 @@ jobs:
       uses: actions/checkout@v7
       with:
         repository: omg-dds/dds-xtypes
-        ref: feature/xml-driver-enhanced
+        ref: master
         path: dds-xtypes
     - name: checkout ACE_TAO
       uses: actions/checkout@v7
