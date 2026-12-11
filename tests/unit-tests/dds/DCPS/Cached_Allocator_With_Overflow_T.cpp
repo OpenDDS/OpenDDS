@@ -4,6 +4,8 @@
 
 #include <ace/Thread_Mutex.h>
 
+#include <limits>
+
 namespace {
 
 struct TestChunk {
@@ -65,4 +67,20 @@ TEST(dds_DCPS_Cached_Allocator_With_Overflow_T, malloc_overflows_to_heap_when_po
   allocator.free(p1);
   allocator.free(p2);
   EXPECT_EQ(2u, allocator.available());
+}
+
+TEST(dds_DCPS_Cached_Allocator_With_Overflow_T, no_pool_uses_heap)
+{
+  // The pool size overflows size_t, so there's no pool to allocate
+  const size_t n_chunks = (std::numeric_limits<size_t>::max)() / sizeof(TestChunk) + 1;
+  OpenDDS::DCPS::Cached_Allocator_With_Overflow<TestChunk, ACE_Thread_Mutex> allocator(n_chunks);
+  EXPECT_EQ(0u, allocator.available());
+
+  void* p = allocator.malloc();
+  ASSERT_NE(static_cast<void*>(0), p);
+  EXPECT_EQ(sizeof(TestChunk), allocator.bytes_heap_allocated());
+
+  allocator.free(p);
+  EXPECT_EQ(0u, allocator.bytes_heap_allocated());
+  EXPECT_EQ(0u, allocator.available());
 }
