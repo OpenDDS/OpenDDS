@@ -150,8 +150,8 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, Float128HexRoundTrip)
   DDS::DynamicData_var data = create_data("XmlTypeProviderTest::Float128Sample");
   ASSERT_TRUE(data);
 
-  // Big-endian binary128 for 1.0
-  const char* const json = "{\"x1\":\"0x3fff0000000000000000000000000000\"}";
+  // Little-endian binary128 for 1.0
+  const char* const json = "{\"x1\":\"0x0000000000000000000000000000ff3f\"}";
   ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(data, json));
   ACE_CDR::LongDouble value = ACE_CDR_LONG_DOUBLE_INITIALIZER;
   ASSERT_EQ(DDS::RETCODE_OK, data->get_float128_value(value, data->get_member_id_by_name("x1")));
