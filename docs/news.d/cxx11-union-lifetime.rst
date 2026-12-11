@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5376
 
 .. news-start-section: Fixes
 - Fixed member lifetime in unions generated for the IDL-to-C++11 mapping:
