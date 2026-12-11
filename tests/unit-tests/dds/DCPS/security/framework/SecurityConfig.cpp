@@ -74,6 +74,10 @@ public:
     store->unset_section("SECURITY_TEST_CONFIG_MOCK");
     store->unset_section("SECURITY_TEST_CONFIG_CRYPTO");
     store->unset_section("SECURITY_TEST_CONFIG_NIL");
+    store->unset_section("SECURITY_TEST_RELOAD");
+    store->unset_section("SECURITY_TEST_RELOAD_OTHER");
+    store->unset_section("SECURITY_TEST_RELOADED");
+    store->unset_section("SECURITY_TEST_RELOAD_AUTH");
     EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
   }
 };
@@ -220,6 +224,67 @@ TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadSections)
   store->unset_section("SECURITY_TEST_EPHEMERAL");
   EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
   EXPECT_FALSE(TheSecurityRegistry->create_config("test_ephemeral"));
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, PluginSectionsAreNotProperties)
+{
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  store->add_section("SECURITY", "plugin");
+  store->add_section("SECURITY_PLUGIN", "test_plugin");
+  store->set("SECURITY_PLUGIN_TEST_PLUGIN_LIBRARY", "Lib");
+  store->set("SECURITY_PLUGIN_TEST_PLUGIN_LOADER", "Loader");
+  EXPECT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch config = TheSecurityRegistry->create_config("plugin");
+  store->unset_section("SECURITY_PLUGIN_TEST_PLUGIN");
+  // unset_section("SECURITY_PLUGIN") would remove every [security_plugin] section
+  store->unset("SECURITY_PLUGIN");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  ASSERT_TRUE(config);
+  DDS::PropertyQosPolicy properties;
+  config->get_properties(properties);
+  EXPECT_EQ(0u, properties.value.length());
+}
+
+TEST_F(dds_DCPS_security_framework_SecurityConfig, ReloadCreatedConfig)
+{
+  const RcHandle<ConfigStoreImpl> store = TheServiceParticipant->config_store();
+  const SecurityPluginInst_rch mock = TheSecurityRegistry->get_plugin_inst("SecurityConfigMock", false);
+  const SecurityPluginInst_rch builtin = TheSecurityRegistry->get_plugin_inst("BuiltIn");
+  ASSERT_TRUE(mock && builtin);
+  store->add_section("SECURITY", "test_reload");
+  store->set("SECURITY_TEST_RELOAD_AUTH_CONFIG", "SecurityConfigMock");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch first = TheSecurityRegistry->create_config("test_reload");
+  ASSERT_TRUE(first);
+  EXPECT_EQ(mock->create_authentication().in(), first->get_authentication().in());
+
+  // An unchanged section keeps its config, even with sections whose names extend its name
+  store->add_section("SECURITY", "test_reloadOther");
+  store->set("SECURITY_TEST_RELOAD_OTHER_AUTH_CONFIG", "BuiltIn");
+  store->add_section("SECURITY", "test_reloaded");
+  store->set("SECURITY_TEST_RELOADED_AUTH_CONFIG", "BuiltIn");
+  store->add_section("SECURITY", "test_reloadAuth");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_EQ(first.in(), TheSecurityRegistry->create_config("test_reload").in());
+
+  // A changed section gets a new config
+  store->set("SECURITY_TEST_RELOAD_AUTH_CONFIG", "BuiltIn");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  const SecurityConfig_rch second = TheSecurityRegistry->create_config("test_reload");
+  ASSERT_TRUE(second);
+  EXPECT_NE(first.in(), second.in());
+  EXPECT_EQ(builtin->create_authentication().in(), second->get_authentication().in());
+  DDS::PropertyQosPolicy properties;
+  second->get_properties(properties);
+  EXPECT_EQ(0u, properties.value.length());
+  store->unset_section("SECURITY_TEST_RELOAD_OTHER");
+  store->unset_section("SECURITY_TEST_RELOADED");
+  store->unset_section("SECURITY_TEST_RELOAD_AUTH");
+
+  // A removed section has no config
+  store->unset_section("SECURITY_TEST_RELOAD");
+  ASSERT_EQ(0, TheSecurityRegistry->load_security_configuration());
+  EXPECT_FALSE(TheSecurityRegistry->create_config("test_reload"));
 }
 
 #endif

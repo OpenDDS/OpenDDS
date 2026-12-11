@@ -21,6 +21,10 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
   }
   if (retry) {
     store->unset_section("SECURITY_PLUGIN_EXTERNAL_AUTH");
+  } else {
+    // With security disabled, factory initialization doesn't read plugin sections
+    store->add_section("SECURITY_PLUGIN", "Malformed");
+    store->set("SECURITY_PLUGIN_MALFORMED_LIBRARY", "Malformed");
   }
 
   // parse_args must discard the removed directive. With security disabled

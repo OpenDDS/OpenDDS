@@ -1,4 +1,4 @@
-.. news-prs: 5262
+.. news-prs: 5262 5368
 
 .. news-start-section: Additions
 - DDS Security plugins can now be loaded from external shared libraries and combined with the built-in plugins.
