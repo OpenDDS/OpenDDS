@@ -1,0 +1,29 @@
+name: set up vcpkg dependencies
+description: Write vcpkg.json and install xerces-c, and optionally openssl, with vcpkg on Windows.
+
+inputs:
+  openssl:
+    description: Also install openssl if 'true'
+    default: 'true'
+  triplet:
+    description: Value for VCPKG_DEFAULT_TRIPLET, empty for the runner default
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: setup for run-vcpkg
+      shell: bash
+      env:
+        OPENSSL: ${{ inputs.openssl }}
+        TRIPLET: ${{ inputs.triplet }}
+      run: |
+        DEPENDENCIES='"xerces-c"'
+        if [ "$OPENSSL" = true ]; then DEPENDENCIES='"openssl", "xerces-c"'; fi
+        echo "{ \"name\": \"opendds\", \"version-string\": \"github-actions\", \"dependencies\": [ $DEPENDENCIES ] }" > vcpkg.json
+        if [ -n "$TRIPLET" ]; then echo "VCPKG_DEFAULT_TRIPLET=$TRIPLET" >> $GITHUB_ENV; fi
+    - name: install vcpkg dependencies
+      uses: lukka/run-vcpkg@v11
+      with:
+        vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
+        runVcpkgInstall: true
