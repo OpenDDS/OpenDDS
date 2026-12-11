@@ -155,6 +155,24 @@ bool testEval() {
     DummyTypeSupport tsDyn;
     bool ok = doEvalTest(filters_pass, true, sample, params, tsStat, tsDyn);
     ok &= doEvalTest(filters_fail, false, sample, params, tsStat, tsDyn);
+
+    // A filter that uses a parameter the subscriber didn't provide must be
+    // rejected instead of reading past the end of the parameter sequence
+    static const char* missing_params[] = {"durability_service.history_depth > %1",
+                                           "durability_service.history_depth > %99",
+                                           "MOD(durability_service.history_depth,%1) = 0"};
+    for (size_t i = 0; i < sizeof missing_params / sizeof missing_params[0]; ++i) {
+      try {
+        FilterEvaluator fe(missing_params[i], false);
+        const bool result = fe.eval(sample, params);
+        std::cout << "ERROR: " << missing_params[i] << " was evaluated with "
+                  << params.length() << " expression parameter(s) => " << result << std::endl;
+        ok = false;
+      } catch (const std::exception& e) {
+        std::cout << missing_params[i] << " => exception " << e.what() << std::endl;
+      }
+    }
+
     return ok;
 
   } catch (const CORBA::BAD_PARAM&) {

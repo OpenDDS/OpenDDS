@@ -3256,8 +3256,13 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
         if (!filter_out.ptr()) {
           filter_out = new OpenDDS::DCPS::GUIDSeq;
         }
-        if (!sample.eval(*ri.eval_, ri.expression_params_)) {
-          push_back(filter_out.inout(), iter->first);
+        try {
+          if (!sample.eval(*ri.eval_, ri.expression_params_)) {
+            push_back(filter_out.inout(), iter->first);
+          }
+        } catch (const std::runtime_error&) {
+          // if the eval fails, the throws will do the logging
+          // so don't filter the sample out
         }
       }
     }
