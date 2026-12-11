@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5372
 
 .. news-start-section: Fixes
 - For sequences of arrays in types generated with :option:`opendds_idl -Lspcpp` (Safety Profile C++ mapping), ``==`` and ``!=`` now compare array elements instead of array addresses.
