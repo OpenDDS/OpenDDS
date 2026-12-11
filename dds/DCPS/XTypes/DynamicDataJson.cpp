@@ -320,10 +320,10 @@ int hex_nibble(char c)
   return -1;
 }
 
-void float128_big_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
+void float128_little_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
 {
   DCPS::longdouble_to_binary128(value, bytes);
-#ifndef ACE_BIG_ENDIAN
+#ifdef ACE_BIG_ENDIAN
   std::reverse(bytes, bytes + 16);
 #endif
 }
@@ -349,7 +349,7 @@ bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
     }
     bytes[i] = static_cast<char>((high << 4) | low);
   }
-#ifndef ACE_BIG_ENDIAN
+#ifdef ACE_BIG_ENDIAN
   std::reverse(bytes, bytes + 16);
 #endif
   DCPS::binary128_to_longdouble(bytes, value);
@@ -368,7 +368,7 @@ std::string float128_to_hex(const ACE_CDR::LongDouble& value)
 {
   static const char hex[] = "0123456789abcdef";
   char bytes[16];
-  float128_big_endian_bytes(value, bytes);
+  float128_little_endian_bytes(value, bytes);
   std::string output("0x");
   output.reserve(34);
   for (size_t i = 0; i != 16; ++i) {
