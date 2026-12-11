@@ -87,7 +87,7 @@ class Node:
 
     def __lt__(self, other):
         if self.rank == other.rank:
-            return list(self.prs) < list(other.prs)
+            return sorted(self.prs) < sorted(other.prs)
         return self.rank > other.rank
 
     def empty(self):
@@ -105,7 +105,7 @@ class Node:
         else:
             pre = ':ghpr:`'
             post = '`'
-        return ' (' + ', '.join([pre + str(pr) + post for pr in self.prs]) + ')'
+        return ' (' + ', '.join([pre + str(pr) + post for pr in sorted(self.prs)]) + ')'
 
     def rank_str(self, h):
         # This doesn't appear in the actual release notes, only previews
@@ -141,6 +141,15 @@ class TestText(unittest.TestCase):
     - SubItem
   - Additional Item (:ghpr:`1`, :ghpr:`2`)
 ''')
+
+    def test_pr_order(self):
+        # A set of these iterates as 5368, 5262
+        a = Text(0, set([5368, 5262]), 2, ['- A'])
+        b = Text(0, set([5300]), 2, ['- B'])
+        self.assertLess(a, b)
+        ph = PrintHelper(None)
+        a.print(ph)
+        self.assertEqual(ph.test_str(), '- A (:ghpr:`5262`, :ghpr:`5368`)\n')
 
 
 class Section(Node):

@@ -1,7 +1,7 @@
 .. news-prs: 5365
 
 .. news-start-section: Fixes
-- ``SequenceNumberSet`` and ``FragmentNumberSet`` with more than 256 bits are now also rejected when serializing.
+- ``SequenceNumberSet`` and ``FragmentNumberSet`` with more than 256 bits are now rejected when serializing, as they already were when deserializing.
 - Fixed ``rtps_udp`` handling of GAP, ACKNACK and NACK_FRAG sets whose set bits end on a 32-bit boundary followed by an all-zero word.
   For a GAP, this could make a reader skip samples it hadn't received.
 - Sequence number sets that start near the largest sequence number no longer overflow when they're recorded.
