@@ -1015,7 +1015,7 @@ inline void generateImplicitDefaultRead(AST_Union* u, const std::vector<AST_Unio
   if (!isUnionExtraction(namePrefix)) {
     return;
   }
-  // _d() can't switch members, so release any active member first.
+  // _d() can't switch members in the classic mapping, so release any active member first.
   if (unionHasDefaultModifier(u, branches, discriminator)) {
     be_global->impl_ <<
       "    uni._default();\n";
