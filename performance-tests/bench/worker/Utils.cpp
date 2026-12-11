@@ -96,7 +96,7 @@ void QosProfile::set_datareader_qos(const QosProfile::DataReaderQosInfo& info, c
 }
 
 inline bool matchTopicName(const std::string& target, const std::string& cmp) {
-  return (OpenDDS::DCPS::is_wildcard(cmp.c_str()) && ACE::wild_match(target.c_str(), cmp.c_str(), true, true))
+  return (OpenDDS::DCPS::is_wildcard(cmp.c_str()) && OpenDDS::DCPS::wild_match(target.c_str(), cmp.c_str()))
     || target == cmp;
 }
 
