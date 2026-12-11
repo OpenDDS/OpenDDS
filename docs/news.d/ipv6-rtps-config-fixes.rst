@@ -1,10 +1,11 @@
 .. news-prs: 5257
 
 .. news-start-section: Fixes
-- Fixed RTPS discovery IPv6 configuration so that
-  :cfg:prop:`[rtps_discovery]Ipv6SedpMulticastAddress` is applied to SEDP and
-  :cfg:prop:`[rtps_discovery]SpdpSendAddrs` accepts IPv6 destinations.
-- Documented network address selection, FQDN fallback, and IPv6 behavior, and
-  updated the FQDN fallback warning to identify the configuration overrides.
+- Fixed :cfg:prop:`[rtps_discovery]Ipv6SedpMulticastAddress` not being applied to SEDP, and :cfg:prop:`[rtps_discovery]SpdpSendAddrs` not accepting IPv6 addresses.
+- The warning logged when falling back to a host's FQDN now names the settings that override it.
 
+.. news-end-section
+
+.. news-start-section: Documentation
+- Documented how OpenDDS chooses network addresses, including FQDN fallback and IPv6, in :ref:`config-network-addresses`.
 .. news-end-section

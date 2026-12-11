@@ -1,16 +1,13 @@
-.. news-prs: 5238
+.. news-prs: 5238 5283 5307
 
 .. news-start-section: Fixes
-- DDS XTypes Interoperability: Implemented fixes and completeness updates to align the XTypes implementation with the OMG DDS-XTypes 1.3 specification:
+- Fixed XTypes issues found by the OMG dds-xtypes interoperability tests.
 
-  - **Type Assignability**: Enforced checking for sequence and string bounds, structural member validation under the ``prevent_type_widening`` policy, and union default/explicit case label compatibility rules.
-
-    *Backwards Compatibility Note*: If reader endpoints are configured with non-default QoS attributes (``ignore_sequence_bounds = false``, ``ignore_string_bounds = false``, or ``prevent_type_widening = true``), the assignability checks will now correctly reject matching writers that violate these constraints. Previously, these settings were ignored, meaning upgraded readers might now reject writers they previously matched.
-
-  - **TryConstruct Annotation Support**: Enforced try-construct policies (``TRIM``, ``USE_DEFAULT``, ``DISCARD``) on sequences, strings, and enums during runtime deserialization, ensuring correct behavior when deserializing samples that exceed bounds or contain invalid enum literals.
-
-  - **TypeLookup & Discovery**: Pre-populated complete-to-minimal type mappings during type registration and discovery, resolving queries to the TypeLookupService.
-
-  - **Deterministic Serialization**: Canonicalized floating-point padding bytes for 128-bit floats (``float128`` / ``long double``) on platforms with 80-bit x87 representation (e.g., Linux x86_64), ensuring consistent network serialization, hashing, and JSON output.
+  - Type assignability now honors ``ignore_sequence_bounds``, ``ignore_string_bounds``, and ``prevent_type_widening`` in ``TypeConsistencyEnforcementQosPolicy``, and checks that union default and case labels are compatible.
+  - Reading ``DynamicData`` now applies ``@try_construct`` (``TRIM``, ``USE_DEFAULT``, and ``DISCARD``) to strings, sequences, and enums that are out of bounds or have unknown values.
+  - With :option:`opendds_idl -Gxtypes-complete`, registering a type now records the complete-to-minimal ``TypeIdentifier`` mappings of its types, and TypeLookup ``getTypes`` replies include them.
+    Recursive types have no mapping, and a warning names them.
+  - *Backwards Compatibility Note*: Readers whose ``TypeConsistencyEnforcementQosPolicy`` sets ``ignore_sequence_bounds`` or ``ignore_string_bounds`` to false, or ``prevent_type_widening`` to true, now reject writers that violate those settings, which they matched before.
+    With the default policy, which ignores bounds, the string, sequence, and map bounds of ``@key`` members are no longer checked, and ``@final`` unions no longer match if only one of them has a default member.
 
 .. news-end-section
