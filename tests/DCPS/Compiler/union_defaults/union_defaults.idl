@@ -126,6 +126,11 @@ module Unions {
     default: long lval;
   };
 
+  union BooleanMemberDefault switch(long) {
+    case 1: string val;
+    default: boolean bval;
+  };
+
   enum Valued {
     @value(99) NINETY_NINE,
     @value(1) ONE

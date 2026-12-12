@@ -300,8 +300,11 @@ TEST(UnionLifetime, default_constructor_value_initializes_member)
   InDirtyStorage<Unions::O> o;
   EXPECT_EQ(0.0f, o.get().mval());
 
-  InDirtyStorage<Unions::P> p;
-  EXPECT_FALSE(p.get().val());
+  // Compare the bytes because reading a bool that isn't 0 or 1 is undefined.
+  InDirtyStorage<Unions::BooleanMemberDefault> b;
+  unsigned char bval_byte = 1;
+  std::memcpy(&bval_byte, &b.get().bval(), 1);
+  EXPECT_EQ(0, bval_byte);
 
   InDirtyStorage<Unions::ValuedDefault> v;
   EXPECT_EQ(Unions::Valued::NINETY_NINE, v.get().vval());
