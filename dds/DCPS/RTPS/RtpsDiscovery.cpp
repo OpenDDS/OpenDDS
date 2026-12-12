@@ -821,6 +821,18 @@ void RtpsDiscovery::create_bit_dr(DDS::TopicDescription_ptr topic,
   dri->enable();
 }
 
+bool RtpsDiscovery::is_opendds(DDS::DomainId_t domain, const GUID_t& local_participant,
+                               const GUID_t& remote_entity) const
+{
+  const ParticipantHandle spdp = get_part(domain, local_participant);
+  if (!spdp) {
+    return true;
+  }
+  const VendorId_t unknown = {{ 0, 0 }};
+  const VendorId_t vendor = spdp->get_vendor_id(remote_entity);
+  return vendor == unknown || vendor == VENDORID_OPENDDS;
+}
+
 void RtpsDiscovery::request_remote_complete_type_objects(
   DDS::DomainId_t domain, const GUID_t& local_participant,
   const GUID_t& remote_entity, const XTypes::TypeInformation& remote_type_info,

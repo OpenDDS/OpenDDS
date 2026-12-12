@@ -649,6 +649,11 @@ For example:
     Controls the filter expression evaluation policy for :ref:`content filtered topics <content_subscription_profile--content-filtered-topic>`.
     When the value is ``1`` the publisher may drop any samples, before handing them off to the transport when these samples would have been ignored by all subscribers.
 
+  .. prop:: DCPSWarnLikeCharacterClasses=<boolean>
+    :default: ``1``
+
+    When the value is ``1``, setting an expression parameter that is used as a ``like`` pattern and has a :ref:`character class <content_subscription_profile--filter-expression-extensions>` logs a warning, since data writers from other DDS implementations won't apply the character class.
+
   .. prop:: DCPSSecurity=<boolean>
     :default: ``0``
 

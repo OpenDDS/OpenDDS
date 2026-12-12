@@ -243,13 +243,22 @@ DataWriterImpl::add_association(const ReaderAssociation& reader,
     return;
   }
 
+  bool opendds_reader = true;
+#ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
+  if (publisher_content_filter_ && *reader.filterExpression.in()) {
+    Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
+    opendds_reader = !disco || disco->is_opendds(domain_id_, dp_id_, reader.readerId);
+  }
+#endif
+
   {
     ACE_GUARD(ACE_Thread_Mutex, reader_info_guard, this->reader_info_lock_);
     reader_info_.insert(std::make_pair(reader.readerId,
                                        ReaderInfo(reader.filterClassName,
                                                   publisher_content_filter_ ? reader.filterExpression.in() : "",
                                                   reader.exprParams, participant_servant_,
-                                                  reader.readerQos.durability.kind > DDS::VOLATILE_DURABILITY_QOS)));
+                                                  reader.readerQos.durability.kind > DDS::VOLATILE_DURABILITY_QOS,
+                                                  opendds_reader)));
   }
 
   if (DCPS_debug_level > 4) {
@@ -340,10 +349,12 @@ DataWriterImpl::ReaderInfo::ReaderInfo(const char* filterClassName,
                                        const char* filter,
                                        const DDS::StringSeq& params,
                                        WeakRcHandle<DomainParticipantImpl> participant,
-                                       bool durable)
+                                       bool durable,
+                                       bool opendds_reader)
 #ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
   : participant_(participant)
-  , filter_class_name_(filterClassName)
+  // DDSSQL from an OpenDDS reader can use the OPENDDSSQL extension of LIKE character classes
+  , filter_class_name_(opendds_reader && std::strcmp(filterClassName, "DDSSQL") == 0 ? "OPENDDSSQL" : filterClassName)
   , filter_(filter)
   , expression_params_(params)
   , expected_sequence_(SequenceNumber::SEQUENCENUMBER_UNKNOWN())
@@ -362,6 +373,7 @@ DataWriterImpl::ReaderInfo::ReaderInfo(const char* filterClassName,
   ACE_UNUSED_ARG(filter);
   ACE_UNUSED_ARG(params);
   ACE_UNUSED_ARG(participant);
+  ACE_UNUSED_ARG(opendds_reader);
 }
 #endif // OPENDDS_NO_CONTENT_FILTERED_TOPIC
 
@@ -2360,7 +2372,7 @@ DataWriterImpl::filter_out(const DataSampleElement& elt,
     }
     try {
       return !evaluator.eval(elt.get_sample()->cont(), encoding_mode_.encoding(),
-                             *type_support_, expression_params);
+                             *type_support_, expression_params, filterClassName != "DDSSQL");
     } catch (const std::runtime_error&) {
       // if the eval fails, the throws will do the logging
       // return false here so that the sample is not filtered
@@ -3256,7 +3268,7 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
         if (!filter_out.ptr()) {
           filter_out = new OpenDDS::DCPS::GUIDSeq;
         }
-        if (!sample.eval(*ri.eval_, ri.expression_params_)) {
+        if (!sample.eval(*ri.eval_, ri.expression_params_, ri.filter_class_name_ != "DDSSQL")) {
           push_back(filter_out.inout(), iter->first);
         }
       }
