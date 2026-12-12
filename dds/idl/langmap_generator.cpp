@@ -586,8 +586,9 @@ struct GeneratorBase {
     be_global->impl_ <<
       nm << "::" << nm << "() : _discriminator() { std::memset(&_u, 0, sizeof _u); }\n\n" <<
       nm << "::" << nm << "(const " << nm << "& other)\n"
+      "  : _discriminator(other._discriminator)\n"
       "{\n"
-      "  this->_discriminator = other._discriminator;\n";
+      "  std::memset(&_u, 0, sizeof _u);\n";
     generateSwitchForUnion(u, "this->_discriminator", generateCopyCtor, branches, discriminator, "", "", "", false, false);
     be_global->impl_ <<
       "}\n\n" <<
