@@ -4285,7 +4285,7 @@ bool marshal_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
 
     // If no branch has the default discriminator value, then it selects either
     // the default branch or the implicit default member. Activate that member
-    // first because _d() can't switch members.
+    // first because _d() can't switch members in the classic mapping.
     if (!found) {
       AST_UnionBranch* const default_branch = findDefaultBranch(branches);
       if (default_branch) {

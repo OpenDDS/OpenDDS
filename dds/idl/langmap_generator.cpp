@@ -1685,31 +1685,22 @@ struct Cxx11Generator : GeneratorBase {
     return "    _" + name + " = std::move(rhs._" + name + ");\n";
   }
 
-  static std::string union_assign(const std::string&, AST_Decl*, const std::string& name, AST_Type*,
-                                  const std::string&, bool, Intro&,
-                                  const std::string&)
-  {
-    return "    " + name + "(rhs._" + name + ");\n";
-  }
-
-  static std::string union_move_assign(const std::string&, AST_Decl*, const std::string& name, AST_Type*,
-                                       const std::string&, bool, Intro&,
-                                       const std::string&)
-  {
-    return "    " + name + "(std::move(rhs._" + name + "));\n";
-  }
-
   static std::string union_activate(const std::string&, AST_Decl*, const std::string& name, AST_Type* type,
                                     const std::string&, bool, Intro&,
                                     const std::string&)
   {
-    AST_Type* actual_field_type = resolveActualType(type);
     const std::string lang_field_type = generator_->map_type(type);
-    const Classification cls = classify(actual_field_type);
-    if (!(cls & (CL_PRIMITIVE | CL_ENUM))) {
-      return "    new(&_" + name + ") " + lang_field_type + ";\n";
+    std::string value;
+    AST_Enum* const enu = dynamic_cast<AST_Enum*>(resolveActualType(type));
+    if (enu) {
+      for (UTL_ScopeActiveIterator it(enu, UTL_Scope::IK_decls); !it.is_done(); it.next()) {
+        if (it.item()->node_type() == AST_Decl::NT_enum_val) {
+          value = lang_field_type + "::" + it.item()->local_name()->get_string();
+          break;
+        }
+      }
     }
-    return "";
+    return "    new(&_" + name + ") " + lang_field_type + "(" + value + ");\n";
   }
 
   static std::string union_reset(const std::string&, AST_Decl*, const std::string& name, AST_Type* type,
@@ -1730,6 +1721,86 @@ struct Cxx11Generator : GeneratorBase {
     return "";
   }
 
+  // Generates a local "member" set to the index of the branch that d selects.
+  static void generate_member_index(const std::vector<AST_UnionBranch*>& branches,
+                                    AST_Type* discriminator)
+  {
+    AST_Type* const actual = resolveActualType(discriminator);
+    AST_PredefinedType* const primitive = dynamic_cast<AST_PredefinedType*>(actual);
+    size_t default_member = branches.size(); // No member
+    if (primitive && primitive->pt() == AST_PredefinedType::PT_boolean) {
+      size_t true_member = branches.size(), false_member = branches.size();
+      for (size_t i = 0; i < branches.size(); ++i) {
+        for (unsigned long j = 0; j < branches[i]->label_list_length(); ++j) {
+          AST_UnionLabel* const label = branches[i]->label(j);
+          if (label->label_kind() == AST_UnionLabel::UL_default) {
+            default_member = i;
+          } else if (label->label_val()->ev()->u.bval) {
+            true_member = i;
+          } else {
+            false_member = i;
+          }
+        }
+      }
+      be_global->impl_ <<
+        "  const unsigned member = d ? " << (true_member == branches.size() ? default_member : true_member) << "u : " <<
+        (false_member == branches.size() ? default_member : false_member) << "u;\n";
+      return;
+    }
+
+    std::ostringstream cases;
+    for (size_t i = 0; i < branches.size(); ++i) {
+      bool has_label = false;
+      for (unsigned long j = 0; j < branches[i]->label_list_length(); ++j) {
+        AST_UnionLabel* const label = branches[i]->label(j);
+        if (label->label_kind() == AST_UnionLabel::UL_default) {
+          default_member = i;
+        } else {
+          cases << "  case ";
+          if (actual->node_type() == AST_Decl::NT_enum) {
+            cases << getEnumLabel(label->label_val(), actual);
+          } else {
+            cases << *label->label_val()->ev();
+          }
+          cases << ":\n";
+          has_label = true;
+        }
+      }
+      if (has_label) {
+        cases << "    member = " << i << "u;\n    break;\n";
+      }
+    }
+    if (cases.str().empty()) {
+      be_global->impl_ << "  const unsigned member = " << default_member << "u;\n";
+      return;
+    }
+    be_global->impl_ <<
+      "  unsigned member = " << default_member << "u;\n"
+      "  switch (d) {\n" << cases.str() <<
+      "  default:\n"
+      "    break;\n"
+      "  }\n";
+  }
+
+  static void generate_member_switch(const char* member, CommonFn fn,
+                                     const std::vector<AST_UnionBranch*>& branches)
+  {
+    be_global->impl_ << "  switch (" << member << ") {\n";
+    for (size_t i = 0; i < branches.size(); ++i) {
+      AST_UnionBranch* const branch = branches[i];
+      Intro intro;
+      const std::string body = fn("    ", branch, branch->local_name()->get_string(),
+                                  branch->field_type(), "", false, intro, "");
+      be_global->impl_ << "  case " << i << "u: {\n";
+      intro.join(be_global->impl_, "    ");
+      be_global->impl_ << body << "    break;\n  }\n";
+    }
+    be_global->impl_ <<
+      "  default:\n"
+      "    break;\n"
+      "  }\n";
+  }
+
   bool gen_union(AST_Union* u, UTL_ScopedName* name,
                  const std::vector<AST_UnionBranch*>& branches, AST_Type* discriminator)
   {
@@ -1739,6 +1810,7 @@ struct Cxx11Generator : GeneratorBase {
     const std::string d_type = generator_->map_type(discriminator);
     const std::string defVal = generateDefaultValue(u);
 
+    be_global->add_include("<new>", BE_GlobalData::STREAM_CPP);
     gen_union_pragma_pre();
     gen_common_strunion_pre(nm);
 
@@ -1750,7 +1822,7 @@ struct Cxx11Generator : GeneratorBase {
       "  " << nm << "& operator=(" << nm << "&& rhs);\n"
       "  ~" << nm << "() { _reset(); }\n\n"
       "  " << d_type << " _d() const { return _disc; }\n"
-      "  void _d(" << d_type << " d) { _disc = d; }\n\n";
+      "  void _d(" << d_type << " d) { _activate(d); }\n\n";
 
     std::for_each(branches.begin(), branches.end(), union_accessors);
     if (hasImplicitDefault(branches, discriminator)) {
@@ -1777,7 +1849,7 @@ struct Cxx11Generator : GeneratorBase {
 
     be_global->lang_header_ <<
       "private:\n"
-      "  bool _set = false;\n"
+      "  unsigned _set = " << branches.size() << "u; // Index of the constructed member\n"
       "  " << d_type << " _disc;\n\n"
       "  union {\n";
 
@@ -1791,55 +1863,58 @@ struct Cxx11Generator : GeneratorBase {
     gen_common_strunion_post(nm);
     gen_union_pragma_post();
 
+    // Copies switch on rhs._set because a throw in rhs._activate() can leave rhs with no member.
     be_global->impl_ <<
       nm << "::" << nm << "(const " << nm << "& rhs)\n"
       "{\n"
       "  _activate(rhs._disc);\n";
-    generateSwitchForUnion(u, "_disc", union_copy, branches, discriminator, "", "", "", false, false);
+    generate_member_switch("rhs._set", union_copy, branches);
     be_global->impl_ <<
       "}\n\n" <<
       nm << "::" << nm << '(' << nm << "&& rhs)\n"
       "{\n"
       "  _activate(rhs._disc);\n";
-    generateSwitchForUnion(u, "_disc", union_move, branches, discriminator, "", "", "", false, false);
+    generate_member_switch("rhs._set", union_move, branches);
     be_global->impl_ <<
       "}\n\n" <<
       nm << "& " << nm << "::operator=(const " << nm << "& rhs)\n"
       "{\n"
       "  if (this == &rhs) {\n"
       "    return *this;\n"
-      "  }\n";
-    generateSwitchForUnion(u, "rhs._disc", union_assign, branches, discriminator, "", "", "", false, false);
+      "  }\n"
+      "  _activate(rhs._disc);\n";
+    generate_member_switch("rhs._set", union_copy, branches);
     be_global->impl_ <<
-      "  _disc = rhs._disc;\n"
       "  return *this;\n"
       "}\n\n" <<
       nm << "& " << nm << "::operator=(" << nm << "&& rhs)\n"
       "{\n"
       "  if (this == &rhs) {\n"
       "    return *this;\n"
-      "  }\n";
-    generateSwitchForUnion(u, "rhs._disc", union_move_assign, branches, discriminator, "", "", "", false, false);
+      "  }\n"
+      "  _activate(rhs._disc);\n";
+    generate_member_switch("rhs._set", union_move, branches);
     be_global->impl_ <<
-      "  _disc = rhs._disc;\n"
       "  return *this;\n"
       "}\n\n" <<
       "void " << nm << "::_activate(" << d_type << " d)\n"
-      "{\n"
-      "  if (_set && d != _disc) {\n"
-      "    _reset();\n"
-      "  }\n";
-    generateSwitchForUnion(u, "d", union_activate, branches, discriminator, "", "", "", false, false);
+      "{\n";
+    generate_member_index(branches, discriminator);
     be_global->impl_ <<
-      "  _set = true;\n"
       "  _disc = d;\n"
+      "  if (member == _set) {\n"
+      "    return;\n"
+      "  }\n"
+      "  _reset();\n";
+    generate_member_switch("member", union_activate, branches);
+    be_global->impl_ <<
+      "  _set = member;\n"
       "}\n\n"
       "void " << nm << "::_reset()\n"
-      "{\n"
-      "  if (!_set) return;\n";
-    generateSwitchForUnion(u, "_disc", union_reset, branches, discriminator, "", "", "", false, false);
+      "{\n";
+    generate_member_switch("_set", union_reset, branches);
     be_global->impl_ <<
-      "  _set = false;\n"
+      "  _set = " << branches.size() << "u;\n"
       "}\n\n"
       "void swap(" << nm << "& lhs, " << nm << "& rhs)\n"
       "{\n"
