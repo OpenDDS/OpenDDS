@@ -532,11 +532,11 @@ private:
   bool read_discriminator(const DDS::DynamicType_ptr disc_type, DDS::ExtensibilityKind union_ek, ACE_CDR::Long& label);
   bool apply_union_discriminator_try_construct(ACE_CDR::Long& label);
 
-  /// Skip a member of a final or appendable struct at the given index.
-  ///
   /// Read whether an optional member of a final or appendable struct is present
   bool read_optional_member_header(DDS::MemberId id, bool& present, size_t& value_size);
 
+  /// Skip a member of a final or appendable struct at the given index.
+  ///
   bool skip_struct_member_at_index(ACE_CDR::ULong index, ACE_CDR::ULong& num_skipped);
 
   /// Skip a member with the given type. The member can be a part of any containing type,

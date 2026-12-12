@@ -3085,7 +3085,6 @@ namespace {
       extraction.addArg("stru", cpp_name + "&");
       extraction.endArgs();
       Intro intro;
-      string expr;
       const std::string indent = "  ";
 
       be_global->impl_ <<

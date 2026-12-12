@@ -800,7 +800,8 @@ bool Serializer::write_length_bytes(ACE_CDR::ULong value, unsigned char count,
 {
   // Write a byte at a time to record where each one is, even across blocks
   const bool big = encoding().endianness() == ENDIAN_BIG;
-  for (unsigned char i = 0; i < count; ++i) {
+  const unsigned n = count;
+  for (unsigned i = 0; i < n; ++i) {
     while (current_ && current_->space() == 0) {
       if (encoding().alignment()) {
         align_cont_w();
@@ -813,7 +814,7 @@ bool Serializer::write_length_bytes(ACE_CDR::ULong value, unsigned char count,
       return false;
     }
     length.bytes[i] = current_->wr_ptr();
-    const unsigned shift = 8 * (big ? count - 1 - i : i);
+    const unsigned shift = 8 * (big ? n - 1 - i : i);
     const char byte = static_cast<char>((value >> shift) & 0xff);
     buffer_write(&byte, 1, false);
   }
@@ -832,8 +833,9 @@ bool Serializer::write_parameter_length(const ParameterLength& length)
     return false;
   }
   const bool big = encoding().endianness() == ENDIAN_BIG;
-  for (unsigned char i = 0; i < length.count; ++i) {
-    const unsigned shift = 8 * (big ? length.count - 1 - i : i);
+  const unsigned n = length.count;
+  for (unsigned i = 0; i < n; ++i) {
+    const unsigned shift = 8 * (big ? n - 1 - i : i);
     *length.bytes[i] = static_cast<char>((size >> shift) & 0xff);
   }
   return true;
