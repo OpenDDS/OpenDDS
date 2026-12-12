@@ -1,7 +1,7 @@
-.. news-prs: 5290
+.. news-prs: 5240 5290
 
 .. news-start-section: Security
-- Hardened XCDR1 and XCDR2 deserialization against malformed or inconsistent wire data that could otherwise cause excessive allocation, out-of-bounds reads, or undefined behavior:
+- Hardened XCDR1 and XCDR2 deserialization against malformed or inconsistent wire data that could otherwise cause excessive allocation, out-of-bounds reads, or undefined behavior.
 
   - Deserialized Boolean values are normalized, so a Boolean wire byte other than 0 or 1 no longer produces an invalid ``bool`` (:ghissue:`5281`).
   - Sequence and map element counts are validated against the remaining serialized size, accounting for element size and alignment, before any container is allocated (:ghissue:`5289`).
