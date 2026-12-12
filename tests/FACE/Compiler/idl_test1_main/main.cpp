@@ -45,6 +45,17 @@ void test_seq_cmp(bool& failed)
     failed = true;
     ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq equality failed\n"));
   }
+  s1[0] = static_cast<char*>(0);
+  s2[0] = static_cast<char*>(0);
+  if (s1 != s2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq null inequality failed\n"));
+  }
+  s2[0] = "";
+  if (s1 == s2 || s2 == s1) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq null equality failed\n"));
+  }
 
   Xyz::TwoDimArrayOfShorts2Seq tdas2s1;
   tdas2s1.length(1);
