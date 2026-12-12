@@ -66,7 +66,9 @@ private:
 
   ShmemDataLink_rch get_or_make_datalink(const char* caller, const RemoteTransport& remote);
 
-  std::pair<std::string, std::string> blob_to_key(const TransportBLOB& blob);
+  /// Split a locator blob into its host name and pool name.  Returns false if
+  /// the blob isn't in the form written by ShmemInst::populate_locator.
+  bool blob_to_key(const TransportBLOB& blob, std::string& host, std::string& pool);
 
   void read_from_links(); // callback from ReadTask
 
