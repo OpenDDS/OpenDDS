@@ -116,6 +116,7 @@ const size_t float128_cdr_size = 16;
 const size_t char8_cdr_size = 1;
 const size_t char16_cdr_size = 2;
 const size_t xcdr1_pid_alignment = 4;
+const size_t xcdr1_max_align = 8;
 
 /// Align "value" by "by" if it's not already
 OpenDDS_Dcps_Export
@@ -661,6 +662,24 @@ public:
    */
   bool write_parameter_id(const unsigned id, size_t size, bool must_understand = false);
 
+  /// Where an XCDR1 parameter length was written, so it can be set later
+  struct ParameterLength {
+    ParameterLength() : count(0), start(0) {}
+    char* bytes[uint32_cdr_size];
+    unsigned char count;
+    size_t start;
+  };
+
+  /**
+   * Like write_parameter_id, but for XCDR1 size only has to be an upper bound
+   * and write_parameter_length must be called after writing the value.
+   */
+  bool write_parameter_id(unsigned id, size_t size, bool must_understand,
+    ParameterLength& length);
+
+  /// Set an XCDR1 parameter length to the size of what was written since
+  bool write_parameter_length(const ParameterLength& length);
+
   /**
    * Write the parameter ID that marks the end of XCDR1 parameter lists.
    *
@@ -895,6 +914,11 @@ private:
 
   /// Efficient straight copy for quad words and shorter.  This is
   /// an instance method to match the swapcpy semantics.
+  bool write_parameter_id_i(unsigned id, size_t size, bool must_understand,
+    ParameterLength* length);
+  bool write_length_bytes(ACE_CDR::ULong value, unsigned char count,
+    ParameterLength& length);
+
   void smemcpy(char* to, const char* from, size_t n);
 
   /// Efficient swapping copy for quad words and shorter.  This is an
@@ -1120,6 +1144,12 @@ OpenDDS_Dcps_Export
 void serialized_size_list_end_parameter_id(
   const Encoding& encoding, size_t& size, size_t& running_size,
   bool previous_header_extended);
+
+/// An XCDR1 optional member of a final or appendable type: its header, then
+/// value_size bytes measured from after the header (0 if absent)
+OpenDDS_Dcps_Export
+void serialized_size_xcdr1_optional_member(
+  const Encoding& encoding, size_t& size, unsigned id, size_t value_size);
 
 } // namespace DCPS
 } // namespace OpenDDS
