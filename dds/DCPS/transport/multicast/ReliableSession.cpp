@@ -501,15 +501,32 @@ ReliableSession::nak_received(const Message_Block_Ptr& control)
 
   MulticastPeer local_peer;
   CORBA::ULong size = 0;
-  serializer >> local_peer; // sent as remote_peer
-  serializer >> size;
+  if (!(serializer >> local_peer)) { // sent as remote_peer
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ReliableSession::nak_received: "
+        "failed to deserialize local peer\n"));
+    }
+    return;
+  }
+  if (!(serializer >> size)) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ReliableSession::nak_received: "
+        "failed to deserialize range count\n"));
+    }
+    return;
+  }
 
   std::vector<SequenceRange> ranges;
 
   for (CORBA::ULong i = 0; i < size; ++i) {
     SequenceRange range;
-    serializer >> range.first;
-    serializer >> range.second;
+    if (!(serializer >> range.first) || !(serializer >> range.second)) {
+      if (log_level >= LogLevel::Warning) {
+        ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ReliableSession::nak_received: "
+          "failed to deserialize range %u of %u\n", i, size));
+      }
+      return;
+    }
     ranges.push_back(range);
   }
 
@@ -608,7 +625,13 @@ ReliableSession::nakack_received(const Message_Block_Ptr& control)
   Serializer serializer(control.get(), reliable_session_encoding_kind, header.swap_bytes());
 
   SequenceNumber low;
-  serializer >> low;
+  if (!(serializer >> low)) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ReliableSession::nakack_received: "
+        "failed to deserialize low-water mark\n"));
+    }
+    return;
+  }
 
   // MULTICAST_NAKACK control samples indicate data which cannot be
   // repaired by a remote peer; if any values were needed below
