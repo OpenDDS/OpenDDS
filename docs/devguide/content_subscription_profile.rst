@@ -119,8 +119,8 @@ OpenDDS extends the filter expression grammar with:
 
 * Comparisons between two parameter placeholders.
 
-* Character classes in ``like`` patterns: ``[abc]`` matches one of ``a``, ``b`` or ``c``, ``[a-c]`` matches one character in that range, and ``[!abc]`` matches any other character.
-  ``%`` and ``_`` are plain characters inside a class, and a ``[`` with no closing ``]`` is a plain character.
+* Character classes in ``like`` patterns, written as in :ref:`fnmatch-exprs`: ``[abc]`` matches one of ``a``, ``b`` or ``c``, ``[a-c]`` matches one character in that range, ``[!abc]`` or ``[^abc]`` matches any other character, and ``[[:digit:]]`` matches a digit.
+  ``%`` and ``_`` are plain characters inside a class, ``\`` is always a plain character in a ``like`` pattern, and a ``[`` with no closing ``]`` is a plain character.
 
 A content-filtered topic whose filter expression uses one of these has the filter class name ``OPENDDSSQL`` instead of ``DDSSQL``.
 Data writers from other DDS implementations don't apply an ``OPENDDSSQL`` filter, so the OpenDDS data reader does all of the filtering.
