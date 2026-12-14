@@ -1,4 +1,4 @@
-.. news-prs: none
+.. news-prs: 5382
 
 .. news-start-section: Fixes
 - Endpoint discovery now includes the number of dependent types and up to 32 dependent type identifiers in each endpoint's ``TypeInformation``.
