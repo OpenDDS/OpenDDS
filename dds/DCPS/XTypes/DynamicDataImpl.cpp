@@ -5735,8 +5735,6 @@ bool serialized_size(const Encoding& encoding, size_t& size, const KeyOnly<DDS::
   return serialized_size_i(encoding, size, key.value, Sample::KeyOnly);
 }
 
-// Serialize header for a basic member.
-// The return code @rc must be either NO_DATA or OK.
 bool write_dynamic_parameter_id(Serializer& ser, DDS::MemberId id, size_t size,
   CORBA::Boolean must_understand, Serializer::ParameterLength* length)
 {
@@ -5752,6 +5750,8 @@ bool is_xcdr1_optional(const Encoding& encoding, DDS::ExtensibilityKind extensib
     (extensibility == DDS::FINAL || extensibility == DDS::APPENDABLE);
 }
 
+// Serialize header for a basic member.
+// @rc is the return code from getting the member's value, either NO_DATA or OK.
 bool serialize_dynamic_basic_member_header(Serializer& ser, const void* value, DDS::ReturnCode_t rc,
   DDS::MemberId id, DDS::TypeKind tk, DDS::ExtensibilityKind extensibility,
   CORBA::Boolean optional, CORBA::Boolean must_understand, Serializer::ParameterLength* length = 0)

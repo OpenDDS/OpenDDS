@@ -664,7 +664,12 @@ public:
 
   /// Where an XCDR1 parameter length was written, so it can be set later
   struct ParameterLength {
-    ParameterLength() : count(0), start(0) {}
+    ParameterLength() : count(0), start(0)
+    {
+      for (size_t i = 0; i < uint32_cdr_size; ++i) {
+        bytes[i] = 0;
+      }
+    }
     char* bytes[uint32_cdr_size];
     unsigned char count;
     size_t start;
@@ -912,13 +917,13 @@ private:
   void write_array(const char* x, size_t size, ACE_CDR::ULong length, bool swap);
   ///@}
 
-  /// Efficient straight copy for quad words and shorter.  This is
-  /// an instance method to match the swapcpy semantics.
   bool write_parameter_id_i(unsigned id, size_t size, bool must_understand,
     ParameterLength* length);
   bool write_length_bytes(ACE_CDR::ULong value, unsigned char count,
     ParameterLength& length);
 
+  /// Efficient straight copy for quad words and shorter.  This is
+  /// an instance method to match the swapcpy semantics.
   void smemcpy(char* to, const char* from, size_t n);
 
   /// Efficient swapping copy for quad words and shorter.  This is an
