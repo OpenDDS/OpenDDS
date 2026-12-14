@@ -643,6 +643,9 @@ bool is_key(DDS::DynamicType_ptr type, const char* field)
 
 DDS::ReturnCode_t get_float128_binary(DDS::DynamicData_ptr data, DCPS::Binary128& value, DDS::MemberId id)
 {
+  if (!data) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
   if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
     return impl->get_float128_binary(value, id);
   }
@@ -659,6 +662,9 @@ DDS::ReturnCode_t get_float128_binary(DDS::DynamicData_ptr data, DCPS::Binary128
 
 DDS::ReturnCode_t set_float128_binary(DDS::DynamicData_ptr data, DDS::MemberId id, const DCPS::Binary128& value)
 {
+  if (!data) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
   if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
     return impl->set_float128_binary(id, value);
   }
@@ -676,6 +682,41 @@ namespace {
     } else {
       result = 0;
     }
+  }
+
+  int compare_float128(const DCPS::Binary128& a, const DCPS::Binary128& b)
+  {
+#ifdef OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+    int result;
+    cmp(result, DCPS::to_longdouble(a), DCPS::to_longdouble(b));
+    return result;
+#else
+    // IEEE 754 totalOrder, except that +0 and -0 are equal as they are for float64
+    ACE_UINT64 words[2][2];
+    std::memcpy(words[0], a.bytes, sizeof a.bytes);
+    std::memcpy(words[1], b.bytes, sizeof b.bytes);
+#  ifdef ACE_BIG_ENDIAN
+    const size_t hi = 0, lo = 1;
+#  else
+    const size_t hi = 1, lo = 0;
+#  endif
+    const ACE_UINT64 sign = ACE_UINT64_LITERAL(1) << 63;
+    if (!(words[0][hi] & ~sign) && !words[0][lo] && !(words[1][hi] & ~sign) && !words[1][lo]) {
+      return 0;
+    }
+    for (int i = 0; i < 2; ++i) {
+      if (words[i][hi] & sign) {
+        words[i][hi] = ~words[i][hi];
+        words[i][lo] = ~words[i][lo];
+      } else {
+        words[i][hi] |= sign;
+      }
+    }
+    if (words[0][hi] != words[1][hi]) {
+      return words[0][hi] < words[1][hi] ? -1 : 1;
+    }
+    return words[0][lo] < words[1][lo] ? -1 : words[0][lo] > words[1][lo] ? 1 : 0;
+#endif
   }
 
   bool get_type_descriptor(DDS::TypeDescriptor_var& descriptor, DDS::DynamicType_ptr type)
@@ -1117,12 +1158,7 @@ namespace {
           DCPS::Binary128 b_value;
           b_rc = get_float128_binary(b_data, b_value, b_id);
           if (b_rc == DDS::RETCODE_OK) {
-            cmp(result, DCPS::to_longdouble(a_value), DCPS::to_longdouble(b_value));
-            // Values that differ only in bits long double can't hold
-            if (result == 0) {
-              const int bytes_cmp = std::memcmp(a_value.bytes, b_value.bytes, DCPS::float128_cdr_size);
-              result = bytes_cmp < 0 ? -1 : bytes_cmp > 0 ? 1 : 0;
-            }
+            result = compare_float128(a_value, b_value);
           }
         }
       }
