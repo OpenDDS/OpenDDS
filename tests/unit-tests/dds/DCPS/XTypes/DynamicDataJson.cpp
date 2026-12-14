@@ -15,6 +15,7 @@
 
 #include "gtest/gtest.h"
 
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -169,6 +170,65 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, Float128HexRoundTrip)
   EXPECT_TRUE(OpenDDS::XTypes::dynamic_data_equal(data, copy));
   EXPECT_TRUE(data->equals(copy));
   EXPECT_TRUE(copy->equals(data));
+}
+
+TEST(dds_DCPS_XTypes_DynamicDataJson, Float128FullPrecision)
+{
+  DDS::DynamicType_var type = load_type("XmlTypeProviderTest::Float128Sample");
+  DDS::DynamicData_var data = DDS::DynamicDataFactory::get_instance()->create_data(type);
+  ASSERT_TRUE(data);
+
+  // 12.3 needs all 112 fraction bits of binary128
+  const char* const json = "{\"x1\":\"0x9a999999999999999999999999890240\"}";
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(data, json));
+  std::string out;
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_to_json(out, data));
+  EXPECT_EQ(json, out);
+
+  ACE_Message_Block buffer(64);
+  const OpenDDS::DCPS::Encoding encoding(
+    OpenDDS::DCPS::Encoding::KIND_XCDR2, OpenDDS::DCPS::ENDIAN_BIG);
+  OpenDDS::DCPS::Serializer serializer(&buffer, encoding);
+  ASSERT_TRUE(serializer << data.in());
+  const unsigned char expected[] = {
+    0x40, 0x02, 0x89, 0x99, 0x99, 0x99, 0x99, 0x99,
+    0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a
+  };
+  ASSERT_EQ(sizeof expected, buffer.length());
+  EXPECT_EQ(0, std::memcmp(expected, buffer.rd_ptr(), sizeof expected));
+
+  DDS::DynamicData_var backing =
+    new OpenDDS::XTypes::DynamicDataXcdrReadImpl(&buffer, encoding, type);
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_to_json(out, backing));
+  EXPECT_EQ(json, out);
+  DDS::DynamicData_var wrapped = new OpenDDS::XTypes::DynamicDataImpl(type, backing);
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_to_json(out, wrapped));
+  EXPECT_EQ(json, out);
+  EXPECT_TRUE(data->equals(backing));
+  EXPECT_TRUE(data->equals(wrapped));
+
+  // Differs only in the lowest fraction bit
+  DDS::DynamicData_var other = DDS::DynamicDataFactory::get_instance()->create_data(type);
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(other,
+    "{\"x1\":\"0x9b999999999999999999999999890240\"}"));
+  EXPECT_FALSE(data->equals(other));
+  EXPECT_FALSE(OpenDDS::XTypes::dynamic_data_equal(data, other));
+}
+
+TEST(dds_DCPS_XTypes_DynamicDataJson, Float128SequenceFullPrecision)
+{
+  DDS::DynamicData_var data = create_data("XmlTypeProviderTest::Float128SeqSample");
+  ASSERT_TRUE(data);
+  const char* const json =
+    "{\"x1\":[\"0x9a999999999999999999999999890240\",\"0x0000000000000000000000000000ff3f\"]}";
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(data, json));
+  std::string out;
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_to_json(out, data));
+  EXPECT_EQ(json, out);
+
+  DDS::DynamicData_var copy = data->clone();
+  ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_to_json(out, copy));
+  EXPECT_EQ(json, out);
 }
 
 TEST(dds_DCPS_XTypes_DynamicDataJson, UnionActiveMemberJson)

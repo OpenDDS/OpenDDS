@@ -9,6 +9,7 @@
 #  include "Utils.h"
 
 #  include "DynamicDataImpl.h"
+#  include "DynamicDataXcdrReadImpl.h"
 
 #  include <dds/DCPS/debug.h>
 #  include <dds/DCPS/DCPS_Utils.h>
@@ -640,16 +641,28 @@ bool is_key(DDS::DynamicType_ptr type, const char* field)
   return false;
 }
 
-void canonicalize_float128_padding(ACE_CDR::LongDouble& value)
+DDS::ReturnCode_t get_float128_binary(DDS::DynamicData_ptr data, DCPS::Binary128& value, DDS::MemberId id)
 {
-#ifdef OPENDDS_X87_LONG_DOUBLE
-  char* const bytes = reinterpret_cast<char*>(&value);
-  for (size_t i = 10; i != 16; ++i) {
-    bytes[i] = 0;
+  if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
+    return impl->get_float128_binary(value, id);
   }
-#else
-  ACE_UNUSED_ARG(value);
-#endif
+  if (DynamicDataXcdrReadImpl* const read_impl = dynamic_cast<DynamicDataXcdrReadImpl*>(data)) {
+    return read_impl->get_float128_binary(value, id);
+  }
+  ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+  const DDS::ReturnCode_t rc = data->get_float128_value(ld, id);
+  if (rc == DDS::RETCODE_OK) {
+    value = DCPS::to_binary128(ld);
+  }
+  return rc;
+}
+
+DDS::ReturnCode_t set_float128_binary(DDS::DynamicData_ptr data, DDS::MemberId id, const DCPS::Binary128& value)
+{
+  if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
+    return impl->set_float128_binary(id, value);
+  }
+  return data->set_float128_value(id, DCPS::to_longdouble(value));
 }
 
 namespace {
@@ -750,18 +763,13 @@ namespace {
       return left_rc == DDS::RETCODE_OK && right_rc == DDS::RETCODE_OK && left == right;
     }
     case TK_FLOAT128: {
-      ACE_CDR::LongDouble left = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-      ACE_CDR::LongDouble right = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-      left_rc = lhs->get_float128_value(left, lhs_id);
-      right_rc = rhs->get_float128_value(right, rhs_id);
+      DCPS::Binary128 left, right;
+      left_rc = get_float128_binary(lhs, left, lhs_id);
+      right_rc = get_float128_binary(rhs, right, rhs_id);
       if (left_rc != DDS::RETCODE_OK || right_rc != DDS::RETCODE_OK) {
         return false;
       }
-      char left_bytes[DCPS::float128_cdr_size];
-      char right_bytes[DCPS::float128_cdr_size];
-      DCPS::longdouble_to_binary128(left, left_bytes);
-      DCPS::longdouble_to_binary128(right, right_bytes);
-      return ACE_OS::memcmp(left_bytes, right_bytes, DCPS::float128_cdr_size) == 0;
+      return left == right;
     }
     case TK_CHAR8: {
       CORBA::Char left = 0, right = 0;
@@ -1103,13 +1111,18 @@ namespace {
 
     case TK_FLOAT128:
       {
-        DDS::Float128 a_value;
-        a_rc = a_data->get_float128_value(a_value, a_id);
+        DCPS::Binary128 a_value;
+        a_rc = get_float128_binary(a_data, a_value, a_id);
         if (a_rc == DDS::RETCODE_OK) {
-          DDS::Float128 b_value;
-          b_rc = b_data->get_float128_value(b_value, b_id);
+          DCPS::Binary128 b_value;
+          b_rc = get_float128_binary(b_data, b_value, b_id);
           if (b_rc == DDS::RETCODE_OK) {
-            cmp(result, a_value, b_value);
+            cmp(result, DCPS::to_longdouble(a_value), DCPS::to_longdouble(b_value));
+            // Values that differ only in bits long double can't hold
+            if (result == 0) {
+              const int bytes_cmp = std::memcmp(a_value.bytes, b_value.bytes, DCPS::float128_cdr_size);
+              result = bytes_cmp < 0 ? -1 : bytes_cmp > 0 ? 1 : 0;
+            }
           }
         }
       }
@@ -1853,10 +1866,10 @@ DDS::ReturnCode_t copy_member(
 
   case TK_FLOAT128:
     {
-      DDS::Float128 value;
-      get_rc = src->get_float128_value(value, src_id);
+      DCPS::Binary128 value;
+      get_rc = get_float128_binary(src, value, src_id);
       if (get_rc == DDS::RETCODE_OK) {
-        set_rc = dest->set_float128_value(dest_id, value);
+        set_rc = set_float128_binary(dest, dest_id, value);
       }
     }
     break;
