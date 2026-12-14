@@ -4080,7 +4080,8 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
   ACE_GUARD (ACE_Thread_Mutex, g, lock_);
 
   DiscoveredParticipantIter part = lease_expirations_.process_expirations(participants_, participant_lease, now);
-  if (part != participants_.end()) {
+  const bool removed = part != participants_.end();
+  if (removed) {
     if (DCPS::DCPS_debug_level) {
       ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Spdp::process_lease_expirations: "
                  "participant %C exceeded lease duration, removing\n",
@@ -4105,7 +4106,8 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
 
   if (!lease_expirations_.empty()) {
     const TimeDuration duration = lease_expirations_.next_due() - MonotonicTimePoint::now();
-    tport_->lease_expiration_event_->schedule(std::max(duration, minimum_cleanup_separation_));
+    const TimeDuration& minimum_delay = removed ? minimum_cleanup_separation_ : TimeDuration::zero_value;
+    tport_->lease_expiration_event_->schedule(std::max(duration, minimum_delay));
   }
 }
 

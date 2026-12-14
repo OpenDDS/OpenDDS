@@ -538,7 +538,8 @@ private:
   {
     ++result_.wakeups;
     Participants::iterator part = queue_.process_expirations(participants_, participant_lease, now);
-    if (part != participants_.end()) {
+    const bool removed = part != participants_.end();
+    if (removed) {
       record_removal(guid_index(part->first), now);
       participants_.erase(part);
     }
@@ -546,7 +547,8 @@ private:
     if (!queue_.empty()) {
       // Processing takes no simulated time, so now stands in for
       // MonotonicTimePoint::now().
-      schedule(now, std::max(queue_.next_due() - now, TimeDuration::from_msec(1)));
+      const TimeDuration minimum_delay = removed ? TimeDuration::from_msec(1) : TimeDuration::zero_value;
+      schedule(now, std::max(queue_.next_due() - now, minimum_delay));
     }
   }
 
@@ -637,8 +639,7 @@ TEST(dds_DCPS_RTPS_LeaseQueue, simulation_burst)
 {
   const LeaseSimulation::Result bucketed = run_burst(one_second);
   expect_correct(bucketed, 10000);
-  // Everyone stops renewing at once and expirations are 1 ms apart.  Passes
-  // that re-queue a full bucket delay the expirations behind them slightly.
+  // Everyone stops renewing at once and expirations are 1 ms apart.
   EXPECT_LE(bucketed.max_lateness_ms, 5u);
 
   const LeaseSimulation::Result exact = run_burst(TimeDuration::zero_value);
@@ -652,4 +653,34 @@ TEST(dds_DCPS_RTPS_LeaseQueue, simulation_burst)
             << ", exact " << exact.wakeups_before_end
             << "; max lateness ms: bucketed " << bucketed.max_lateness_ms
             << ", exact " << exact.max_lateness_ms << std::endl;
+}
+
+TEST(dds_DCPS_RTPS_LeaseQueue, simulation_requeues_backlog_without_delaying_removals)
+{
+  static const unsigned renewed = 512;
+  LeaseSimulation sim(one_second, 2000);
+  for (unsigned i = 0; i < renewed; ++i) {
+    sim.add_renewal(0, i);
+    sim.add_renewal(100 + 2 * i, i);
+  }
+  sim.add_renewal(0, renewed);
+  sim.add_renewal(0, renewed + 1);
+
+  const LeaseSimulation::Result result = sim.run(4000);
+  expect_correct(result, renewed + 2);
+  // The first expiration follows two full requeue passes without delay.
+  // The second expiration is delayed by the 1 ms cleanup separation.
+  EXPECT_EQ(result.max_lateness_ms, 1u);
+}
+
+TEST(dds_DCPS_RTPS_LeaseQueue, simulation_waits_for_future_entry_after_requeue)
+{
+  LeaseSimulation sim(one_second, 1000);
+  sim.add_renewal(0, 0);
+  sim.add_renewal(500, 0);
+
+  const LeaseSimulation::Result result = sim.run(2000);
+  expect_correct(result, 1);
+  EXPECT_EQ(result.wakeups, 2u);
+  EXPECT_EQ(result.max_lateness_ms, 0u);
 }
