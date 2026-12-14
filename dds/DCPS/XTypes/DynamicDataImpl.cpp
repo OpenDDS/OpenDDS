@@ -643,7 +643,7 @@ DDS::ReturnCode_t DynamicDataImpl::clear_value_i(DDS::MemberId id, const DDS::Dy
     break;
   }
   case TK_FLOAT128: {
-    CORBA::LongDouble val;
+    DCPS::Binary128 val;
     set_default_basic_value(val);
     insert_single(id, val);
     break;
@@ -954,11 +954,9 @@ DynamicDataImpl::SingleValue::SingleValue(CORBA::Double float64)
   : kind_(TK_FLOAT64), active_(0), float64_(float64)
 {}
 
-DynamicDataImpl::SingleValue::SingleValue(CORBA::LongDouble float128)
+DynamicDataImpl::SingleValue::SingleValue(const DCPS::Binary128& float128)
   : kind_(TK_FLOAT128), active_(0), float128_(float128)
-{
-  canonicalize_float128_padding(float128_);
-}
+{}
 
 DynamicDataImpl::SingleValue::SingleValue(ACE_OutputCDR::from_char value)
   : kind_(TK_CHAR8), active_(new(char8_) ACE_OutputCDR::from_char(value.val_))
@@ -1033,7 +1031,7 @@ template<> const CORBA::LongLong& DynamicDataImpl::SingleValue::get() const { re
 template<> const CORBA::ULongLong& DynamicDataImpl::SingleValue::get() const { return uint64_; }
 template<> const CORBA::Float& DynamicDataImpl::SingleValue::get() const { return float32_; }
 template<> const CORBA::Double& DynamicDataImpl::SingleValue::get() const { return float64_; }
-template<> const CORBA::LongDouble& DynamicDataImpl::SingleValue::get() const { return float128_; }
+template<> const DCPS::Binary128& DynamicDataImpl::SingleValue::get() const { return float128_; }
 
 template<> const ACE_OutputCDR::from_char& DynamicDataImpl::SingleValue::get() const
 {
@@ -2135,6 +2133,11 @@ DDS::ReturnCode_t DynamicDataImpl::set_float64_value(DDS::MemberId id, CORBA::Do
 
 DDS::ReturnCode_t DynamicDataImpl::set_float128_value(DDS::MemberId id, CORBA::LongDouble value)
 {
+  return set_float128_binary(id, DCPS::to_binary128(value));
+}
+
+DDS::ReturnCode_t DynamicDataImpl::set_float128_binary(DDS::MemberId id, const DCPS::Binary128& value)
+{
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, lock_, DDS::RETCODE_ERROR);
   return set_single_value<TK_FLOAT128>(id, value);
 }
@@ -2773,9 +2776,9 @@ bool DynamicDataImpl::read_basic_value(CORBA::Double& value)
   return DDS::RETCODE_OK == get_float64_value(value, MEMBER_ID_INVALID);
 }
 
-bool DynamicDataImpl::read_basic_value(CORBA::LongDouble& value)
+bool DynamicDataImpl::read_basic_value(DCPS::Binary128& value)
 {
-  return DDS::RETCODE_OK == get_float128_value(value, MEMBER_ID_INVALID);
+  return DDS::RETCODE_OK == get_float128_binary(value, MEMBER_ID_INVALID);
 }
 
 bool DynamicDataImpl::read_basic_value(ACE_OutputCDR::from_char& value)
@@ -2971,9 +2974,9 @@ namespace {
     return data->get_float64_value(value, MEMBER_ID_INVALID);
   }
 
-  DDS::ReturnCode_t read_dynamic_value(DDS::DynamicData_ptr data, CORBA::LongDouble& value)
+  DDS::ReturnCode_t read_dynamic_value(DDS::DynamicData_ptr data, DCPS::Binary128& value)
   {
-    return data->get_float128_value(value, MEMBER_ID_INVALID);
+    return XTypes::get_float128_binary(data, value, MEMBER_ID_INVALID);
   }
 
   DDS::ReturnCode_t read_dynamic_value(DDS::DynamicData_ptr data, char*& value)
@@ -3064,10 +3067,10 @@ bool DynamicDataImpl::get_value_from_backing_store(CORBA::Double& value, DDS::Me
     && insert_single(id, value);
 }
 
-bool DynamicDataImpl::get_value_from_backing_store(CORBA::LongDouble& value, DDS::MemberId id)
+bool DynamicDataImpl::get_value_from_backing_store(DCPS::Binary128& value, DDS::MemberId id)
 {
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, lock_, false);
-  return backing_store_ && backing_store_->get_float128_value(value, id) == DDS::RETCODE_OK
+  return backing_store_ && XTypes::get_float128_binary(backing_store_, value, id) == DDS::RETCODE_OK
     && insert_single(id, value);
 }
 
@@ -3497,6 +3500,16 @@ DDS::ReturnCode_t DynamicDataImpl::get_float64_value(CORBA::Double& value, DDS::
 
 DDS::ReturnCode_t DynamicDataImpl::get_float128_value(CORBA::LongDouble& value, DDS::MemberId id)
 {
+  DCPS::Binary128 binary;
+  const DDS::ReturnCode_t rc = get_float128_binary(binary, id);
+  if (rc == DDS::RETCODE_OK) {
+    value = DCPS::to_longdouble(binary);
+  }
+  return rc;
+}
+
+DDS::ReturnCode_t DynamicDataImpl::get_float128_binary(DCPS::Binary128& value, DDS::MemberId id)
+{
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, lock_, DDS::RETCODE_ERROR);
   return get_single_value<TK_FLOAT128>(value, id);
 }
@@ -3781,7 +3794,7 @@ bool DynamicDataImpl::move_single_to_complex_i(const const_single_iterator& it,
     break;
   }
   case TK_FLOAT128: {
-    const CORBA::LongDouble value = it->second.get<CORBA::LongDouble>();
+    const DCPS::Binary128 value = it->second.get<DCPS::Binary128>();
     data->insert_single(MEMBER_ID_INVALID, value);
     break;
   }
@@ -3837,6 +3850,16 @@ void DynamicDataImpl::move_sequence_helper(const const_sequence_iterator& it, Dy
   const SequenceType& values = it->second.get<SequenceType>();
   for (CORBA::ULong i = 0; i < values.length(); ++i) {
     data->insert_single(index_to_id(i), values[i]);
+  }
+}
+
+template<>
+void DynamicDataImpl::move_sequence_helper<DDS::Float128Seq>(const const_sequence_iterator& it,
+                                                             DynamicDataImpl* data)
+{
+  const DDS::Float128Seq& values = it->second.get<DDS::Float128Seq>();
+  for (CORBA::ULong i = 0; i < values.length(); ++i) {
+    data->insert_single(index_to_id(i), DCPS::to_binary128(values[i]));
   }
 }
 
@@ -4633,13 +4656,9 @@ void DynamicDataImpl::set_default_basic_value(CORBA::Double& value) const
   value = 0;
 }
 
-void DynamicDataImpl::set_default_basic_value(CORBA::LongDouble& value) const
+void DynamicDataImpl::set_default_basic_value(DCPS::Binary128& value) const
 {
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-  value = 0;
-#else
-  ACE_OS::memset(value.ld, 0, 16);
-#endif
+  std::memset(value.bytes, 0, sizeof value.bytes);
 }
 
 void DynamicDataImpl::set_default_basic_value(ACE_OutputCDR::from_char& value) const
@@ -5061,8 +5080,8 @@ bool serialized_size_dynamic_member(DDS::DynamicData_ptr data, const Encoding& e
       break;
     }
     case TK_FLOAT128: {
-      CORBA::LongDouble val;
-      rc = data->get_float128_value(val, member_id);
+      DCPS::Binary128 val;
+      rc = XTypes::get_float128_binary(data, val, member_id);
       break;
     }
     case TK_CHAR8: {
@@ -5875,8 +5894,8 @@ bool serialize_dynamic_member(Serializer& ser, DDS::DynamicData_ptr data,
                                               extensibility, optional, must_understand);
   }
   case TK_FLOAT128: {
-    CORBA::LongDouble val;
-    rc = data->get_float128_value(val, id);
+    DCPS::Binary128 val;
+    rc = XTypes::get_float128_binary(data, val, id);
     return serialize_dynamic_primitive_member(ser, val, rc, id, treat_member_as,
                                               extensibility, optional, must_understand);
   }
@@ -6239,8 +6258,8 @@ bool serialize_dynamic_element(Serializer& ser, DDS::DynamicData_ptr col_data,
       && (ser << val);
   }
   case TK_FLOAT128: {
-    CORBA::LongDouble val;
-    rc = col_data->get_float128_value(val, elem_id);
+    DCPS::Binary128 val;
+    rc = XTypes::get_float128_binary(col_data, val, elem_id);
     return XTypes::check_rc_from_get(rc, elem_id, elem_tk, "serialize_dynamic_element")
       && (ser << val);
   }

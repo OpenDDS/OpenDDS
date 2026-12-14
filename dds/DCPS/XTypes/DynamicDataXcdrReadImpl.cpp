@@ -1558,6 +1558,11 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_float128_value(ACE_CDR::LongDoubl
   return get_single_value<TK_FLOAT128>(value, id);
 }
 
+DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_float128_binary(DCPS::Binary128& value, MemberId id)
+{
+  return get_single_value<TK_FLOAT128>(value, id);
+}
+
 template<TypeKind CharKind, TypeKind StringKind, typename ToCharT, typename CharT>
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_char_common(CharT& value, MemberId id)
 {

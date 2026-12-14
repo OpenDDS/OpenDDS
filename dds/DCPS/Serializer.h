@@ -41,6 +41,7 @@
 #include <ace/CDR_Stream.h>
 
 #include <cfloat>
+#include <cstring>
 #include <limits>
 #include <string>
 
@@ -127,6 +128,30 @@ void longdouble_to_binary128(const ACE_CDR::LongDouble& value, char* bytes);
 
 OpenDDS_Dcps_Export
 void binary128_to_longdouble(const char* bytes, ACE_CDR::LongDouble& value);
+
+/// A float128 as binary128 in host byte order, keeping precision ACE_CDR::LongDouble may lack
+struct Binary128 {
+  char bytes[float128_cdr_size];
+};
+
+inline Binary128 to_binary128(const ACE_CDR::LongDouble& value)
+{
+  Binary128 result;
+  longdouble_to_binary128(value, result.bytes);
+  return result;
+}
+
+inline ACE_CDR::LongDouble to_longdouble(const Binary128& value)
+{
+  ACE_CDR::LongDouble result = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+  binary128_to_longdouble(value.bytes, result);
+  return result;
+}
+
+inline bool operator==(const Binary128& a, const Binary128& b)
+{
+  return std::memcmp(a.bytes, b.bytes, float128_cdr_size) == 0;
+}
 
 /**
  * Represents the serialization rules. Used to construct a
@@ -505,6 +530,8 @@ public:
   friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, ACE_CDR::LongDouble x);
   friend OpenDDS_Dcps_Export
+  bool operator<<(Serializer& s, const Binary128& x);
+  friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, const ACE_CDR::Char* x);
   friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, const ACE_CDR::WChar* x);
@@ -579,6 +606,8 @@ public:
   bool operator>>(Serializer& s, ACE_CDR::Double& x);
   friend OpenDDS_Dcps_Export
   bool operator>>(Serializer& s, ACE_CDR::LongDouble& x);
+  friend OpenDDS_Dcps_Export
+  bool operator>>(Serializer& s, Binary128& x);
   friend OpenDDS_Dcps_Export
   bool operator>>(Serializer& s, ACE_CDR::Char*& x);
   friend OpenDDS_Dcps_Export
@@ -1052,6 +1081,10 @@ bool primitive_serialized_size(
 OpenDDS_Dcps_Export
 bool primitive_serialized_size(
   const Encoding& encoding, size_t& size, const ACE_CDR::LongDouble& value,
+  size_t count = 1);
+OpenDDS_Dcps_Export
+bool primitive_serialized_size(
+  const Encoding& encoding, size_t& size, const Binary128& value,
   size_t count = 1);
 
 // predefined type method disambiguators.

@@ -320,15 +320,7 @@ int hex_nibble(char c)
   return -1;
 }
 
-void float128_little_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
-{
-  DCPS::longdouble_to_binary128(value, bytes);
-#ifdef ACE_BIG_ENDIAN
-  std::reverse(bytes, bytes + 16);
-#endif
-}
-
-bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
+bool parse_hex_float128(const char* text, DCPS::Binary128& value)
 {
   if (!text) {
     return false;
@@ -340,39 +332,30 @@ bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
     return false;
   }
 
-  char bytes[16];
   for (size_t i = 0; i != 16; ++i) {
     const int high = hex_nibble(text[i * 2]);
     const int low = hex_nibble(text[i * 2 + 1]);
     if (high < 0 || low < 0) {
       return false;
     }
-    bytes[i] = static_cast<char>((high << 4) | low);
+    value.bytes[i] = static_cast<char>((high << 4) | low);
   }
 #ifdef ACE_BIG_ENDIAN
-  std::reverse(bytes, bytes + 16);
-#endif
-  DCPS::binary128_to_longdouble(bytes, value);
-#ifdef OPENDDS_X87_LONG_DOUBLE
-  char round_trip[16];
-  DCPS::longdouble_to_binary128(value, round_trip);
-  if (std::memcmp(bytes, round_trip, 16) && DCPS::log_level >= DCPS::LogLevel::Warning) {
-    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: dynamic_data_json: float128 %C was rounded to fit long double\n",
-      text));
-  }
+  std::reverse(value.bytes, value.bytes + 16);
 #endif
   return true;
 }
 
-std::string float128_to_hex(const ACE_CDR::LongDouble& value)
+std::string float128_to_hex(DCPS::Binary128 value)
 {
   static const char hex[] = "0123456789abcdef";
-  char bytes[16];
-  float128_little_endian_bytes(value, bytes);
+#ifdef ACE_BIG_ENDIAN
+  std::reverse(value.bytes, value.bytes + 16);
+#endif
   std::string output("0x");
   output.reserve(34);
   for (size_t i = 0; i != 16; ++i) {
-    const unsigned char byte = static_cast<unsigned char>(bytes[i]);
+    const unsigned char byte = static_cast<unsigned char>(value.bytes[i]);
     output += hex[byte >> 4];
     output += hex[byte & 0x0f];
   }
@@ -381,31 +364,21 @@ std::string float128_to_hex(const ACE_CDR::LongDouble& value)
 
 bool set_float128_from_json(DDS::DynamicData_ptr data, DDS::MemberId id, const JsonValue& value)
 {
-  ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-  if (value.IsString()) {
-    if (!parse_hex_float128(value.GetString(), ld)) {
-      double numeric = 0;
-      if (!json_to_double(value, numeric)) {
-        return false;
-      }
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-      ld = static_cast<ACE_CDR::LongDouble>(numeric);
-#else
-      ld.assign(numeric);
-#endif
-    }
-  } else {
+  DCPS::Binary128 binary;
+  if (!value.IsString() || !parse_hex_float128(value.GetString(), binary)) {
     double numeric = 0;
     if (!json_to_double(value, numeric)) {
       return false;
     }
+    ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
 #if ACE_SIZEOF_LONG_DOUBLE == 16
     ld = static_cast<ACE_CDR::LongDouble>(numeric);
 #else
     ld.assign(numeric);
 #endif
+    binary = DCPS::to_binary128(ld);
   }
-  return data->set_float128_value(id, ld) == DDS::RETCODE_OK;
+  return set_float128_binary(data, id, binary) == DDS::RETCODE_OK;
 }
 
 DDS::ReturnCode_t set_bitmask_value(
@@ -1196,8 +1169,8 @@ bool write_scalar_value(
     return true;
   }
   case TK_FLOAT128: {
-    ACE_CDR::LongDouble v = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-    if (data->get_float128_value(v, id) != DDS::RETCODE_OK) {
+    DCPS::Binary128 v;
+    if (get_float128_binary(data, v, id) != DDS::RETCODE_OK) {
       return false;
     }
     const std::string hex = float128_to_hex(v);
