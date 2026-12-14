@@ -121,6 +121,23 @@ TEST(dds_DCPS_WildcardPattern, bracket_elements)
   EXPECT_TRUE(fnmatch_like("b", "[[.a.]-c]"));
   EXPECT_TRUE(fnmatch_like("a", "[[=a=]]"));
   EXPECT_FALSE(fnmatch_like("a", "[[.ab.]]"));
+  // An equivalence class can't start a range, and a range ends at a '[' that
+  // doesn't start a collating symbol
+  EXPECT_TRUE(fnmatch_like("-", "[[=a=]-c]"));
+  EXPECT_FALSE(fnmatch_like("b", "[[=a=]-c]"));
+  EXPECT_TRUE(fnmatch_like(":]", "[a-[:digit:]]"));
+  EXPECT_TRUE(fnmatch_like("c]", "[a-[=c=]]"));
+  EXPECT_TRUE(fnmatch_like("b", "[a-[.c.]]"));
+}
+
+TEST(dds_DCPS_WildcardPattern, many_unclosed_brackets)
+{
+  // Each '[' is a plain character, found without scanning the rest of the
+  // pattern again
+  const std::string brackets(200000, '[');
+  EXPECT_TRUE(fnmatch_like(brackets.c_str(), brackets.c_str()));
+  EXPECT_FALSE(fnmatch_like(brackets.c_str(), (brackets + "\\]").c_str()));
+  EXPECT_TRUE(fnmatch_like((brackets + "]").c_str(), (brackets + "\\]").c_str()));
 }
 
 TEST(dds_DCPS_WildcardPattern, high_characters)
@@ -231,7 +248,7 @@ TEST(dds_DCPS_WildcardPattern, glibc_fnmatch)
     "[[:alnum:]]", "[[:alpha:]]", "[[:blank:]]", "[[:cntrl:]]", "[[:digit:]]", "[[:graph:]]",
     "[[:lower:]]", "[[:print:]]", "[[:punct:]]", "[[:space:]]", "[[:upper:]]", "[[:xdigit:]]",
     "[![:alpha:]]", "[[:bogus:]]", "[a-\x7f]", "[\x01-\xff]", "[\x80-\xff]", "[!\x80-\xff]",
-    "[[.a.]-[.c.]]", "[[=a=]]", "[[.ab.]]"
+    "[[.a.]-[.c.]]", "[[=a=]]", "[[.ab.]]", "[[=a=]-c]", "[a-[.c.]]", "[[:z:]]"
   };
   for (size_t i = 0; i < sizeof elements / sizeof elements[0]; ++i) {
     const WildcardPattern pattern(elements[i]);
