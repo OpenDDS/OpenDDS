@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5380
 
 .. news-start-section: Fixes
 - The ``==`` operator that ``opendds_idl`` generates for unions now returns true when both unions have the same discriminator and that discriminator selects no member.
