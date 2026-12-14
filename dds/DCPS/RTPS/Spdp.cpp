@@ -56,6 +56,11 @@ namespace {
   const Encoding encoding_plain_big(Encoding::KIND_XCDR1, ENDIAN_BIG);
   const Encoding encoding_plain_native(Encoding::KIND_XCDR1);
 
+  LeaseQueue::Entry& participant_lease(DiscoveredParticipant& participant)
+  {
+    return participant.lease_;
+  }
+
   bool disposed(const ParameterList& inlineQos)
   {
     for (CORBA::ULong i = 0; i < inlineQos.length(); ++i) {
@@ -4074,30 +4079,8 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
 {
   ACE_GUARD (ACE_Thread_Mutex, g, lock_);
 
-  // Most entries that come due belong to participants that renewed their
-  // lease after the entry was queued; those are queued again.  That is cheap,
-  // so handle up to max_lease_entries_per_pass entries per call, but remove at
-  // most one participant to keep the thread responsive.
-  static const size_t max_lease_entries_per_pass = 256;
-  for (size_t i = 0; i < max_lease_entries_per_pass; ++i) {
-    const LeaseQueue::iterator pos = lease_expirations_.due(now);
-    if (pos == lease_expirations_.end()) {
-      break;
-    }
-
-    DiscoveredParticipantIter part = participants_.find(pos->second);
-    if (part == participants_.end() || !lease_expirations_.is_current(part->second.lease_, pos)) {
-      // Not the participant's current entry; drop it.
-      lease_expirations_.erase(pos);
-      continue;
-    }
-
-    // If the lease expired, this removes the entry, so
-    // purge_discovered_participant will not modify lease_expirations_.
-    if (lease_expirations_.requeue_if_renewed(part->second.lease_, part->first, now)) {
-      continue;
-    }
-
+  DiscoveredParticipantIter part = lease_expirations_.process_expirations(participants_, participant_lease, now);
+  if (part != participants_.end()) {
     if (DCPS::DCPS_debug_level) {
       ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Spdp::process_lease_expirations: "
                  "participant %C exceeded lease duration, removing\n",
@@ -4118,7 +4101,6 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
 #endif
     purge_discovered_participant(part);
     participants_.erase(part);
-    break;
   }
 
   if (!lease_expirations_.empty()) {

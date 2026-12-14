@@ -28,9 +28,8 @@ namespace RTPS {
  * Expirations are tracked lazily.  Each participant has at most one queued
  * entry, queued at a time no later than its actual expiration.  Renewing a
  * lease normally only updates the participant's Entry and leaves the queued
- * entry where it is.  When a queued entry comes due, the owner calls
- * requeue_if_renewed(): a renewed lease is queued again, otherwise the
- * participant has expired.
+ * entry where it is.  When queued entries come due, process_expirations()
+ * requeues renewed leases and returns at most one expired participant.
  *
  * Queue times are rounded down to multiples of the granularity, so entries
  * for leases that expire close together come due together and are handled in
@@ -158,6 +157,41 @@ public:
    */
   bool requeue_if_renewed(Entry& entry, DCPS::GUID_t id,
                           DCPS::MonotonicTimePoint now);
+
+  /**
+   * Process up to 256 due entries, discarding stale entries and requeuing
+   * renewed leases.  Return the first expired participant, or
+   * participants.end() if none was found.  The returned participant's lease
+   * has already been removed from the queue.
+   *
+   * get_entry returns the lease stored in a participant map's mapped value.
+   * The caller is responsible for removing the expired participant and
+   * scheduling another pass if the queue is not empty.
+   */
+  template <typename Participants, typename GetEntry>
+  typename Participants::iterator process_expirations(Participants& participants,
+                                                      GetEntry get_entry,
+                                                      const DCPS::MonotonicTimePoint& now)
+  {
+    static const size_t max_lease_entries_per_pass = 256;
+    for (size_t i = 0; i < max_lease_entries_per_pass; ++i) {
+      const iterator pos = due(now);
+      if (pos == end()) {
+        break;
+      }
+
+      typename Participants::iterator part = participants.find(pos->second);
+      if (part == participants.end() || !is_current(get_entry(part->second), pos)) {
+        erase(pos);
+        continue;
+      }
+
+      if (!requeue_if_renewed(get_entry(part->second), part->first, now)) {
+        return part;
+      }
+    }
+    return participants.end();
+  }
 
   iterator end() { return map_.end(); }
   bool empty() const { return map_.empty(); }

@@ -52,6 +52,11 @@ unsigned guid_index(const GUID_t& guid)
 
 typedef std::map<GUID_t, LeaseQueue::Entry, GUID_tKeyLessThan> Participants;
 
+LeaseQueue::Entry& participant_lease(LeaseQueue::Entry& entry)
+{
+  return entry;
+}
+
 }
 
 // queue_time_for
@@ -376,6 +381,61 @@ TEST(dds_DCPS_RTPS_LeaseQueue, copy_entry)
   EXPECT_FALSE(unqueued_copy.queued());
 }
 
+TEST(dds_DCPS_RTPS_LeaseQueue, process_expirations_handles_stale_and_renewed_entries)
+{
+  LeaseQueue queue(TimeDuration::zero_value);
+  Participants participants;
+  const GUID_t missing = make_guid(1);
+  const GUID_t recreated = make_guid(2);
+  const GUID_t expired = make_guid(3);
+  const GUID_t next = make_guid(4);
+  queue.renew(participants[missing], missing, at_ms(1000), at_ms(0));
+  participants.erase(missing);
+  queue.renew(participants[recreated], recreated, at_ms(1000), at_ms(0));
+  participants[recreated] = LeaseQueue::Entry();
+  queue.renew(participants[recreated], recreated, at_ms(1000), at_ms(0));
+  queue.renew(participants[recreated], recreated, at_ms(3000), at_ms(0));
+  queue.renew(participants[expired], expired, at_ms(1000), at_ms(0));
+  queue.renew(participants[next], next, at_ms(1000), at_ms(0));
+
+  Participants::iterator part = queue.process_expirations(participants, participant_lease, at_ms(1000));
+  ASSERT_TRUE(part != participants.end());
+  EXPECT_EQ(part->first, expired);
+  EXPECT_FALSE(part->second.queued());
+  EXPECT_TRUE(participants[recreated].queued());
+  EXPECT_EQ(participants[recreated].queue_time(), at_ms(3000));
+  EXPECT_EQ(queue.size(), 2u);
+  participants.erase(part);
+
+  part = queue.process_expirations(participants, participant_lease, at_ms(1000));
+  ASSERT_TRUE(part != participants.end());
+  EXPECT_EQ(part->first, next);
+  EXPECT_FALSE(part->second.queued());
+  participants.erase(part);
+  EXPECT_TRUE(queue.process_expirations(participants, participant_lease, at_ms(1000)) == participants.end());
+}
+
+TEST(dds_DCPS_RTPS_LeaseQueue, process_expirations_limits_work_per_pass)
+{
+  LeaseQueue queue(TimeDuration::zero_value);
+  Participants participants;
+  for (unsigned i = 0; i < 256; ++i) {
+    const GUID_t id = make_guid(i);
+    queue.renew(participants[id], id, at_ms(1000), at_ms(0));
+    queue.renew(participants[id], id, at_ms(3000), at_ms(0));
+  }
+  const GUID_t expired = make_guid(256);
+  queue.renew(participants[expired], expired, at_ms(1000), at_ms(0));
+
+  EXPECT_TRUE(queue.process_expirations(participants, participant_lease, at_ms(1000)) == participants.end());
+  EXPECT_EQ(queue.size(), 257u);
+  EXPECT_EQ(queue.next_due(), at_ms(1000));
+  const Participants::iterator part = queue.process_expirations(participants, participant_lease, at_ms(1000));
+  ASSERT_TRUE(part != participants.end());
+  EXPECT_EQ(part->first, expired);
+  EXPECT_FALSE(part->second.queued());
+}
+
 // Simulation of Spdp's use of LeaseQueue.
 
 namespace {
@@ -383,8 +443,8 @@ namespace {
 /**
  * Drives a LeaseQueue the way Spdp does, on a simulated clock.
  *
- * renew() mirrors Spdp::update_lease_expiration_i and process() mirrors
- * Spdp::process_lease_expirations; keep them in sync.  The timer models
+ * renew() mirrors Spdp::update_lease_expiration_i.  process() shares queue
+ * processing with Spdp::process_lease_expirations.  The timer models
  * SporadicEvent, which only ever moves an armed event earlier.
  */
 class LeaseSimulation {
@@ -477,26 +537,10 @@ private:
   void process(const MonotonicTimePoint& now)
   {
     ++result_.wakeups;
-    static const size_t max_lease_entries_per_pass = 256;
-    for (size_t i = 0; i < max_lease_entries_per_pass; ++i) {
-      const LeaseQueue::iterator pos = queue_.due(now);
-      if (pos == queue_.end()) {
-        break;
-      }
-
-      Participants::iterator part = participants_.find(pos->second);
-      if (part == participants_.end() || !queue_.is_current(part->second, pos)) {
-        queue_.erase(pos);
-        continue;
-      }
-
-      if (queue_.requeue_if_renewed(part->second, part->first, now)) {
-        continue;
-      }
-
+    Participants::iterator part = queue_.process_expirations(participants_, participant_lease, now);
+    if (part != participants_.end()) {
       record_removal(guid_index(part->first), now);
       participants_.erase(part);
-      break;
     }
 
     if (!queue_.empty()) {
