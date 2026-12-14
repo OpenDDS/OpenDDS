@@ -4,6 +4,9 @@
 #include "Name.h"
 #include "Utility.h"
 
+#include <iterator>
+#include <set>
+#include <tuple>
 #include <unordered_map>
 
 namespace RtpsRelay {
@@ -60,10 +63,12 @@ public:
 
   static void lookup(NodePtr node, const Name& name, T& guids)
   {
+    // A wildcard can be tried many ways, so skip ones already tried
+    Visited visited;
     if (name.is_literal()) {
-      lookup_literal(std::move(node), name.begin(), name.end(), false, guids);
+      lookup_literal(std::move(node), name.begin(), name.end(), false, guids, visited);
     } else {
-      lookup_pattern(std::move(node), name.begin(), name.end(), guids);
+      lookup_pattern(std::move(node), name.begin(), name.end(), guids, visited);
     }
   }
 
@@ -71,6 +76,14 @@ private:
   using ChildrenType = std::unordered_map<Atom, NodePtr, AtomHash>;
   ChildrenType children_;
   T guids_;
+
+  using Visited = std::set<std::tuple<const TrieNode*, std::size_t, bool>>;
+
+  static bool first_visit(Visited& visited, const NodePtr& node,
+                          Name::const_iterator begin, Name::const_iterator end, bool glob_only)
+  {
+    return visited.insert(std::make_tuple(node.get(), static_cast<std::size_t>(std::distance(begin, end)), glob_only)).second;
+  }
 
   static void insert_guids(NodePtr node, T& guids)
   {
@@ -81,10 +94,18 @@ private:
                              Name::const_iterator begin,
                              Name::const_iterator end,
                              bool glob_only,
-                             T& guids)
+                             T& guids,
+                             Visited& visited)
   {
+    if (!first_visit(visited, node, begin, end, glob_only)) {
+      return;
+    }
+
     if (begin == end) {
-      insert_guids(node, guids);
+      // With glob_only, a glob child of node matched the rest of the name
+      if (!glob_only) {
+        insert_guids(node, guids);
+      }
       lookup_globs(node, guids);
       return;
     }
@@ -95,29 +116,24 @@ private:
       switch (pos.first.kind()) {
       case Atom::CHARACTER:
         if (!glob_only && pos.first == atom) {
-          lookup_literal(pos.second, std::next(begin), end, false, guids);
+          lookup_literal(pos.second, std::next(begin), end, false, guids, visited);
         }
         break;
       case Atom::CHARACTER_CLASS:
-        if (!glob_only && pos.first.characters().count(atom.character()) != 0) {
-          lookup_literal(pos.second, std::next(begin), end, false, guids);
+        if (!glob_only && pos.first.matches(atom.character())) {
+          lookup_literal(pos.second, std::next(begin), end, false, guids, visited);
         }
         break;
-      case Atom::NEGATED_CHARACTER_CLASS:
-        if (!glob_only && pos.first.characters().count(atom.character()) == 0) {
-          lookup_literal(pos.second, std::next(begin), end, false, guids);
-        }
-        break;
-      case Atom::WILDCARD:
+      case Atom::ANY_CHARACTER:
         if (!glob_only) {
-          lookup_literal(pos.second, std::next(begin), end, false, guids);
+          lookup_literal(pos.second, std::next(begin), end, false, guids, visited);
         }
         break;
-      case Atom::GLOB:
+      case Atom::ANY_SEQUENCE:
         // Glob consumes character and remains.
-        lookup_literal(node, std::next(begin), end, true, guids);
+        lookup_literal(node, std::next(begin), end, true, guids, visited);
         // Glob matches no characters.
-        lookup_literal(pos.second, begin, end, false, guids);
+        lookup_literal(pos.second, begin, end, false, guids, visited);
         break;
       }
     }
@@ -126,7 +142,7 @@ private:
   static void lookup_globs(NodePtr node, T& guids)
   {
     for (const auto& pos : node->children_) {
-      if (pos.first.kind() == Atom::GLOB) {
+      if (pos.first.kind() == Atom::ANY_SEQUENCE) {
         insert_guids(pos.second, guids);
         lookup_globs(pos.second, guids);
       }
@@ -136,8 +152,13 @@ private:
   static void lookup_pattern(NodePtr node,
                              Name::const_iterator begin,
                              Name::const_iterator end,
-                             T& guids)
+                             T& guids,
+                             Visited& visited)
   {
+    if (!first_visit(visited, node, begin, end, false)) {
+      return;
+    }
+
     if (begin == end) {
       insert_guids(node, guids);
       return;
@@ -150,40 +171,33 @@ private:
       {
         const auto pos = node->children_.find(atom);
         if (pos != node->children_.end()) {
-          lookup_pattern(pos->second, std::next(begin), end, guids);
+          lookup_pattern(pos->second, std::next(begin), end, guids, visited);
         }
       }
       break;
     case Atom::CHARACTER_CLASS:
       for (const auto& p : node->children_) {
-        if (p.first.kind() == Atom::CHARACTER && atom.characters().count(p.first.character()) != 0) {
-          lookup_pattern(p.second, std::next(begin), end, guids);
+        if (p.first.kind() == Atom::CHARACTER && atom.matches(p.first.character())) {
+          lookup_pattern(p.second, std::next(begin), end, guids, visited);
         }
       }
       break;
-    case Atom::NEGATED_CHARACTER_CLASS:
-      for (const auto& p : node->children_) {
-        if (p.first.kind() == Atom::CHARACTER && atom.characters().count(p.first.character()) == 0) {
-          lookup_pattern(p.second, std::next(begin), end, guids);
-        }
-      }
-      break;
-    case Atom::WILDCARD:
+    case Atom::ANY_CHARACTER:
       for (const auto& p : node->children_) {
         if (p.first.kind() == Atom::CHARACTER) {
-          lookup_pattern(p.second, std::next(begin), end, guids);
+          lookup_pattern(p.second, std::next(begin), end, guids, visited);
         }
       }
       break;
-    case Atom::GLOB:
+    case Atom::ANY_SEQUENCE:
       // Glob consumes character and remains.
       for (const auto& p : node->children_) {
         if (p.first.kind() == Atom::CHARACTER) {
-          lookup_pattern(p.second, begin, end, guids);
+          lookup_pattern(p.second, begin, end, guids, visited);
         }
       }
       // Glob matches no characters.
-      lookup_pattern(std::move(node), std::next(begin), end, guids);
+      lookup_pattern(std::move(node), std::next(begin), end, guids, visited);
       break;
     }
   }

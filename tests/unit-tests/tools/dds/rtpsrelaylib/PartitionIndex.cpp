@@ -2,7 +2,12 @@
 
 #include <dds/rtpsrelaylib/PartitionIndex.h>
 
+#include <dds/DCPS/DCPS_Utils.h>
+
 #include <gtest/gtest.h>
+
+#include <set>
+#include <string>
 
 using namespace RtpsRelay;
 
@@ -204,6 +209,59 @@ TEST(tools_dds_rtpsrelaylib_PartitionIndex, Identity)
 {
   Identity id;
   EXPECT_EQ(id("x"), "x");
+}
+
+
+// The relay must match partitions the way OpenDDS endpoints do
+TEST(tools_dds_rtpsrelaylib_PartitionIndex, same_as_DCPS)
+{
+  static const char* const names[] = {
+    "", "ab", "aab", "xaab", "!!", "a-", "-", "a", "c", "[s", "s", "[ab]", "b", "\\", "a\\", "\\?",
+    "*ab", "*?", "[a-]", "[c-a]", "[\\]]", "]", "[!a]*", "a[[]b", "a[b", "[s", "[[:digit:]]", "5",
+    "[^a]", "\\*", "*", "?", "a\\", "*\\", "[a-\x7f]", "\x7f"
+  };
+  const size_t count = sizeof names / sizeof names[0];
+
+  PartitionIndex<std::set<std::string>, Identity> pi;
+  for (size_t i = 0; i < count; ++i) {
+    pi.insert(names[i], names[i]);
+  }
+
+  for (size_t i = 0; i < count; ++i) {
+    const bool wildcard = OpenDDS::DCPS::is_wildcard(names[i]);
+    std::set<std::string> expected;
+    for (size_t j = 0; j < count; ++j) {
+      const bool other_wildcard = OpenDDS::DCPS::is_wildcard(names[j]);
+      if (wildcard && other_wildcard) {
+        continue;
+      }
+      if (wildcard ? OpenDDS::DCPS::wild_match(names[j], names[i]) :
+          other_wildcard ? OpenDDS::DCPS::wild_match(names[i], names[j]) :
+          std::string(names[i]) == names[j]) {
+        expected.insert(names[j]);
+      }
+    }
+    std::set<std::string> actual;
+    pi.lookup(names[i], actual);
+    EXPECT_EQ(actual, expected) << names[i];
+  }
+}
+
+
+TEST(tools_dds_rtpsrelaylib_PartitionIndex, many_globs)
+{
+  PartitionIndex<std::set<std::string>, Identity> pi;
+  const std::string many_globs = "*a*a*a*a*a*a*a*a*a*a*b";
+  const std::string many_as(1000, 'a');
+  pi.insert(many_globs, many_globs);
+  pi.insert(many_as, many_as);
+
+  std::set<std::string> actual;
+  pi.lookup(many_as, actual);
+  EXPECT_EQ(actual, std::set<std::string>{many_as});
+  actual.clear();
+  pi.lookup(many_globs, actual);
+  EXPECT_TRUE(actual.empty());
 }
 
 #endif
