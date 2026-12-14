@@ -845,8 +845,8 @@ typeobject_generator::strong_connect(AST_Type* type, const std::string& anonymou
 
       for (Fields::Iterator i = fields.begin(); i != fields.end(); ++i) {
         AST_UnionBranch* ub = ast_cast<AST_UnionBranch>(*i);
-        const MemberId id = be_global->compute_id(n, ub, auto_id, member_id);
-        consider(v, ub->field_type(), v.name + "." + OpenDDS::DCPS::to_dds_string(id));
+        be_global->compute_id(n, ub, auto_id, member_id);
+        consider(v, ub->field_type(), v.name + "." + canonical_name(ub->local_name()));
       }
 
       break;
@@ -865,8 +865,8 @@ typeobject_generator::strong_connect(AST_Type* type, const std::string& anonymou
 
       for (Fields::Iterator i = fields.begin(); i != fields.end(); ++i) {
         AST_Field* field = *i;
-        const MemberId id = be_global->compute_id(n, field, auto_id, member_id);
-        consider(v, field->field_type(), v.name + "." + OpenDDS::DCPS::to_dds_string(id));
+        be_global->compute_id(n, field, auto_id, member_id);
+        consider(v, field->field_type(), v.name + "." + canonical_name(field->local_name()));
       }
 
       break;
@@ -875,23 +875,23 @@ typeobject_generator::strong_connect(AST_Type* type, const std::string& anonymou
   case AST_ConcreteType::NT_array:
     {
       AST_Array* const n = ast_cast<AST_Array>(type);
-      v.name = anonymous_name + ".a";
-      consider(v, n->base_type(), v.name);
+      v.name = anonymous_name;
+      consider(v, n->base_type(), v.name + ".a");
       break;
     }
   case AST_ConcreteType::NT_map:
     {
       AST_Map* const n = ast_cast<AST_Map>(type);
-      v.name = anonymous_name + ".m";
-      consider(v, n->key_type(), v.name);
-      consider(v, n->value_type(), v.name);
+      v.name = anonymous_name;
+      consider(v, n->key_type(), v.name + ".k");
+      consider(v, n->value_type(), v.name + ".v");
       break;
     }
   case AST_ConcreteType::NT_sequence:
     {
       AST_Sequence* const n = ast_cast<AST_Sequence>(type);
-      v.name = anonymous_name + ".s";
-      consider(v, n->base_type(), v.name);
+      v.name = anonymous_name;
+      consider(v, n->base_type(), v.name + ".s");
       break;
     }
 
@@ -899,9 +899,7 @@ typeobject_generator::strong_connect(AST_Type* type, const std::string& anonymou
     {
       AST_Typedef* const n = ast_cast<AST_Typedef>(type);
       v.name = canonical_name(n->name());
-      // TODO: What is the member name for an anonymous type in a typedef?
-      // 7.3.4.9.2
-      consider(v, n->base_type(), v.name + ".0");
+      consider(v, n->base_type(), v.name + ".t");
       break;
     }
 
@@ -970,7 +968,7 @@ typeobject_generator::strong_connect(AST_Type* type, const std::string& anonymou
       scc.push_back(w);
     } while (wt != v.type);
 
-    // Sort types in SCC using lexicographic order of their fully qualified names.
+    // Sort types in SCC by their sorting labels (XTypes 1.3 7.3.4.9.2 4.b, 1.4 7.3.3.10.2)
     std::sort(scc.begin(), scc.end());
 
     if (scc.size() == 1) {
@@ -1438,7 +1436,8 @@ typeobject_generator::generate_array_type_identifier(AST_Type* type, bool force_
     complete_to.complete.kind = OpenDDS::XTypes::TK_ARRAY;
     complete_to.complete.array_type.collection_flag = 0;
     complete_to.complete.array_type.header.common.bound_seq = minimal_to.minimal.array_type.header.common.bound_seq;
-    complete_to.complete.array_type.header.detail.type_name = canonical_name(type->name());
+    // Anonymous, so no name
+    complete_to.complete.array_type.header.detail.type_name = "";
 
     complete_to.complete.array_type.element.common.element_flags = cef;
     complete_to.complete.array_type.element.common.type = complete_elem_ti;

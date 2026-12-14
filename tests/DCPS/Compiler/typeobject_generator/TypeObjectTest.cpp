@@ -1,9 +1,13 @@
 #include "TypeObjectTestTypeSupportImpl.h"
+#include "SccLabelsTypeSupportImpl.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <set>
 #include <map>
+#include <string>
+#include <vector>
 
 using namespace OpenDDS::DCPS;
 using namespace OpenDDS::XTypes;
@@ -899,6 +903,131 @@ TEST(TypeMapTest, Complete)
 {
   const TypeMap& complete_map = getCompleteTypeMap<A_xtag>();
   verify_complete_typemap(complete_map);
+}
+
+namespace {
+  typedef std::map<TypeIdentifier, std::string> LabelMap;
+
+  TypeIdentifier scc_key(const TypeIdentifier& ti)
+  {
+    TypeIdentifier key(ti);
+    key.sc_component_id().scc_index = 0;
+    return key;
+  }
+
+  // Sorting labels of anonymous collections (XTypes 1.3 7.3.4.9.2, 1.4 7.3.3.10.2)
+  void label_anonymous(const TypeMap& tm, const TypeIdentifier& ti, const std::string& label,
+                       LabelMap& labels)
+  {
+    const TypeMap::const_iterator pos = tm.find(ti);
+    if (ti.kind() != TI_STRONGLY_CONNECTED_COMPONENT || pos == tm.end() || labels.count(ti)) {
+      return;
+    }
+    const CompleteTypeObject& cto = pos->second.complete;
+    switch (cto.kind) {
+    case TK_SEQUENCE:
+      labels[ti] = label;
+      label_anonymous(tm, cto.sequence_type.element.common.type, label + ".s", labels);
+      break;
+    case TK_ARRAY:
+      labels[ti] = label;
+      label_anonymous(tm, cto.array_type.element.common.type, label + ".a", labels);
+      break;
+    case TK_MAP:
+      labels[ti] = label;
+      label_anonymous(tm, cto.map_type.key.common.type, label + ".k", labels);
+      label_anonymous(tm, cto.map_type.element.common.type, label + ".v", labels);
+      break;
+    default:
+      break;
+    }
+  }
+
+  // Checks that each SCC's indexes follow the lexicographic order of its members' labels.
+  void check_scc_order(const TypeMap& complete_map)
+  {
+    LabelMap labels;
+    for (TypeMap::const_iterator it = complete_map.begin(); it != complete_map.end(); ++it) {
+      const CompleteTypeObject& cto = it->second.complete;
+      if (cto.kind == TK_STRUCTURE) {
+        const std::string name = cto.struct_type.header.detail.type_name.c_str();
+        labels[it->first] = name;
+        for (ACE_CDR::ULong i = 0; i < cto.struct_type.member_seq.length(); ++i) {
+          const CompleteStructMember& m = cto.struct_type.member_seq[i];
+          label_anonymous(complete_map, m.common.member_type_id,
+                          name + "." + m.detail.name.c_str(), labels);
+        }
+      } else if (cto.kind == TK_UNION) {
+        const std::string name = cto.union_type.header.detail.type_name.c_str();
+        labels[it->first] = name;
+        for (ACE_CDR::ULong i = 0; i < cto.union_type.member_seq.length(); ++i) {
+          const CompleteUnionMember& m = cto.union_type.member_seq[i];
+          label_anonymous(complete_map, m.common.type_id, name + "." + m.detail.name.c_str(), labels);
+        }
+      } else if (cto.kind == TK_ALIAS) {
+        const std::string name = cto.alias_type.header.detail.type_name.c_str();
+        labels[it->first] = name;
+        label_anonymous(complete_map, cto.alias_type.body.common.related_type, name + ".t", labels);
+      }
+    }
+
+    typedef std::map<TypeIdentifier, std::vector<std::pair<std::string, ACE_CDR::Long> > > Sccs;
+    Sccs sccs;
+    for (TypeMap::const_iterator it = complete_map.begin(); it != complete_map.end(); ++it) {
+      if (it->first.kind() == TI_STRONGLY_CONNECTED_COMPONENT) {
+        const LabelMap::const_iterator label = labels.find(it->first);
+        ASSERT_TRUE(label != labels.end());
+        sccs[scc_key(it->first)].push_back(
+          std::make_pair(label->second, it->first.sc_component_id().scc_index));
+      }
+    }
+    EXPECT_FALSE(sccs.empty());
+    for (Sccs::iterator it = sccs.begin(); it != sccs.end(); ++it) {
+      std::sort(it->second.begin(), it->second.end());
+      for (size_t i = 0; i < it->second.size(); ++i) {
+        EXPECT_EQ(static_cast<ACE_CDR::Long>(i + 1), it->second[i].second) << it->second[i].first;
+      }
+    }
+  }
+
+  ACE_CDR::Long member_scc_index(const TypeMap& tm, const TypeIdentifier& ti, ACE_CDR::ULong member)
+  {
+    const TypeObject& to = tm.find(ti)->second;
+    const TypeIdentifier& mti = to.kind == EK_MINIMAL ?
+      to.minimal.struct_type.member_seq[member].common.member_type_id :
+      to.complete.struct_type.member_seq[member].common.member_type_id;
+    return mti.kind() == TI_STRONGLY_CONNECTED_COMPONENT ? mti.sc_component_id().scc_index : 0;
+  }
+}
+
+TEST(SccLabels, OrderFollowsLabels)
+{
+  check_scc_order(getCompleteTypeMap<A_xtag>());
+  check_scc_order(getCompleteTypeMap<SccLabels_Rev_xtag>());
+}
+
+TEST(SccLabels, MemberNamesNotIds)
+{
+  // Labels are "SccLabels::Rev", "SccLabels::Rev.alpha", "SccLabels::Rev.zeta"
+  const TypeIdentifier& min_ti = getMinimalTypeIdentifier<SccLabels_Rev_xtag>();
+  EXPECT_EQ(1, min_ti.sc_component_id().scc_index);
+  EXPECT_EQ(3, member_scc_index(getMinimalTypeMap<SccLabels_Rev_xtag>(), min_ti, 0));
+  EXPECT_EQ(2, member_scc_index(getMinimalTypeMap<SccLabels_Rev_xtag>(), min_ti, 1));
+
+  const TypeIdentifier& com_ti = getCompleteTypeIdentifier<SccLabels_Rev_xtag>();
+  EXPECT_EQ(3, member_scc_index(getCompleteTypeMap<SccLabels_Rev_xtag>(), com_ti, 0));
+  EXPECT_EQ(2, member_scc_index(getCompleteTypeMap<SccLabels_Rev_xtag>(), com_ti, 1));
+}
+
+TEST(SccLabels, AnonymousArrayHasNoName)
+{
+  const TypeMap& tm = getCompleteTypeMap<SccLabels_Arr_xtag>();
+  const TypeIdentifier& ti = getCompleteTypeIdentifier<SccLabels_Arr_xtag>();
+  const TypeIdentifier& array_ti = tm.find(ti)->second.complete.struct_type.member_seq[0].common.member_type_id;
+  const TypeMap::const_iterator array_pos = tm.find(array_ti);
+  ASSERT_TRUE(array_pos != tm.end());
+  ASSERT_EQ(TK_ARRAY, array_pos->second.complete.kind);
+  EXPECT_EQ("", array_pos->second.complete.array_type.header.detail.type_name);
 }
 
 int main(int argc, char* argv[])
