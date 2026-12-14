@@ -129,7 +129,8 @@ void longdouble_to_binary128(const ACE_CDR::LongDouble& value, char* bytes);
 OpenDDS_Dcps_Export
 void binary128_to_longdouble(const char* bytes, ACE_CDR::LongDouble& value);
 
-/// A float128 as binary128 in host byte order, keeping precision ACE_CDR::LongDouble may lack
+/// The CDR bytes of a float128 in host byte order (binary128, except with IBM double-double),
+/// which keep precision ACE_CDR::LongDouble may lack
 struct Binary128 {
   char bytes[float128_cdr_size];
 };

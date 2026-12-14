@@ -215,6 +215,44 @@ TEST(dds_DCPS_XTypes_DynamicDataJson, Float128FullPrecision)
   EXPECT_FALSE(OpenDDS::XTypes::dynamic_data_equal(data, other));
 }
 
+#ifndef OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+TEST(dds_DCPS_XTypes_DynamicDataJson, Float128Compare)
+{
+  struct Case {
+    const char* a;
+    const char* b;
+    int expected;
+  };
+  const Case cases[] = {
+    // 1 + 2^-104 > 1 + 2^-112, both of which round to 1 in x87 long double
+    {"0x0001000000000000000000000000ff3f", "0x0100000000000000000000000000ff3f", 1},
+    // +0 == -0
+    {"0x00000000000000000000000000000000", "0x00000000000000000000000000000080", 0},
+    // -1 < 1, -2 < -1
+    {"0x0000000000000000000000000000ffbf", "0x0000000000000000000000000000ff3f", -1},
+    {"0x000000000000000000000000000000c0", "0x0000000000000000000000000000ffbf", -1},
+    // 2 < NaN, and NaN equals itself
+    {"0x00000000000000000000000000000040", "0x0000000000000000000000000080ff7f", -1},
+    {"0x0000000000000000000000000080ff7f", "0x0000000000000000000000000080ff7f", 0},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    SCOPED_TRACE(i);
+    DDS::DynamicData_var a = create_data("XmlTypeProviderTest::Float128Sample");
+    DDS::DynamicData_var b = create_data("XmlTypeProviderTest::Float128Sample");
+    ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(a,
+      (std::string("{\"x1\":\"") + cases[i].a + "\"}").c_str()));
+    ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::dynamic_data_from_json(b,
+      (std::string("{\"x1\":\"") + cases[i].b + "\"}").c_str()));
+    const DDS::MemberId id = a->get_member_id_by_name("x1");
+    int result = 2;
+    ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::compare_members(result, a, b, id));
+    EXPECT_EQ(cases[i].expected, result);
+    ASSERT_EQ(DDS::RETCODE_OK, OpenDDS::XTypes::compare_members(result, b, a, id));
+    EXPECT_EQ(-cases[i].expected, result);
+  }
+}
+#endif
+
 TEST(dds_DCPS_XTypes_DynamicDataJson, Float128SequenceFullPrecision)
 {
   DDS::DynamicData_var data = create_data("XmlTypeProviderTest::Float128SeqSample");
