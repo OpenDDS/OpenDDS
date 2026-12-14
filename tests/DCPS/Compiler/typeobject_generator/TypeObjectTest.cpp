@@ -992,7 +992,12 @@ namespace {
 
   ACE_CDR::Long member_scc_index(const TypeMap& tm, const TypeIdentifier& ti, ACE_CDR::ULong member)
   {
-    const TypeObject& to = tm.find(ti)->second;
+    const TypeMap::const_iterator pos = tm.find(ti);
+    if (pos == tm.end()) {
+      ADD_FAILURE() << "type not found";
+      return -1;
+    }
+    const TypeObject& to = pos->second;
     const TypeIdentifier& mti = to.kind == EK_MINIMAL ?
       to.minimal.struct_type.member_seq[member].common.member_type_id :
       to.complete.struct_type.member_seq[member].common.member_type_id;
@@ -1015,6 +1020,7 @@ TEST(SccLabels, MemberNamesNotIds)
   EXPECT_EQ(2, member_scc_index(getMinimalTypeMap<SccLabels_Rev_xtag>(), min_ti, 1));
 
   const TypeIdentifier& com_ti = getCompleteTypeIdentifier<SccLabels_Rev_xtag>();
+  EXPECT_EQ(1, com_ti.sc_component_id().scc_index);
   EXPECT_EQ(3, member_scc_index(getCompleteTypeMap<SccLabels_Rev_xtag>(), com_ti, 0));
   EXPECT_EQ(2, member_scc_index(getCompleteTypeMap<SccLabels_Rev_xtag>(), com_ti, 1));
 }
@@ -1023,7 +1029,9 @@ TEST(SccLabels, AnonymousArrayHasNoName)
 {
   const TypeMap& tm = getCompleteTypeMap<SccLabels_Arr_xtag>();
   const TypeIdentifier& ti = getCompleteTypeIdentifier<SccLabels_Arr_xtag>();
-  const TypeIdentifier& array_ti = tm.find(ti)->second.complete.struct_type.member_seq[0].common.member_type_id;
+  const TypeMap::const_iterator pos = tm.find(ti);
+  ASSERT_TRUE(pos != tm.end());
+  const TypeIdentifier& array_ti = pos->second.complete.struct_type.member_seq[0].common.member_type_id;
   const TypeMap::const_iterator array_pos = tm.find(array_ti);
   ASSERT_TRUE(array_pos != tm.end());
   ASSERT_EQ(TK_ARRAY, array_pos->second.complete.kind);

@@ -573,7 +573,10 @@ std::string get_type_name(const OpenDDS::XTypes::CompleteTypeObject& cto)
       return detail.has_value() ? detail->type_name : "anonymous sequence";
     }
   case OpenDDS::XTypes::TK_ARRAY:
-    return cto.array_type.header.detail.type_name;
+    {
+      const std::string name = cto.array_type.header.detail.type_name;
+      return name.empty() ? "anonymous array" : name;
+    }
   case OpenDDS::XTypes::TK_MAP:
     {
       const OPENDDS_OPTIONAL_NS::optional<OpenDDS::XTypes::CompleteTypeDetail>& detail =
