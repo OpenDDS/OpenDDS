@@ -83,6 +83,39 @@ TEST(UnionDefault, implicit_default_from_other_member)
   EXPECT_TRUE(n._d() == 0);
 }
 
+TEST(UnionDefault, implicit_default_equality)
+{
+  Unions::N a;
+  a._default();
+  a._d(5);
+  EXPECT_TRUE(a == a);
+  Unions::N b;
+  b._default();
+  b._d(5);
+  EXPECT_TRUE(a == b);
+  EXPECT_FALSE(a != b);
+  b._d(6);
+  EXPECT_FALSE(a == b);
+  b.val("abc");
+  EXPECT_FALSE(a == b);
+  a.val("abd");
+  EXPECT_FALSE(a == b);
+  a.val("abc");
+  EXPECT_TRUE(a == b);
+}
+
+TEST(UnionDefault, boolean_implicit_default_equality)
+{
+  Unions::BN a;
+  a._default();
+  EXPECT_TRUE(a == a);
+  Unions::BN b;
+  b._default();
+  EXPECT_TRUE(a == b);
+  b.val("abc");
+  EXPECT_FALSE(a == b);
+}
+
 template <typename Union, typename Disc>
 void check_implicit_default_read(Disc disc)
 {

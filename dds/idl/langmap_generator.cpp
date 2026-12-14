@@ -607,7 +607,7 @@ struct GeneratorBase {
       "  if (this->_discriminator != rhs._discriminator) return false;\n";
     if (generateSwitchForUnion(u, "this->_discriminator", generateEqual, branches, discriminator, "", "", "", false, false)) {
       be_global->impl_ <<
-        "  return false;\n";
+        "  return true;\n";
     }
     be_global->impl_ <<
       "}\n\n"
@@ -1769,7 +1769,7 @@ struct Cxx11Generator : GeneratorBase {
         "  if (this->_disc != rhs._disc) return false;\n";
       if (generateSwitchForUnion(u, "this->_disc", generateEqualCxx11, branches, discriminator, "", "", "", false, false)) {
         be_global->impl_ <<
-          "  return false;\n";
+          "  return true;\n";
       }
       be_global->impl_ <<
         "}\n\n";
