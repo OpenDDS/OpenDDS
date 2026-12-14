@@ -13,7 +13,6 @@
 #include "FilterExpressionGrammar.h"
 #include "AstNodeWrapper.h"
 #include "SafetyProfileStreams.h"
-#include "DCPS_Utils.h"
 #include "TypeSupportImpl.h"
 #include "GuidConverter.h"
 #include "EncapsulationHeader.h"
@@ -109,9 +108,10 @@ FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
 
 FilterEvaluator::FilterEvaluator(const AstNodeWrapper& yardNode)
   : extended_grammar_(false)
-  , filter_root_(walkAst(yardNode))
+  , filter_root_(0)
   , number_parameters_(0)
 {
+  filter_root_ = walkAst(yardNode);
 }
 
 class FilterEvaluator::EvalNode {
@@ -317,15 +317,20 @@ namespace {
     OPENDDS_STRING value_;
   };
 
-  // Character classes in LIKE patterns are an OpenDDS extension
+  // The ']' closing a LIKE character class (an OpenDDS extension) that starts at p, if any
+  const char* char_class_end(const char* p)
+  {
+    const char* q = p + 1;
+    if (*q == '!') {
+      ++q;
+    }
+    return *q ? std::strchr(q + 1, ']') : 0;
+  }
+
   bool like_has_char_class(const char* p)
   {
     for (p = std::strchr(p, '['); p; p = std::strchr(p + 1, '[')) {
-      const char* q = p + 1;
-      if (*q == '!') {
-        ++q;
-      }
-      if (*q && std::strchr(q + 1, ']')) {
+      if (char_class_end(p)) {
         return true;
       }
     }
@@ -958,21 +963,26 @@ Value::like(const Value& v, bool char_classes) const
   if (type_ != VAL_STRING || v.type_ != VAL_STRING) {
     throw std::runtime_error("'like' operator called on non-string arguments.");
   }
-  OPENDDS_STRING pattern(v.s_);
-  // escape ?, * and \ in the pattern string so they are plain characters
-  for (size_t i = pattern.find_first_of("?*\\"); i < pattern.length();
-      i = pattern.find_first_of("?*\\", i + 1)) {
-    pattern.insert(i++, 1, '\\');
+  // Translate to ACE::wild_match: % and _ become * and ?, its other special
+  // characters are escaped, and a character class is copied as is
+  OPENDDS_STRING pattern;
+  for (const char* p = v.s_; *p; ++p) {
+    const char* const class_end = char_classes && *p == '[' ? char_class_end(p) : 0;
+    if (class_end) {
+      pattern.append(p, class_end + 1);
+      p = class_end;
+    } else if (*p == '%') {
+      pattern += '*';
+    } else if (*p == '_') {
+      pattern += '?';
+    } else {
+      if (std::strchr("?*\\[", *p)) {
+        pattern += '\\';
+      }
+      pattern += *p;
+    }
   }
-  // translate _ and % wildcards into those used by ACE::wild_match() (?, *)
-  for (size_t i = pattern.find_first_of("_%"); i < pattern.length();
-      i = pattern.find_first_of("_%", i + 1)) {
-    pattern[i] = (pattern[i] == '_') ? '?' : '*';
-  }
-  if (char_classes) {
-    return wild_match(s_, pattern.c_str());
-  }
-  return ACE::wild_match(s_, pattern.c_str(), true, false);
+  return ACE::wild_match(s_, pattern.c_str(), true, char_classes);
 }
 
 namespace {

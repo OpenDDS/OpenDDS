@@ -119,12 +119,12 @@ OpenDDS extends the filter expression grammar with:
 
 * Comparisons between two parameter placeholders.
 
-* Character classes in ``like`` patterns: ``[abc]`` matches one of ``a``, ``b`` or ``c``, and ``[!abc]`` matches any other character.
-  A ``[`` with no closing ``]`` is a plain character.
+* Character classes in ``like`` patterns: ``[abc]`` matches one of ``a``, ``b`` or ``c``, ``[a-c]`` matches one character in that range, and ``[!abc]`` matches any other character.
+  ``%`` and ``_`` are plain characters inside a class, and a ``[`` with no closing ``]`` is a plain character.
 
 A content-filtered topic whose filter expression uses one of these has the filter class name ``OPENDDSSQL`` instead of ``DDSSQL``.
 Data writers from other DDS implementations don't apply an ``OPENDDSSQL`` filter, so the OpenDDS data reader does all of the filtering.
-A character class in an expression parameter isn't known when the content-filtered topic is created, so its filter class name stays ``DDSSQL`` and other implementations' data writers treat the ``[`` as a plain character.
+A character class in an expression parameter, or in a field used as the pattern, isn't known when the content-filtered topic is created, so its filter class name stays ``DDSSQL`` and other implementations' data writers treat the ``[`` as a plain character.
 OpenDDS logs a warning when such a parameter is set, unless :cfg:prop:`DCPSWarnLikeCharacterClasses` is ``0``.
 
 When an OpenDDS data writer applies a ``DDSSQL`` filter for another implementation's data reader, ``like`` patterns have no character classes, as the specification requires.

@@ -139,6 +139,7 @@ bool testEval() {
                                          "name LIKE 'A_am'",
                                          "name LIKE '[A]%'",
                                          "name LIKE '[!x]dam'",
+                                         "name LIKE '[A-C]d%'",
                                          "durability.kind = 'PERSISTENT_DURABILITY_QOS'",
                                          "durability_service.history_depth > %0",
                                          "durability_service.service_cleanup_delay.sec = 0 AND durability_service.service_cleanup_delay.nanosec >= 10",
@@ -190,6 +191,13 @@ bool testLikeCharClasses()
   ok &= param.like_param_has_char_class(params);
   params[0] = "A%";
   ok &= !param.like_param_has_char_class(params);
+
+  // % and _ are plain inside a class
+  using OpenDDS::DCPS::Value;
+  ok &= Value("_x").like(Value("[_%]x"), true);
+  ok &= !Value("ax").like(Value("[_%]x"), true);
+  ok &= Value("_x").like(Value("_x"), false);
+  ok &= Value("[x").like(Value("[x"), true);
   if (!ok) {
     std::cout << "testLikeCharClasses failed" << std::endl;
   }

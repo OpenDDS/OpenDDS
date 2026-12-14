@@ -46,6 +46,7 @@
 
 #include <ace/Reactor.h>
 
+#include <cstring>
 #include <stdexcept>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
