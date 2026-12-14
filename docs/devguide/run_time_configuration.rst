@@ -649,11 +649,6 @@ For example:
     Controls the filter expression evaluation policy for :ref:`content filtered topics <content_subscription_profile--content-filtered-topic>`.
     When the value is ``1`` the publisher may drop any samples, before handing them off to the transport when these samples would have been ignored by all subscribers.
 
-  .. prop:: DCPSWarnLikeCharacterClasses=<boolean>
-    :default: ``1``
-
-    When the value is ``1``, setting an expression parameter that is used as a ``like`` pattern and has a :ref:`character class <content_subscription_profile--filter-expression-extensions>` logs a warning, since data writers from other DDS implementations won't apply the character class.
-
   .. prop:: DCPSSecurity=<boolean>
     :default: ``0``
 
@@ -724,6 +719,11 @@ For example:
     When :prop:`DCPSTypeObjectEncoding` isn't ``Normal``, hashes of the incorrect encoding are also accepted.
     Setting this to ``0`` skips these hash checks, which might be needed for peers that compute ``TypeIdentifier``\s differently.
     Incomplete strongly connected components are still dropped.
+
+  .. prop:: DCPSWarnLikeCharacterClasses=<boolean>
+    :default: ``1``
+
+    When the value is ``1``, setting an expression parameter that is used as a ``like`` pattern and has a :ref:`character class <content_subscription_profile--filter-expression-extensions>` logs a warning, since data writers from other DDS implementations treat the ``[`` as a plain character.
 
   .. prop:: ORBLogFile=<path>
     :default: Output to standard error stream on most platforms

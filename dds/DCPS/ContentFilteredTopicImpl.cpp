@@ -97,11 +97,11 @@ ContentFilteredTopicImpl::set_expression_parameters(const DDS::StringSeq& p)
 
   expression_parameters_ = p;
 
-  if (filter_eval_.like_param_has_char_class(p) && log_level >= LogLevel::Warning &&
-      TheServiceParticipant->warn_like_character_classes()) {
+  if (!filter_eval_.usesExtendedGrammar() && filter_eval_.like_param_has_char_class(p) &&
+      log_level >= LogLevel::Warning && TheServiceParticipant->warn_like_character_classes()) {
     ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ContentFilteredTopicImpl::set_expression_parameters: "
-               "%C uses a LIKE character class, an OpenDDS extension other vendors' writers won't apply\n",
-               topic_name_.c_str()));
+               "%C uses a LIKE character class, an OpenDDS extension that other vendors' writers "
+               "treat as plain characters\n", topic_name_.c_str()));
   }
 
   Readers readers_still_alive;

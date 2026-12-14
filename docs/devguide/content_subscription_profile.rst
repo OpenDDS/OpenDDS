@@ -125,7 +125,7 @@ OpenDDS extends the filter expression grammar with:
 A content-filtered topic whose filter expression uses one of these has the filter class name ``OPENDDSSQL`` instead of ``DDSSQL``.
 Data writers from other DDS implementations don't apply an ``OPENDDSSQL`` filter, so the OpenDDS data reader does all of the filtering.
 A character class in an expression parameter, or in a field used as the pattern, isn't known when the content-filtered topic is created, so its filter class name stays ``DDSSQL`` and other implementations' data writers treat the ``[`` as a plain character.
-OpenDDS logs a warning when such a parameter is set, unless :cfg:prop:`DCPSWarnLikeCharacterClasses` is ``0``.
+OpenDDS logs a warning when such a parameter is set and the filter class name is ``DDSSQL``, unless :cfg:prop:`DCPSWarnLikeCharacterClasses` is ``0``.
 
 When an OpenDDS data writer applies a ``DDSSQL`` filter for another implementation's data reader, ``like`` patterns have no character classes, as the specification requires.
 
