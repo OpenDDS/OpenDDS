@@ -5,6 +5,8 @@
 #include <dds/DCPS/security/AccessControl/Permissions.h>
 #include <dds/DCPS/debug.h>
 
+#include "util.h"
+
 #include <ace/OS_NS_unistd.h>
 
 #include <gtest/gtest.h>
@@ -104,18 +106,6 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load)
 }
 
 namespace {
-  std::string file_url(const std::string& path)
-  {
-    std::string url = "file://";
-    if (path.empty() || path[0] != '/') {
-      url += '/';
-    }
-    for (size_t i = 0; i < path.size(); ++i) {
-      url += path[i] == '\\' ? '/' : path[i];
-    }
-    return url;
-  }
-
   std::string permissions_xml(const std::string& doctype, const std::string& subject)
   {
     return
@@ -146,7 +136,7 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_rejects_exter
   Permissions p;
   OpenDDS::Security::SSL::SignedDocument sd;
   sd.content(permissions_xml(
-    "<!DOCTYPE dds [<!ENTITY subject SYSTEM \"" + file_url(path) + "\">]>", "&subject;"));
+    "<!DOCTYPE dds [<!ENTITY subject SYSTEM \"" + test::file_url(path) + "\">]>", "&subject;"));
   const int result = p.load(sd);
   ACE_OS::unlink(path.c_str());
 

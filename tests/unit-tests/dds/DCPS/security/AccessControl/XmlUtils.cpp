@@ -5,6 +5,8 @@
 #include <dds/DCPS/security/AccessControl/XmlUtils.h>
 #include <dds/DCPS/debug.h>
 
+#include "util.h"
+
 #include <ace/OS_NS_unistd.h>
 
 #include <gtest/gtest.h>
@@ -37,20 +39,6 @@ TEST(dds_DCPS_security_AccessControl_XmlUtils, get_parser)
   EXPECT_TRUE(p);
 }
 
-namespace {
-  std::string file_url(const std::string& path)
-  {
-    std::string url = "file://";
-    if (path.empty() || path[0] != '/') {
-      url += '/';
-    }
-    for (size_t i = 0; i < path.size(); ++i) {
-      url += path[i] == '\\' ? '/' : path[i];
-    }
-    return url;
-  }
-}
-
 TEST(dds_DCPS_security_AccessControl_XmlUtils, get_parser_rejects_doctype)
 {
   ParserPtr p;
@@ -66,7 +54,7 @@ TEST(dds_DCPS_security_AccessControl_XmlUtils, get_parser_rejects_doctype)
     ASSERT_TRUE(file.good());
   }
   const bool external_dtd = get_parser(p, "external dtd",
-    "<!DOCTYPE root SYSTEM \"" + file_url(path) + "\"><root>&greeting;</root>");
+    "<!DOCTYPE root SYSTEM \"" + test::file_url(path) + "\"><root>&greeting;</root>");
   ACE_OS::unlink(path.c_str());
   EXPECT_FALSE(external_dtd);
   EXPECT_FALSE(p);
