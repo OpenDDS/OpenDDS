@@ -26,4 +26,5 @@ runs:
       uses: lukka/run-vcpkg@v11
       with:
         vcpkgGitCommitId: '${{ env.VCPKG_GIT_COMMIT }}'
+        vcpkgJsonGlob: vcpkg.json
         runVcpkgInstall: true
