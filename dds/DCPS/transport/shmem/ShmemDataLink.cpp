@@ -39,8 +39,24 @@ ShmemDataLink::ShmemDataLink(const RcHandle<ShmemTransport>& transport)
   , send_strategy_(make_rch<ShmemSendStrategy>(this))
   , recv_strategy_(make_rch<ShmemReceiveStrategy>(this))
   , peer_alloc_(0)
+  , peer_released_(false)
   , event_dispatcher_(transport->event_dispatcher())
 {
+}
+
+ShmemDataLink::~ShmemDataLink()
+{
+  // The peer pool stays mapped for this link's lifetime (see stop_i).
+  if (peer_alloc_) {
+    // Calling release() has to be done with argument 1 (close),
+    // because with 1 ACE_Malloc_T will call release on the underlying
+    // shared memory pool
+    if (peer_alloc_->release(1 /*close*/) == -1) {
+      VDBG_LVL((LM_ERROR,
+                "(%P|%t) ShmemDataLink::~ShmemDataLink Release shared memory failed\n"), 1);
+    }
+    delete peer_alloc_;
+  }
 }
 
 bool
@@ -226,23 +242,15 @@ ShmemDataLink::stop_i()
   {
     ACE_GUARD(ACE_Thread_Mutex, g, assoc_resends_mutex_);
     assoc_resends_.clear();
-    assoc_resends_event_->disable();
-  }
-
-  {
-    ACE_GUARD(ACE_Thread_Mutex, g, peer_alloc_mutex_);
-    if (peer_alloc_) {
-      // Calling release() has to be done with argument 1 (close),
-      // because with 1 ACE_Malloc_T will call release on the underlying
-      // shared memory pool
-      if (peer_alloc_->release(1 /*close*/) == -1) {
-        VDBG_LVL((LM_ERROR,
-                  "(%P|%t) ShmemDataLink::stop_i Release shared memory failed\n"), 1);
-      }
-      delete peer_alloc_;
-      peer_alloc_ = 0;
+    if (assoc_resends_event_) {
+      assoc_resends_event_->disable();
     }
   }
+
+  // The pool is unmapped in the destructor instead, since the ReadTask may
+  // still be reading it through its own reference to this link.
+  ACE_GUARD(ACE_Thread_Mutex, g, peer_alloc_mutex_);
+  peer_released_ = true;
 }
 
 RcHandle<ShmemTransport>
@@ -255,7 +263,7 @@ ShmemAllocator*
 ShmemDataLink::peer_allocator()
 {
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, peer_alloc_mutex_, 0);
-  return peer_alloc_;
+  return peer_released_ ? 0 : peer_alloc_;
 }
 
 ShmemAllocator*

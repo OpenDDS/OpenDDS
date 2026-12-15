@@ -20,6 +20,9 @@
 
 #include <string>
 #include <set>
+#ifdef ACE_HAS_CPP11
+#  include <atomic>
+#endif
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
@@ -45,12 +48,33 @@ struct ShmemData {
   ACE_INT8 status_;
   char transport_header_[TRANSPORT_HDR_SERIALIZED_SZ];
   ACE_Based_Pointer_Basic<char> payload_;
+
+  // status_ hands the header and payload between processes: release before
+  // storing InUse or RecvDone, acquire after loading either.
+  static void release_fence()
+  {
+#ifdef ACE_HAS_CPP11
+    std::atomic_thread_fence(std::memory_order_release);
+#elif defined __GNUC__
+    __sync_synchronize();
+#endif
+  }
+
+  static void acquire_fence()
+  {
+#ifdef ACE_HAS_CPP11
+    std::atomic_thread_fence(std::memory_order_acquire);
+#elif defined __GNUC__
+    __sync_synchronize();
+#endif
+  }
 };
 
 class OpenDDS_Shmem_Export ShmemDataLink
   : public DataLink {
 public:
   ShmemDataLink(const ShmemTransport_rch& transport);
+  ~ShmemDataLink();
 
   bool open(const std::string& peer_address);
 
@@ -80,7 +104,7 @@ public:
   ShmemAllocator* local_allocator();
   ShmemAllocator* peer_allocator();
 
-  void read() { recv_strategy_->read(); }
+  bool read() { return recv_strategy_->read(); }
   void signal_semaphore();
   ShmemTransport_rch transport() const;
   ShmemInst_rch config() const;
@@ -97,6 +121,7 @@ private:
 
   std::string peer_address_;
   ShmemAllocator* peer_alloc_;
+  bool peer_released_;
   ACE_Thread_Mutex peer_alloc_mutex_;
   EventDispatcher_rch event_dispatcher_;
 
