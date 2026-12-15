@@ -29,14 +29,13 @@ ShmemReceiveStrategy::ShmemReceiveStrategy(ShmemDataLink* link)
 {
 }
 
-void
+bool
 ShmemReceiveStrategy::read()
 {
   if (partial_recv_remaining_) {
     VDBG((LM_DEBUG, "(%P|%t) ShmemReceiveStrategy::read link %@ "
           "resuming partial recv\n", link_));
-    handle_dds_input(ACE_INVALID_HANDLE);
-    return;
+    return handle_dds_input(ACE_INVALID_HANDLE) == 0 && !partial_recv_remaining_;
   }
 
   if (bound_name_.empty()) {
@@ -50,23 +49,37 @@ ShmemReceiveStrategy::read()
               "peer allocator not found, receive_bytes will close link\n",
               link_), 1);
     handle_dds_input(ACE_INVALID_HANDLE); // will return 0 to the TRecvStrateg.
-    return;
+    return false;
   }
 
   if (!current_data_) {
     current_data_ = reinterpret_cast<ShmemData*>(mem);
   }
 
-  for (ShmemData* start = 0; current_data_->status_ == ShmemData::Free ||
-         current_data_->status_ == ShmemData::RecvDone; ++current_data_) {
+  // Load each status_ once: the sender can change it between two loads.
+  ShmemData* start = 0;
+  for (ACE_INT8 status; (status = current_data_->status_) == ShmemData::Free ||
+         status == ShmemData::RecvDone; ++current_data_) {
     if (!start) {
       start = current_data_;
     } else if (start == current_data_) {
-      return; // none found => don't call handle_dds_input()
+      return false; // none found => don't call handle_dds_input()
     }
     if (current_data_[1].status_ == ShmemData::EndOfAlloc) {
       current_data_ = reinterpret_cast<ShmemData*>(mem) - 1; // incremented by the for loop
     }
+  }
+
+  ShmemData::acquire_fence();
+
+  // The sender may have reused a slot this scan already passed before writing
+  // the one found, so take the first message in the skipped range.
+  for (ShmemData* it = start; it && it != current_data_;) {
+    if (it->status_ == ShmemData::InUse) {
+      current_data_ = it;
+      break;
+    }
+    it = it[1].status_ == ShmemData::EndOfAlloc ? reinterpret_cast<ShmemData*>(mem) : it + 1;
   }
 
   VDBG((LM_DEBUG, "(%P|%t) ShmemReceiveStrategy::read link %@ "
@@ -74,7 +87,7 @@ ShmemReceiveStrategy::read()
         link_, current_data_ - reinterpret_cast<ShmemData*>(mem)));
   // If we get this far, current_data_ points to the first ShmemData::DataInUse.
   // handle_dds_input() will call our receive_bytes() to get the data.
-  handle_dds_input(ACE_INVALID_HANDLE);
+  return handle_dds_input(ACE_INVALID_HANDLE) == 0 && !partial_recv_remaining_;
 }
 
 ssize_t
@@ -171,6 +184,7 @@ ShmemReceiveStrategy::receive_bytes(iovec iov[],
     partial_recv_ptr_ = 0;
     VDBG((LM_DEBUG, "(%P|%t) ShmemReceiveStrategy::receive_bytes "
           "receive done\n"));
+    ShmemData::release_fence();
     current_data_->status_ = ShmemData::RecvDone;
   }
 

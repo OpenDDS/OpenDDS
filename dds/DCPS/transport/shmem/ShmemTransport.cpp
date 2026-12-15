@@ -345,18 +345,24 @@ ShmemTransport::ReadTask::signal_semaphore()
 void
 ShmemTransport::read_from_links()
 {
+  // A semaphore post can be consumed before its link exists, so don't assume
+  // one post per message: read one message per link per pass until none remain.
   std::vector<ShmemDataLink_rch> dl_copies;
-  {
-    GuardType guard(links_lock_);
-    typedef ShmemDataLinkMap::iterator iter_t;
-    for (iter_t it = links_.begin(); it != links_.end(); ++it) {
-      dl_copies.push_back(it->second);
+  for (bool any = true; any && !is_shut_down();) {
+    {
+      dl_copies.clear();
+      GuardType guard(links_lock_);
+      typedef ShmemDataLinkMap::iterator iter_t;
+      for (iter_t it = links_.begin(); it != links_.end(); ++it) {
+        dl_copies.push_back(it->second);
+      }
     }
-  }
 
-  typedef std::vector<ShmemDataLink_rch>::iterator dl_iter_t;
-  for (dl_iter_t dl_it = dl_copies.begin(); !is_shut_down() && dl_it != dl_copies.end(); ++dl_it) {
-    dl_it->in()->read();
+    any = false;
+    typedef std::vector<ShmemDataLink_rch>::iterator dl_iter_t;
+    for (dl_iter_t dl_it = dl_copies.begin(); !is_shut_down() && dl_it != dl_copies.end(); ++dl_it) {
+      any = dl_it->in()->read() || any;
+    }
   }
 }
 

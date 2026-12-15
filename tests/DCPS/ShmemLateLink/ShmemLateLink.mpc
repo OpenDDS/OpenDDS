@@ -1,0 +1,12 @@
+project(DDS*): dcpsexe, dcps_test, dcps_rtps_udp, dcps_shmem {
+  requires += no_opendds_safety_profile
+  exename = shmem_late_link
+
+  TypeSupport_Files {
+    ShmemLateLink.idl
+  }
+
+  Source_Files {
+    main.cpp
+  }
+}
