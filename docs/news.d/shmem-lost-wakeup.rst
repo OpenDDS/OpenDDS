@@ -1,4 +1,4 @@
-.. news-prs: 5266
+.. news-prs: 5388
 
 .. news-start-section: Fixes
 - Fixed the shared memory transport losing samples when a peer wrote to it before it had a link to that peer (:ghissue:`5274`).
