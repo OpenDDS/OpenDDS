@@ -5,18 +5,31 @@
 
 namespace RtpsRelay {
 
+static bool may_be_pattern(const std::string& name)
+{
+  // Only '*', '?' and '[' can make a name a pattern
+  for (const char c : name) {
+    if (c == '*' || c == '?' || c == '[') {
+      return true;
+    }
+  }
+  return false;
+}
+
 Name::Name(const std::string& name)
 {
-  const OpenDDS::DCPS::WildcardPattern pattern(name.c_str());
-  if (pattern.is_pattern()) {
-    for (const auto& atom : pattern.atoms()) {
-      push_back(atom);
+  if (may_be_pattern(name)) {
+    OpenDDS::DCPS::WildcardPattern pattern(name.c_str());
+    if (pattern.is_pattern()) {
+      pattern.swap_atoms(atoms_);
+      is_pattern_ = true;
+      return;
     }
-  } else {
-    // Like DCPS::PartitionName, a name that isn't a pattern is used as is
-    for (const char* p = name.c_str(); *p; ++p) {
-      push_back(Atom(*p));
-    }
+  }
+  // Like DCPS::PartitionName, a name that isn't a pattern is used as is
+  atoms_.reserve(name.size());
+  for (const char* p = name.c_str(); *p; ++p) {
+    atoms_.push_back(Atom(*p));
   }
 }
 

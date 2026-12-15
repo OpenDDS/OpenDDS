@@ -1,4 +1,4 @@
-.. news-prs: none
+.. news-prs: 5385
 
 .. news-start-section: Security
 - Topic and partition expressions in permissions and governance documents now match as POSIX ``fnmatch()`` does.
@@ -17,6 +17,6 @@
 .. news-start-section: RtpsRelay
 - The RtpsRelay now matches partitions the same way OpenDDS does.
   Before, it disagreed on some patterns, such as ``[a-]``, a ``*`` at the end of a pattern could also match names stored before it, and a partition with a range ending at character 127 made it stop responding.
-- Looking up a partition in the RtpsRelay no longer takes exponential time when partition patterns have many ``*``.
+- Looking up a partition in the RtpsRelay no longer takes exponential time when partition patterns have many ``*``, and is faster in common cases.
 .. news-end-section
 .. news-end-section

@@ -26,7 +26,7 @@ OpenDDS_RtpsRelayLib_Export std::ostream& operator<<(std::ostream& out, const At
 /// A partition name, parsed the way OpenDDS matches partitions
 class OpenDDS_RtpsRelayLib_Export Name {
 public:
-  using Atoms = std::vector<Atom>;
+  using Atoms = OpenDDS::DCPS::WildcardPattern::Atoms;
   using const_iterator = Atoms::const_iterator;
 
   Name() = default;

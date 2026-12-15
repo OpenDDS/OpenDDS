@@ -45,44 +45,6 @@ size_t WildcardAtom::class_size() const
   return count;
 }
 
-bool WildcardAtom::matches(char c) const
-{
-  switch (kind_) {
-  case CHARACTER:
-    return c == character_;
-  case CHARACTER_CLASS:
-    return in_class(static_cast<unsigned char>(c));
-  case ANY_CHARACTER:
-    return true;
-  default:
-    return false;
-  }
-}
-
-size_t WildcardAtom::hash() const
-{
-  size_t result = static_cast<size_t>(kind_) ^ (static_cast<size_t>(static_cast<unsigned char>(character_)) << 8);
-  for (int i = 0; i < 4; ++i) {
-    result = result * 31 + static_cast<size_t>(bits_[i] ^ (bits_[i] >> 32));
-  }
-  return result;
-}
-
-bool WildcardAtom::operator==(const WildcardAtom& other) const
-{
-  if (kind_ != other.kind_) {
-    return false;
-  }
-  switch (kind_) {
-  case CHARACTER:
-    return character_ == other.character_;
-  case CHARACTER_CLASS:
-    return std::memcmp(bits_, other.bits_, sizeof bits_) == 0;
-  default:
-    return true;
-  }
-}
-
 namespace {
   // POSIX character classes in the C locale
   bool is_upper(unsigned char c) { return c >= 'A' && c <= 'Z'; }
@@ -329,6 +291,9 @@ WildcardPattern::WildcardPattern(const char* pattern, Syntax syntax, bool char_c
   // Something that never matches, for a trailing '\' or an invalid class
   const WildcardAtom never(WildcardAtom::CHARACTER_CLASS);
   UnclosedScans scans(pattern);
+  if (pattern) {
+    atoms_.reserve(std::strlen(pattern));
+  }
 
   for (const char* p = pattern; p && *p; ++p) {
     if (*p == any_sequence) {

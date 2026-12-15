@@ -12,6 +12,7 @@
 #include <ace/Basic_Types.h>
 
 #include <cstddef>
+#include <cstring>
 
 #if !defined (ACE_LACKS_PRAGMA_ONCE)
 #pragma once
@@ -49,11 +50,48 @@ public:
   void negate_class();
   size_t class_size() const;
 
-  bool matches(char c) const;
-  bool is_pattern() const { return kind_ != CHARACTER; }
-  size_t hash() const;
+  bool matches(char c) const
+  {
+    switch (kind_) {
+    case CHARACTER:
+      return c == character_;
+    case CHARACTER_CLASS:
+      return in_class(static_cast<unsigned char>(c));
+    case ANY_CHARACTER:
+      return true;
+    default:
+      return false;
+    }
+  }
 
-  bool operator==(const WildcardAtom& other) const;
+  bool is_pattern() const { return kind_ != CHARACTER; }
+
+  size_t hash() const
+  {
+    size_t result = static_cast<size_t>(kind_) ^ (static_cast<size_t>(static_cast<unsigned char>(character_)) << 8);
+    if (kind_ == CHARACTER_CLASS) {
+      for (int i = 0; i < 4; ++i) {
+        result = result * 31 + static_cast<size_t>(bits_[i] ^ (bits_[i] >> 32));
+      }
+    }
+    return result;
+  }
+
+  bool operator==(const WildcardAtom& other) const
+  {
+    if (kind_ != other.kind_) {
+      return false;
+    }
+    switch (kind_) {
+    case CHARACTER:
+      return character_ == other.character_;
+    case CHARACTER_CLASS:
+      return std::memcmp(bits_, other.bits_, sizeof bits_) == 0;
+    default:
+      return true;
+    }
+  }
+
   bool operator!=(const WildcardAtom& other) const { return !(*this == other); }
 
 private:
@@ -89,6 +127,8 @@ public:
   bool has_char_class() const { return has_char_class_; }
 
   const Atoms& atoms() const { return atoms_; }
+  /// Exchange the parsed atoms with atoms, which leaves this pattern unusable
+  void swap_atoms(Atoms& atoms) { atoms_.swap(atoms); }
 
 private:
   Atoms atoms_;

@@ -6,8 +6,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <random>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace RtpsRelay;
 
@@ -262,6 +267,153 @@ TEST(tools_dds_rtpsrelaylib_PartitionIndex, many_globs)
   actual.clear();
   pi.lookup(many_globs, actual);
   EXPECT_TRUE(actual.empty());
+}
+
+namespace {
+  bool dcps_match(const std::string& a, const std::string& b)
+  {
+    const bool a_wildcard = OpenDDS::DCPS::is_wildcard(a.c_str());
+    const bool b_wildcard = OpenDDS::DCPS::is_wildcard(b.c_str());
+    if (a_wildcard && b_wildcard) {
+      return false;
+    }
+    if (a_wildcard || b_wildcard) {
+      return a_wildcard ? OpenDDS::DCPS::wild_match(b.c_str(), a.c_str()) : OpenDDS::DCPS::wild_match(a.c_str(), b.c_str());
+    }
+    return a == b;
+  }
+}
+
+TEST(tools_dds_rtpsrelaylib_PartitionIndex, random_same_as_DCPS)
+{
+  std::mt19937 rng(5385);
+  const std::string special = "*?[]!-\\";
+  const auto random_name = [&](int max_length) {
+    std::string name;
+    const int length = std::uniform_int_distribution<int>(0, max_length)(rng);
+    for (int i = 0; i < length; ++i) {
+      const int r = std::uniform_int_distribution<int>(0, 9)(rng);
+      name += r < 6 ? "ab"[r % 2] : special[std::uniform_int_distribution<std::size_t>(0, special.size() - 1)(rng)];
+    }
+    return name;
+  };
+
+  for (int round = 0; round < 300; ++round) {
+    const int max_length = round % 3 ? 8 : 30;
+    PartitionIndex<std::set<std::string>, Identity> pi;
+    std::vector<std::string> stored;
+    for (int i = 0; i < 30; ++i) {
+      stored.push_back(random_name(max_length));
+      pi.insert(stored.back(), stored.back());
+    }
+    for (int i = 0; i < 5; ++i) {
+      const std::string removed = stored[std::uniform_int_distribution<std::size_t>(0, stored.size() - 1)(rng)];
+      pi.remove(removed, removed);
+      stored.erase(std::remove(stored.begin(), stored.end(), removed), stored.end());
+    }
+    for (int i = 0; i < 20; ++i) {
+      const std::string name = random_name(max_length);
+      std::set<std::string> expected;
+      for (const auto& s : stored) {
+        if (dcps_match(name, s)) {
+          expected.insert(s);
+        }
+      }
+      std::set<std::string> actual;
+      pi.lookup(name, actual);
+      EXPECT_EQ(actual, expected) << name;
+    }
+  }
+}
+
+// Not run by default: --gtest_also_run_disabled_tests --gtest_filter='*PartitionIndex*benchmark*'
+TEST(tools_dds_rtpsrelaylib_PartitionIndex, DISABLED_benchmark)
+{
+  using Index = PartitionIndex<std::set<std::string>, Identity>;
+  using Clock = std::chrono::steady_clock;
+
+  // Best average of uncached lookups of each name
+  const auto report = [](const char* label, Index& index, const std::vector<std::string>& names) {
+    double best = 1e30;
+    for (int run = 0; run < 5; ++run) {
+      std::size_t lookups = 0;
+      Clock::duration total{};
+      do {
+        // Any insert or remove clears the lookup cache
+        index.insert("flush", "flush");
+        index.remove("flush", "flush");
+        const auto start = Clock::now();
+        for (const auto& name : names) {
+          std::set<std::string> result;
+          index.lookup(name, result);
+        }
+        total += Clock::now() - start;
+        lookups += names.size();
+      } while (total < std::chrono::milliseconds(100));
+      best = std::min(best, std::chrono::duration<double, std::nano>(total).count() / static_cast<double>(lookups));
+    }
+    std::printf("%-58s %12.0f ns/lookup\n", label, best);
+  };
+
+  const auto plain = [](int r, int s, int k) {
+    return "region" + std::to_string(r) + "/site" + std::to_string(s) + "/sensor" + std::to_string(k);
+  };
+
+  std::vector<std::string> stored, missing, question, one_glob, two_globs;
+  for (int r = 0; r < 4; ++r) {
+    for (int s = 0; s < 8; ++s) {
+      for (int k = 0; k < 16; ++k) {
+        stored.push_back(plain(r, s, k));
+        missing.push_back(plain(r, s, k + 100));
+      }
+      const std::string site = "region" + std::to_string(r) + "/site" + std::to_string(s);
+      question.push_back(site + "/sensor1?");
+      one_glob.push_back(site + "/*");
+      two_globs.push_back("region*/site" + std::to_string(s) + "/sensor*" + std::to_string(r));
+    }
+  }
+  const std::vector<std::string> broad = {"*", "region*", "*sensor1", "*/site3/*"};
+
+  Index plain_index, mixed_index;
+  for (const auto& name : stored) {
+    plain_index.insert(name, name);
+    mixed_index.insert(name, name);
+  }
+  for (int r = 0; r < 4; ++r) {
+    const std::string region = "region" + std::to_string(r);
+    mixed_index.insert(region + "/*", "p");
+    mixed_index.insert(region + "/site[0-3]/sensor[0-9]", "p");
+    mixed_index.insert("region*/site" + std::to_string(r) + "/*", "p");
+    for (int s = 0; s < 8; ++s) {
+      mixed_index.insert(region + "/site" + std::to_string(s) + "/sensor1?", "p");
+    }
+  }
+
+  std::printf("512 plain partitions stored\n");
+  report("  plain lookup, stored names", plain_index, stored);
+  report("  plain lookup, missing names", plain_index, missing);
+  report("  pattern lookup, ? only (region0/site0/sensor1?)", plain_index, question);
+  report("  pattern lookup, one * (region0/site0/*)", plain_index, one_glob);
+  report("  pattern lookup, two * (region*/site0/sensor*0)", plain_index, two_globs);
+  report("  pattern lookup, broad (*, region*, *sensor1, */site3/*)", plain_index, broad);
+  std::printf("512 plain + 52 patterns stored\n");
+  report("  plain lookup, stored names", mixed_index, stored);
+  report("  plain lookup, missing names", mixed_index, missing);
+
+  std::printf("Stored *a*a...*b, plain lookup of a...a\n");
+  for (int globs = 5; globs <= 1001; globs = globs * 4 + 1) {
+    Index index;
+    std::string pattern;
+    for (int i = 1; i < globs; ++i) {
+      pattern += "*a";
+    }
+    pattern += "*b";
+    index.insert(pattern, pattern);
+    const std::vector<std::string> names(1, std::string(pattern.size(), 'a'));
+    char label[80];
+    std::snprintf(label, sizeof label, "  %d globs, %d-character name", globs, static_cast<int>(names[0].size()));
+    report(label, index, names);
+  }
 }
 
 #endif
