@@ -5,5 +5,4 @@ furo
 sphinx-copybutton
 sphinx-markdown-builder>=0.6.8
 sphinx-inline-tabs
-PyMuPDF
 sphinxcontrib-svgbob
