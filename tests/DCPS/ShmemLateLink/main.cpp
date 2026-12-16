@@ -1,5 +1,6 @@
 // Shmem messages that arrive before the receiving side has a link to their
-// sender must still be read once the link exists.
+// sender must still be read once the link exists, and each pool must be
+// destroyed at shutdown.
 
 #include "ShmemLateLinkTypeSupportImpl.h"
 
@@ -9,6 +10,8 @@
 #include <dds/DCPS/TimeTypes.h>
 #include <dds/DCPS/WaitSet.h>
 #include <dds/DCPS/transport/framework/TransportRegistry.h>
+#include <dds/DCPS/transport/shmem/ShmemAllocator.h>
+#include <dds/DCPS/transport/shmem/ShmemInst.h>
 #include <dds/DdsDcpsCoreTypeSupportImpl.h>
 
 #include <dds/DCPS/StaticIncludes.h>
@@ -18,7 +21,9 @@
 #  include <dds/DCPS/transport/shmem/Shmem.h>
 #endif
 
+#include <ace/ACE.h>
 #include <ace/Log_Msg.h>
+#include <ace/OS_NS_sys_shm.h>
 
 namespace {
 
@@ -78,15 +83,31 @@ struct ParticipantCleanup {
   DDS::DomainParticipant_var dp_;
 };
 
-bool wait_for_match(const DDS::DataWriter_var& writer, int seconds)
+DDS::StatusMask matched_status(const DDS::DataWriter_var&) { return DDS::PUBLICATION_MATCHED_STATUS; }
+DDS::StatusMask matched_status(const DDS::DataReader_var&) { return DDS::SUBSCRIPTION_MATCHED_STATUS; }
+
+CORBA::Long matched_count(const DDS::DataWriter_var& writer)
 {
-  DDS::StatusCondition_var cond = writer->get_statuscondition();
-  cond->set_enabled_statuses(DDS::PUBLICATION_MATCHED_STATUS);
+  DDS::PublicationMatchedStatus status = {0, 0, 0, 0, 0};
+  return writer->get_publication_matched_status(status) == DDS::RETCODE_OK ? status.current_count : -1;
+}
+
+CORBA::Long matched_count(const DDS::DataReader_var& reader)
+{
+  DDS::SubscriptionMatchedStatus status = {0, 0, 0, 0, 0};
+  return reader->get_subscription_matched_status(status) == DDS::RETCODE_OK ? status.current_count : -1;
+}
+
+template <typename Endpoint>
+bool wait_for_match(const Endpoint& endpoint, int seconds)
+{
+  DDS::StatusCondition_var cond = endpoint->get_statuscondition();
+  cond->set_enabled_statuses(matched_status(endpoint));
   DDS::WaitSet_var ws = new DDS::WaitSet;
   ws->attach_condition(cond);
   const MonotonicTimePoint deadline = MonotonicTimePoint::now() + TimeDuration(seconds);
-  DDS::PublicationMatchedStatus status = {0, 0, 0, 0, 0};
-  while (writer->get_publication_matched_status(status) == DDS::RETCODE_OK && status.current_count < 1) {
+  CORBA::Long count;
+  while ((count = matched_count(endpoint)) == 0) {
     const MonotonicTimePoint now = MonotonicTimePoint::now();
     DDS::ConditionSeq active;
     if (now >= deadline || ws->wait(active, (deadline - now).to_dds_duration()) != DDS::RETCODE_OK) {
@@ -94,7 +115,7 @@ bool wait_for_match(const DDS::DataWriter_var& writer, int seconds)
     }
   }
   ws->detach_condition(cond);
-  return status.current_count >= 1;
+  return count > 0;
 }
 
 bool wait_for_data(const DDS::DataReader_var& reader, int seconds)
@@ -122,7 +143,8 @@ int run(const DDS::DomainParticipantFactory_var& dpf)
 
   DDS::DataWriter_var early_writer = make_writer(early, "EarlyToLate");
   DDS::DataReader_var early_reader = make_reader(early, "LateToEarly");
-  if (!early_writer || !early_reader) {
+  DDS::DataReader_var churn_reader = make_reader(early, "Churn");
+  if (!early_writer || !early_reader || !churn_reader) {
     ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: creating early endpoints failed\n"), 1);
   }
 
@@ -157,6 +179,46 @@ int run(const DDS::DomainParticipantFactory_var& dpf)
   }
 
   ACE_DEBUG((LM_INFO, "(%P|%t) late's reader received the sample\n"));
+
+  // Churn: a writer whose start is still pending must start even if the link
+  // that saw the reader's association message is released in the meantime.
+  // Relies on the same Sedp ordering as above for the reader's message to come first.
+  DDS::Subscriber_var late_sub = late_reader->get_subscriber();
+  late_sub->delete_datareader(late_reader);
+  DDS::DataWriter_var churn_writer = make_writer(late, "Churn");
+  if (!churn_writer || !wait_for_match(churn_reader, 10)) {
+    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: churn reader did not match\n"), 1);
+  }
+  DDS::Publisher_var late_pub = late_writer->get_publisher();
+  late_pub->delete_datawriter(late_writer);
+  if (!wait_for_match(churn_writer, 10)) {
+    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: churn writer did not match after its link was released\n"), 1);
+  }
+  return 0;
+}
+
+std::string pool_name(const char* inst)
+{
+  OpenDDS::DCPS::ShmemInst_rch shmem =
+    OpenDDS::DCPS::dynamic_rchandle_cast<OpenDDS::DCPS::ShmemInst>(TheTransportRegistry->get_inst(inst));
+  return shmem ? shmem->poolname() : "";
+}
+
+int check_pool_removed(const std::string& name)
+{
+  if (name.empty()) {
+    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: shmem transport instance not found\n"), 1);
+  }
+#ifdef OPENDDS_SHMEM_UNIX
+  // ACE_Shared_Memory_Pool keys a non-numeric pool name by its crc32. A segment
+  // leaked by an earlier crashed process with the same pid also fails this.
+  if (ACE_OS::shmget(static_cast<key_t>(ACE::crc32(name.c_str())), 0, 0) != -1) {
+    ACE_ERROR_RETURN((LM_ERROR, "(%P|%t) ERROR: shared memory segment for %C was not removed\n",
+                      name.c_str()), 1);
+  }
+#else
+  ACE_UNUSED_ARG(name);
+#endif
   return 0;
 }
 
@@ -165,7 +227,9 @@ int run(const DDS::DomainParticipantFactory_var& dpf)
 int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 {
   DDS::DomainParticipantFactory_var dpf = TheParticipantFactoryWithArgs(argc, argv);
-  const int status = run(dpf);
+  const std::string early_pool = pool_name("shmem_early"), late_pool = pool_name("shmem_late");
+  int status = run(dpf);
   TheServiceParticipant->shutdown();
+  status |= check_pool_removed(early_pool) | check_pool_removed(late_pool);
   return status;
 }
