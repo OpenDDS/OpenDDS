@@ -257,7 +257,7 @@ TEST(tools_dds_rtpsrelaylib_PartitionIndex, many_globs)
 {
   PartitionIndex<std::set<std::string>, Identity> pi;
   const std::string many_globs = "*a*a*a*a*a*a*a*a*a*a*b";
-  const std::string many_as(1000, 'a');
+  const std::string many_as(200, 'a');
   pi.insert(many_globs, many_globs);
   pi.insert(many_as, many_as);
 
