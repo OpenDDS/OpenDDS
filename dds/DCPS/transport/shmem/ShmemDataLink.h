@@ -83,14 +83,10 @@ public:
                        const TransportReceiveListener_wrch& receive_listener,
                        bool reliable);
 
-  int make_reservation(const GUID_t& remote_publication_id,
-                       const GUID_t& local_subscription_id,
+  int make_reservation(const GUID_t& remote_sub,
+                       const GUID_t& local_pub,
                        const TransportSendListener_wrch& send_listener,
-                       bool reliable)
-  {
-    // avoid a warning due to overriding one overload of make_reservation() without the other
-    return DataLink::make_reservation(remote_publication_id, local_subscription_id, send_listener, reliable);
-  }
+                       bool reliable);
 
   void request_ack_received(ReceivedDataSample& sample);
   void stop_resend_association_msgs(const GUID_t& local, const GUID_t& remote);
@@ -117,6 +113,8 @@ protected:
 
 private:
   void send_association_msg(const GUID_t& local, const GUID_t& remote);
+  bool has_reservation(const GUID_t& local, const GUID_t& remote) const;
+  void release_reservations_i(const GUID_t& remote_id, const GUID_t& local_id);
   void resend_association_msgs();
 
   std::string peer_address_;

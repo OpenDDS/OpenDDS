@@ -48,10 +48,7 @@ ShmemDataLink::~ShmemDataLink()
 {
   // The peer pool stays mapped for this link's lifetime (see stop_i).
   if (peer_alloc_) {
-    // Calling release() has to be done with argument 1 (close),
-    // because with 1 ACE_Malloc_T will call release on the underlying
-    // shared memory pool
-    if (peer_alloc_->release(1 /*close*/) == -1) {
+    if (release_shmem(*peer_alloc_) == -1) {
       VDBG_LVL((LM_ERROR,
                 "(%P|%t) ShmemDataLink::~ShmemDataLink Release shared memory failed\n"), 1);
     }
@@ -178,6 +175,41 @@ ShmemDataLink::send_association_msg(const GUID_t& local, const GUID_t& remote)
   this->send_i(send_element, false);
 }
 
+int
+ShmemDataLink::make_reservation(const GUID_t& remote_sub,
+                                const GUID_t& local_pub,
+                                const TransportSendListener_wrch& send_listener,
+                                bool reliable)
+{
+  const int result = DataLink::make_reservation(remote_sub, local_pub, send_listener, reliable);
+  if (result == 0) {
+    // Started now, either from the reader's association message or later from
+    // a pending start, so answer the reader here.
+    send_association_msg(local_pub, remote_sub);
+  }
+  return result;
+}
+
+void
+ShmemDataLink::release_reservations_i(const GUID_t& remote_id, const GUID_t& local_id)
+{
+  if (GuidConverter(local_id).isReader()) {
+    stop_resend_association_msgs(local_id, remote_id);
+  }
+}
+
+bool
+ShmemDataLink::has_reservation(const GUID_t& local, const GUID_t& remote) const
+{
+  GUIDSeq_var peers = peer_ids(local);
+  for (CORBA::ULong i = 0; peers.ptr() && i < peers->length(); ++i) {
+    if (peers[i] == remote) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void ShmemDataLink::resend_association_msgs()
 {
   VDBG((LM_DEBUG, "(%P|%t) ShmemDataLink::resend_association_msgs\n"));
@@ -213,11 +245,11 @@ ShmemDataLink::request_ack_received(ReceivedDataSample& sample)
         local_is_writer ? "reader" : "writer", LogGuid(remote).c_str(),
         local_is_writer ? "writer" : "reader", std::string(local_gc).c_str()));
       if (local_is_writer) {
-        // Reader has signaled it's ready to receive messages.
-        if (invoke_on_start_callbacks(local, remote, true)) {
-          // In case we're getting duplicates, only acknowledge if we can invoke
-          // the on start callback, which should only happen once.
+        // Reader is ready. The writer's make_reservation answers it.
+        if (has_reservation(local, remote)) {
           send_association_msg(local, remote);
+        } else {
+          invoke_on_start_callbacks(local, remote, true);
         }
       } else {
         // Writer has responded to association ack, stop sending.

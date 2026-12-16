@@ -121,11 +121,7 @@ void ShmemTransport::stop_accepting_or_connecting(
   typedef PendConnMap::iterator Iter;
   const std::pair<Iter, Iter> range = pending_connections_.equal_range(client);
   for (Iter iter = range.first; iter != range.second; ++iter) {
-    ShmemDataLink_rch sdl = dynamic_rchandle_cast<ShmemDataLink>(iter->second);
-    TransportClient_rch tc = client.lock();
-    if (tc) {
-      sdl->stop_resend_association_msgs(tc->get_guid(), remote_id);
-    }
+    iter->second->remove_on_start_callback(client, remote_id);
   }
   pending_connections_.erase(range.first, range.second);
 }
@@ -241,7 +237,7 @@ ShmemTransport::shutdown_i()
 #  endif /* OPENDDS_SHMEM_WINDOWS */
 #endif /* OPENDDS_SHMEM_UNSUPPORTED */
 
-    if (alloc_->release(1 /*close*/) == -1) {
+    if (release_shmem(*alloc_) == -1) {
       VDBG_LVL((LM_ERROR,
                 "(%P|%t) ShmemTransport::shutdown_i Release shared memory failed\n"), 1);
     }
