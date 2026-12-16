@@ -180,14 +180,15 @@ private:
 
   bool eval_i(DataForEval& data) const;
 
+  // walkAst sets these, so they're declared before filter_root_
   bool extended_grammar_;
-  EvalNode* filter_root_;
-  OPENDDS_VECTOR(OPENDDS_STRING) order_bys_;
   /// Number of parameters used in the filter, this should
   /// match the number of values passed when evaluating the filter
   size_t number_parameters_;
   /// Parameters used as LIKE patterns
   OPENDDS_VECTOR(size_t) like_params_;
+  EvalNode* filter_root_;
+  OPENDDS_VECTOR(OPENDDS_STRING) order_bys_;
 };
 
 class OpenDDS_Dcps_Export MetaStruct {

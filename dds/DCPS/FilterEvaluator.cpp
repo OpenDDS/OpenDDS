@@ -80,8 +80,8 @@ FilterEvaluator::DeserializedForEval::~DeserializedForEval()
 
 FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
   : extended_grammar_(false)
-  , filter_root_(0)
   , number_parameters_(0)
+  , filter_root_(0)
 {
   if (!within_nesting_limit(filter)) {
     throw std::runtime_error("Expression exceeds the maximum nesting depth");
@@ -108,10 +108,9 @@ FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
 
 FilterEvaluator::FilterEvaluator(const AstNodeWrapper& yardNode)
   : extended_grammar_(false)
-  , filter_root_(0)
   , number_parameters_(0)
+  , filter_root_(walkAst(yardNode))
 {
-  filter_root_ = walkAst(yardNode);
 }
 
 class FilterEvaluator::EvalNode {

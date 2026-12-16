@@ -289,7 +289,8 @@ public:
                                  const GUID_t& /*part_id*/,
                                  DDS::LivelinessQosPolicyKind /*kind*/) { }
 
-  /// Whether the remote entity is from OpenDDS, or its vendor isn't known
+  /// Whether the remote entity is from OpenDDS.
+  /// Discovery that only finds OpenDDS entities can use this default.
   virtual bool is_opendds(DDS::DomainId_t /*domain*/, const GUID_t& /*local_participant*/,
                           const GUID_t& /*remote_entity*/) const
   {

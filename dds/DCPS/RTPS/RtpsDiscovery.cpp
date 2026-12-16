@@ -828,9 +828,7 @@ bool RtpsDiscovery::is_opendds(DDS::DomainId_t domain, const GUID_t& local_parti
   if (!spdp) {
     return true;
   }
-  const VendorId_t unknown = {{ 0, 0 }};
-  const VendorId_t vendor = spdp->get_vendor_id(remote_entity);
-  return vendor == unknown || vendor == VENDORID_OPENDDS;
+  return spdp->get_vendor_id(remote_entity) == VENDORID_OPENDDS;
 }
 
 void RtpsDiscovery::request_remote_complete_type_objects(
