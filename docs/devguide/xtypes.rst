@@ -1551,9 +1551,6 @@ XCDR1 has the following limitations compared to XCDR2:
   A nested ``@appendable`` member isn't delimited at all, so evolving a nested ``@appendable`` type is only interoperable under XCDR2.
   ``@mutable`` types are self-delimiting under XCDR1 and aren't subject to this restriction.
 
-* OpenDDS serializes ``@optional`` members of ``@final`` and ``@appendable`` types with a boolean presence flag in both encodings.
-  XCDR1 instead requires a member header whose length is zero when the member is absent (see :omgspec:`xtypes:7.4.3.5.2`), so these members aren't interoperable with other implementations under XCDR1.
-
 * XCDR1 aligns 64-bit members to 8 bytes and uses 4- or 12-byte member headers in ``@mutable`` types, so XCDR1 samples are usually larger than the same samples in XCDR2.
 
 .. _xtypes--type-system:

@@ -2713,7 +2713,8 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDesc
 
     if (member_desc->is_optional()) {
       bool has_value = false;
-      if (!(strm_ >> ACE_InputCDR::to_boolean(has_value))) {
+      size_t value_size = 0;
+      if (!read_optional_member_header(member_desc->id(), has_value, value_size)) {
         if (DCPS::DCPS_debug_level >= 1) {
           ACE_ERROR((LM_ERROR, "(%P|%t) DynamicDataXcdrReadImpl::skip_to_struct_member: "
                      "Failed to read is_present for member ID %d\n", id));
@@ -2832,6 +2833,23 @@ bool DynamicDataXcdrReadImpl::get_from_struct_common_checks(const DDS::MemberDes
   return true;
 }
 
+bool DynamicDataXcdrReadImpl::read_optional_member_header(
+  DDS::MemberId id, bool& present, size_t& value_size)
+{
+  // XCDR1 puts a member header before an optional member, others a presence flag
+  value_size = 0;
+  if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+    ACE_CDR::ULong member_id;
+    bool must_understand;
+    if (!strm_.read_parameter_id(member_id, value_size, must_understand) || member_id != id) {
+      return false;
+    }
+    present = value_size != 0;
+    return true;
+  }
+  return strm_ >> ACE_InputCDR::to_boolean(present);
+}
+
 bool DynamicDataXcdrReadImpl::skip_struct_member_at_index(ACE_CDR::ULong index, ACE_CDR::ULong& num_skipped)
 {
   DDS::DynamicTypeMember_var member;
@@ -2847,15 +2865,20 @@ bool DynamicDataXcdrReadImpl::skip_struct_member_at_index(ACE_CDR::ULong index, 
   if (member->get_descriptor(md) != DDS::RETCODE_OK) {
     return false;
   }
-  if (strm_.encoding().kind() == DCPS::Encoding::KIND_XCDR2 && md->is_optional()) {
-    ACE_CDR::Boolean present;
-    if (!(strm_ >> ACE_InputCDR::to_boolean(present))) {
+  if (md->is_optional()) {
+    bool present = false;
+    size_t value_size = 0;
+    if (!read_optional_member_header(md->id(), present, value_size)) {
       return false;
     }
     // Optional member that is omitted is not counted as a skipped member.
     if (!present) {
       num_skipped = 0;
       return true;
+    }
+    if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+      num_skipped = 1;
+      return strm_.skip(value_size);
     }
   }
 

@@ -983,7 +983,8 @@ void generateCaseBody(
       const OpenDDS::XTypes::MemberId id = be_global->get_id(branch);
       contents
         << commonFn2(indent, branch, name + (parens ? "()" : ""), branch->field_type(), "uni", false, intro, "")
-        << indent << "if (!strm.write_parameter_id(" << id << ", size)) {\n"
+        << indent << "Serializer::ParameterLength param_length;\n"
+        << indent << "if (!strm.write_parameter_id(" << id << ", size, false, param_length)) {\n"
         << indent << "  return false;\n"
         << indent << "}\n";
     }

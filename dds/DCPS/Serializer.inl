@@ -1814,7 +1814,8 @@ void serialized_size_list_end_parameter_id(
     encoding.align(size, xcdr1_pid_alignment);
     size += uint16_cdr_size * 2;
 
-    // Restore Saved Totals from Alignment Resets
+    // The origin stays at the last PID, so round up to keep later alignment right
+    encoding.align(running_size, xcdr1_max_align);
     size += running_size;
   } else if (encoding.xcdr_version() == Encoding::XCDR_VERSION_2) {
     if (running_size != 0 && size != 1 && size != 2 && size != 4 && size != 8) {
@@ -1822,6 +1823,18 @@ void serialized_size_list_end_parameter_id(
     }
     size += running_size;
   }
+}
+
+ACE_INLINE
+void serialized_size_xcdr1_optional_member(
+  const Encoding& encoding, size_t& size, unsigned id, size_t value_size)
+{
+  encoding.align(size, xcdr1_pid_alignment);
+  size += id >= (1 << 14) || value_size >= (1 << 16) ?
+    uint32_cdr_size * 3 : uint16_cdr_size * 2;
+  // The origin moves to after the header, so round up to keep alignment right
+  encoding.align(size, xcdr1_max_align);
+  size += value_size;
 }
 
 ACE_INLINE
