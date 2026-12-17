@@ -190,3 +190,60 @@ TEST(dds_DCPS_transport_framework_ReceivedDataSample, modifiers)
   Message_Block_Ptr data(rds2.data());
   EXPECT_TRUE(check(data->rd_ptr(), data->length(), sizeof buffer1));
 }
+
+TEST(dds_DCPS_transport_framework_ReceivedDataSample, truncate)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  mb->copy("abcdefgh", 8);
+  mb->rd_ptr(2);
+  ReceivedDataSample rds(*mb);
+  const ReceivedDataSample original(rds);
+  EXPECT_FALSE(rds.truncate(7));
+  EXPECT_EQ(6u, rds.data_length());
+  EXPECT_TRUE(rds.truncate(6));
+  EXPECT_TRUE(rds.truncate(3));
+  EXPECT_EQ(3u, rds.data_length());
+  EXPECT_EQ('c', rds.peek(0));
+  EXPECT_EQ('e', rds.peek(2));
+  EXPECT_EQ(6u, original.data_length());
+  EXPECT_EQ(mb->base() + 2, mb->rd_ptr());
+  EXPECT_EQ(mb->base() + 8, mb->wr_ptr());
+  mb.reset();
+  EXPECT_EQ('e', rds.peek(2));
+  EXPECT_TRUE(rds.truncate(0));
+  EXPECT_FALSE(rds.has_data());
+}
+
+TEST(dds_DCPS_transport_framework_ReceivedDataSample, truncateChain)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(4));
+  mb->copy("abcd", 4);
+  mb->cont(new ACE_Message_Block(4));
+  mb->cont()->copy("efgh", 4);
+  mb->cont()->cont(new ACE_Message_Block(size_t(0)));
+  ReceivedDataSample rds(*mb);
+  EXPECT_TRUE(rds.truncate(6));
+  EXPECT_EQ(6u, rds.data_length());
+  EXPECT_EQ('f', rds.peek(5));
+  EXPECT_TRUE(rds.truncate(4));
+  Message_Block_Ptr data(rds.data());
+  ASSERT_TRUE(data.get());
+  EXPECT_EQ(4u, data->length());
+  EXPECT_FALSE(data->cont());
+  EXPECT_EQ(8u, mb->total_length());
+  EXPECT_TRUE(rds.truncate(2));
+  EXPECT_EQ('b', rds.peek(1));
+}
+
+TEST(dds_DCPS_transport_framework_ReceivedDataSample, truncateEmpty)
+{
+  ReceivedDataSample rds;
+  EXPECT_FALSE(rds.truncate(1));
+  EXPECT_TRUE(rds.truncate(0));
+  EXPECT_FALSE(rds.has_data());
+  ACE_Message_Block mb(size_t(0));
+  rds = ReceivedDataSample(mb);
+  EXPECT_TRUE(rds.has_data());
+  EXPECT_TRUE(rds.truncate(0));
+  EXPECT_FALSE(rds.has_data());
+}

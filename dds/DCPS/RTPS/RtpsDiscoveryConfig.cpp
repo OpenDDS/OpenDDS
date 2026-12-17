@@ -26,6 +26,24 @@ RtpsDiscoveryConfig::config_key(const String& key) const
   return DCPS::ConfigPair::canonicalize(config_prefix_ + "_" + key);
 }
 
+DCPS::AddressFamily
+RtpsDiscoveryConfig::address_family() const
+{
+  return DCPS::get_address_family(config_key("ADDRESS_FAMILY").c_str());
+}
+
+bool
+RtpsDiscoveryConfig::address_family(DCPS::AddressFamily value)
+{
+  return DCPS::set_address_family(config_key("ADDRESS_FAMILY").c_str(), value);
+}
+
+bool
+RtpsDiscoveryConfig::address_family(const char* value)
+{
+  return DCPS::set_address_family(config_key("ADDRESS_FAMILY").c_str(), value);
+}
+
 DCPS::TimeDuration
 RtpsDiscoveryConfig::resend_period() const
 {
@@ -759,7 +777,7 @@ RtpsDiscoveryConfig::spdp_rtps_relay_address() const
   return TheServiceParticipant->config_store()->get(config_key("SPDP_RTPS_RELAY_ADDRESS").c_str(),
                                                     DCPS::NetworkAddress::default_IPV4,
                                                     DCPS::ConfigStoreImpl::Format_Required_Port,
-                                                    DCPS::ConfigStoreImpl::Kind_IPV4);
+                                                    DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 void
@@ -768,7 +786,7 @@ RtpsDiscoveryConfig::spdp_rtps_relay_address(const DCPS::NetworkAddress& address
   TheServiceParticipant->config_store()->set(config_key("SPDP_RTPS_RELAY_ADDRESS").c_str(),
                                              address,
                                              DCPS::ConfigStoreImpl::Format_Required_Port,
-                                             DCPS::ConfigStoreImpl::Kind_IPV4);
+                                             DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 DCPS::TimeDuration
@@ -793,7 +811,7 @@ RtpsDiscoveryConfig::sedp_rtps_relay_address() const
   return TheServiceParticipant->config_store()->get(config_key("SEDP_RTPS_RELAY_ADDRESS").c_str(),
                                                     DCPS::NetworkAddress::default_IPV4,
                                                     DCPS::ConfigStoreImpl::Format_Required_Port,
-                                                    DCPS::ConfigStoreImpl::Kind_IPV4);
+                                                    DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 void
@@ -802,7 +820,7 @@ RtpsDiscoveryConfig::sedp_rtps_relay_address(const DCPS::NetworkAddress& address
   TheServiceParticipant->config_store()->set(config_key("SEDP_RTPS_RELAY_ADDRESS").c_str(),
                                              address,
                                              DCPS::ConfigStoreImpl::Format_Required_Port,
-                                             DCPS::ConfigStoreImpl::Kind_IPV4);
+                                             DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 bool
@@ -839,7 +857,7 @@ RtpsDiscoveryConfig::spdp_stun_server_address() const
   return TheServiceParticipant->config_store()->get(config_key("SPDP_STUN_SERVER_ADDRESS").c_str(),
                                                     DCPS::NetworkAddress::default_IPV4,
                                                     DCPS::ConfigStoreImpl::Format_Required_Port,
-                                                    DCPS::ConfigStoreImpl::Kind_IPV4);
+                                                    DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 void
@@ -848,7 +866,7 @@ RtpsDiscoveryConfig::spdp_stun_server_address(const DCPS::NetworkAddress& addres
   TheServiceParticipant->config_store()->set(config_key("SPDP_STUN_SERVER_ADDRESS").c_str(),
                                              address,
                                              DCPS::ConfigStoreImpl::Format_Required_Port,
-                                             DCPS::ConfigStoreImpl::Kind_IPV4);
+                                             DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 DCPS::NetworkAddress
@@ -857,7 +875,7 @@ RtpsDiscoveryConfig::sedp_stun_server_address() const
   return TheServiceParticipant->config_store()->get(config_key("SEDP_STUN_SERVER_ADDRESS").c_str(),
                                                     DCPS::NetworkAddress::default_IPV4,
                                                     DCPS::ConfigStoreImpl::Format_Required_Port,
-                                                    DCPS::ConfigStoreImpl::Kind_IPV4);
+                                                    DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 void
@@ -866,7 +884,7 @@ RtpsDiscoveryConfig::sedp_stun_server_address(const DCPS::NetworkAddress& addres
   TheServiceParticipant->config_store()->set(config_key("SEDP_STUN_SERVER_ADDRESS").c_str(),
                                              address,
                                              DCPS::ConfigStoreImpl::Format_Required_Port,
-                                             DCPS::ConfigStoreImpl::Kind_IPV4);
+                                             DCPS::ConfigStoreImpl::Kind_ANY);
 }
 
 #if OPENDDS_CONFIG_SECURITY
@@ -1108,8 +1126,11 @@ RtpsDiscoveryConfig::participant_flags() const
   // overrides whatever was stored for that bit via participant_flags(CORBA::ULong).
   // This is unlike every other PARTICIPANT_FLAGS bit, which is raw, authoritative
   // storage (see e.g. Spdp::init()'s handling of PFLAGS_REFLECT_HEARTBEAT_COUNT).
-  return use_rtps_duration_fraction()
+  // PFLAGS_XTYPES_TYPE_CONSISTENCY_KIND is likewise derived from USE_LEGACY_TYPE_CONSISTENCY_KIND.
+  const CORBA::ULong with_duration = use_rtps_duration_fraction()
     ? (flags | PFLAGS_RTPS_DURATION_FRACTION) : (flags & ~PFLAGS_RTPS_DURATION_FRACTION);
+  return use_legacy_type_consistency_kind()
+    ? (with_duration & ~PFLAGS_XTYPES_TYPE_CONSISTENCY_KIND) : (with_duration | PFLAGS_XTYPES_TYPE_CONSISTENCY_KIND);
 }
 
 void
@@ -1131,6 +1152,20 @@ RtpsDiscoveryConfig::use_rtps_duration_fraction(bool value)
 {
   TheServiceParticipant->config_store()->set_boolean(
     config_key("USE_RTPS_DURATION_FRACTION").c_str(), value);
+}
+
+bool
+RtpsDiscoveryConfig::use_legacy_type_consistency_kind() const
+{
+  return TheServiceParticipant->config_store()->get_boolean(
+    config_key("USE_LEGACY_TYPE_CONSISTENCY_KIND").c_str(), false);
+}
+
+void
+RtpsDiscoveryConfig::use_legacy_type_consistency_kind(bool value)
+{
+  TheServiceParticipant->config_store()->set_boolean(
+    config_key("USE_LEGACY_TYPE_CONSISTENCY_KIND").c_str(), value);
 }
 
 bool

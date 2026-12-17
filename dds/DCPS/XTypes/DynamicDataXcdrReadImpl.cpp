@@ -58,6 +58,9 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl()
   , strm_(0, encoding_)
   , item_count_(ITEM_COUNT_INVALID)
   , item_count_limit_(ACE_UINT32_MAX)
+  , depth_(1)
+  , cached_elem_index_(ITEM_COUNT_INVALID)
+  , cached_elem_rpos_(0)
 {}
 
 DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(ACE_Message_Block* chain,
@@ -66,14 +69,20 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(ACE_Message_Block* chain,
                                                  DCPS::Sample::Extent ext,
                                                  ACE_CDR::ULong item_count_limit)
   : DynamicDataBase(type)
-  , chain_(chain->duplicate())
+  , chain_(chain ? chain->duplicate() : 0)
   , encoding_(encoding)
   , extent_(ext)
   , reset_align_state_(false)
   , strm_(chain_, encoding_)
   , item_count_(ITEM_COUNT_INVALID)
   , item_count_limit_(item_count_limit)
+  , depth_(1)
+  , cached_elem_index_(ITEM_COUNT_INVALID)
+  , cached_elem_rpos_(0)
 {
+  if (!chain_) {
+    throw std::runtime_error("DynamicDataXcdrReadImpl requires a message block");
+  }
   if (encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_1 &&
       encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_2) {
     throw std::runtime_error("DynamicDataXcdrReadImpl only supports XCDR1 and XCDR2");
@@ -84,7 +93,7 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::Dyn
                                                  DCPS::Sample::Extent ext,
                                                  ACE_CDR::ULong item_count_limit)
   : DynamicDataBase(type)
-  , chain_(ser.current()->duplicate())
+  , chain_(ser.current() ? ser.current()->duplicate() : 0)
   , encoding_(ser.encoding())
   , extent_(ext)
   , reset_align_state_(true)
@@ -92,6 +101,9 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::Dyn
   , strm_(chain_, encoding_)
   , item_count_(ITEM_COUNT_INVALID)
   , item_count_limit_(item_count_limit)
+  , depth_(ser.nesting_depth() + 1)
+  , cached_elem_index_(ITEM_COUNT_INVALID)
+  , cached_elem_rpos_(0)
 {
   if (encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_1 &&
       encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_2) {
@@ -102,6 +114,7 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::Dyn
   }
 
   strm_.rdstate(align_state_);
+  strm_.nesting_depth(depth_);
 }
 
 DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::DynamicType_ptr type,
@@ -115,6 +128,9 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::Dyn
   , strm_(chain_, encoding_)
   , item_count_(ITEM_COUNT_INVALID)
   , item_count_limit_(ACE_UINT32_MAX)
+  , depth_(ser.nesting_depth() + 1)
+  , cached_elem_index_(ITEM_COUNT_INVALID)
+  , cached_elem_rpos_(0)
 {
   if (encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_1 &&
       encoding_.xcdr_version() != DCPS::Encoding::XCDR_VERSION_2) {
@@ -122,6 +138,7 @@ DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(DCPS::Serializer& ser, DDS::Dyn
   }
 
   strm_.rdstate(align_state_);
+  strm_.nesting_depth(depth_);
 }
 
 DynamicDataXcdrReadImpl::DynamicDataXcdrReadImpl(const DynamicDataXcdrReadImpl& other)
@@ -161,6 +178,9 @@ void DynamicDataXcdrReadImpl::copy(const DynamicDataXcdrReadImpl& other)
   type_ = other.type_;
   item_count_ = other.item_count_;
   item_count_limit_ = other.item_count_limit_;
+  depth_ = other.depth_;
+  cached_elem_index_ = other.cached_elem_index_;
+  cached_elem_rpos_ = other.cached_elem_rpos_;
 }
 
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::set_descriptor(MemberId, DDS::MemberDescriptor*)
@@ -243,7 +263,8 @@ DDS::MemberId DynamicDataXcdrReadImpl::get_member_id_at_index(ACE_CDR::ULong ind
   case TK_STRUCTURE:
     {
       const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
-      if (ek == DDS::APPENDABLE || ek == DDS::MUTABLE) {
+      if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+          (ek == DDS::APPENDABLE || ek == DDS::MUTABLE)) {
         if (!strm_.skip_delimiter()) {
           if (log_level >= LogLevel::Warning) {
             ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_member_id_at_index:"
@@ -357,6 +378,10 @@ DDS::MemberId DynamicDataXcdrReadImpl::get_member_id_at_index(ACE_CDR::ULong ind
               ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_member_id_at_index:"
                          " read_parameter_id for member at index %u failed\n", i));
             }
+            return MEMBER_ID_INVALID;
+          }
+          if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1 &&
+              member_id == DCPS::Serializer::pid_list_end) {
             return MEMBER_ID_INVALID;
           }
           if (!strm_.skip(member_size)) {
@@ -522,7 +547,8 @@ bool DynamicDataXcdrReadImpl::get_struct_item_count()
   ACE_CDR::ULong actual_count = 0;
   const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
   if (ek == DDS::FINAL || ek == DDS::APPENDABLE) {
-    if (ek == DDS::APPENDABLE) {
+    if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+        ek == DDS::APPENDABLE) {
       if (!strm_.skip_delimiter()) {
         if (log_level >= LogLevel::Warning) {
           ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: Skip delimiter failed\n"));
@@ -543,15 +569,20 @@ bool DynamicDataXcdrReadImpl::get_struct_item_count()
     }
   } else { // Mutable
     size_t dheader = 0;
-    if (!strm_.read_delimiter(dheader)) {
+    const bool xcdr1 = encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1;
+    if (!xcdr1 && !strm_.read_delimiter(dheader)) {
       if (log_level >= LogLevel::Warning) {
         ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: Read delimiter failed\n"));
       }
       return false;
     }
+    DCPS::Serializer::ScopedReadLimit read_limit(strm_, dheader, !xcdr1, true);
+    if (!read_limit.valid()) {
+      return false;
+    }
 
-    const size_t end_of_struct = strm_.rpos() + dheader;
-    while (strm_.rpos() < end_of_struct) {
+    const size_t end_of_struct = xcdr1 ? 0 : strm_.rpos() + dheader;
+    while (xcdr1 || strm_.rpos() < end_of_struct) {
       ACE_CDR::ULong member_id;
       size_t member_size;
       bool must_understand;
@@ -560,6 +591,12 @@ bool DynamicDataXcdrReadImpl::get_struct_item_count()
           ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: read_parameter_id failed\n"));
         }
         return false;
+      }
+      if (xcdr1 && member_id == DCPS::Serializer::pid_list_end) {
+        if (member_size != 0) {
+          return false;
+        }
+        break;
       }
       if (!strm_.skip(member_size)) {
         if (log_level >= LogLevel::Warning) {
@@ -608,7 +645,8 @@ bool DynamicDataXcdrReadImpl::get_union_item_count()
   }
 
   const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
-  if (ek == DDS::APPENDABLE || ek == DDS::MUTABLE) {
+  if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+      (ek == DDS::APPENDABLE || ek == DDS::MUTABLE)) {
     if (!strm_.skip_delimiter()) {
       if (log_level >= LogLevel::Warning) {
         ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: skip_delimiter failed\n"));
@@ -699,7 +737,8 @@ DDS::UInt32 DynamicDataXcdrReadImpl::get_item_count()
   case TK_SEQUENCE:
     {
       const DDS::DynamicType_var elem_type = get_base_type(type_desc_->element_type());
-      if (!is_primitive(elem_type->get_kind()) && !strm_.skip_delimiter()) {
+      if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+          !is_primitive(elem_type->get_kind()) && !strm_.skip_delimiter()) {
         if (log_level >= LogLevel::Warning) {
           ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: skip delimiter failed\n"));
         }
@@ -734,6 +773,18 @@ DDS::UInt32 DynamicDataXcdrReadImpl::get_item_count()
         break;
       }
 
+      ACE_CDR::ULong length = 0;
+      if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+        if (!(strm_ >> length)) {
+          if (log_level >= LogLevel::Warning) {
+            ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: DynamicDataXcdrReadImpl::get_item_count: read map length failed\n"));
+          }
+          return 0;
+        }
+        item_count_ = length;
+        break;
+      }
+
       size_t dheader;
       if (!strm_.read_delimiter(dheader)) {
         if (log_level >= LogLevel::Warning) {
@@ -741,9 +792,12 @@ DDS::UInt32 DynamicDataXcdrReadImpl::get_item_count()
         }
         return 0;
       }
+      DCPS::Serializer::ScopedReadLimit read_limit(strm_, dheader, true, true);
+      if (!read_limit.valid()) {
+        return 0;
+      }
       const size_t end_of_map = strm_.rpos() + dheader;
 
-      ACE_CDR::ULong length = 0;
       while (strm_.rpos() < end_of_map) {
         if (!skip_member(key_type) || !skip_member(elem_type)) {
           if (log_level >= LogLevel::Warning) {
@@ -800,7 +854,23 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::return_loaned_value(DDS::DynamicData_
 
 DDS::DynamicData_ptr DynamicDataXcdrReadImpl::clone()
 {
-  return new DynamicDataXcdrReadImpl(chain_, strm_.encoding(), type_, extent_);
+  DynamicDataXcdrReadImpl* const dd = new DynamicDataXcdrReadImpl(chain_, strm_.encoding(), type_, extent_);
+  dd->depth_ = depth_;
+  dd->strm_.nesting_depth(depth_);
+  return dd;
+}
+
+bool DynamicDataXcdrReadImpl::can_nest() const
+{
+  if (depth_ < DCPS::Serializer::max_nesting_depth()) {
+    return true;
+  }
+  if (DCPS::DCPS_debug_level >= 1) {
+    ACE_DEBUG((LM_DEBUG, "(%P|%t) DynamicDataXcdrReadImpl::can_nest: "
+               "input exceeds the maximum nesting depth of %u\n",
+               DCPS::Serializer::max_nesting_depth()));
+  }
+  return false;
 }
 
 template<typename ValueType>
@@ -899,7 +969,8 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_value_from_struct(MemberType& val
 DDS::MemberDescriptor* DynamicDataXcdrReadImpl::get_union_selected_member()
 {
   const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
-  if (ek == DDS::APPENDABLE || ek == DDS::MUTABLE) {
+  if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+      (ek == DDS::APPENDABLE || ek == DDS::MUTABLE)) {
     if (!strm_.skip_delimiter()) {
       return 0;
     }
@@ -1038,7 +1109,8 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_value_from_union(
   DDS::DynamicType_var member_type;
   DDS::MemberDescriptor_var md;
   if (id == DISCRIMINATOR_ID) {
-    if (ek == DDS::APPENDABLE || ek == DDS::MUTABLE) {
+    if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+        (ek == DDS::APPENDABLE || ek == DDS::MUTABLE)) {
       if (!strm_.skip_delimiter()) {
         return DDS::RETCODE_ERROR;
       }
@@ -1075,11 +1147,18 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_value_from_union(
     return DDS::RETCODE_ERROR;
   }
 
+  DCPS::Serializer::ScopedReadLimit member_limit(strm_, 0, false);
   if (ek == DDS::MUTABLE) {
     unsigned member_id;
     size_t member_size;
     bool must_understand;
     if (!strm_.read_parameter_id(member_id, member_size, must_understand)) {
+      return DDS::RETCODE_ERROR;
+    }
+    if (id == DISCRIMINATOR_ID && member_id != DISCRIMINATOR_SERIALIZED_ID) {
+      return DDS::RETCODE_ERROR;
+    }
+    if (!member_limit.reset(member_size)) {
       return DDS::RETCODE_ERROR;
     }
   }
@@ -1125,7 +1204,8 @@ bool DynamicDataXcdrReadImpl::skip_to_sequence_element(MemberId id, DDS::Dynamic
       strm_.skip(index, static_cast<int>(size));
   } else {
     ACE_CDR::ULong length, index;
-    if (!strm_.skip_delimiter() || !(strm_ >> length)) {
+    if ((encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+         !strm_.skip_delimiter()) || !(strm_ >> length)) {
       return false;
     }
     if (skip_all) {
@@ -1133,12 +1213,7 @@ bool DynamicDataXcdrReadImpl::skip_to_sequence_element(MemberId id, DDS::Dynamic
     } else if (!get_index_from_id(id, index, length)) {
       return false;
     }
-    for (ACE_CDR::ULong i = 0; i < index; ++i) {
-      if (!skip_member(elem_type)) {
-        return false;
-      }
-    }
-    return true;
+    return skip_elements(index, elem_type, !skip_all);
   }
 }
 
@@ -1164,7 +1239,8 @@ bool DynamicDataXcdrReadImpl::skip_to_array_element(MemberId id, DDS::DynamicTyp
     ACE_CDR::ULong index;
     return get_index_from_id(id, index, length) && strm_.skip(index, static_cast<int>(size));
   } else {
-    if (!strm_.skip_delimiter()) {
+    if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+        !strm_.skip_delimiter()) {
       return false;
     }
     ACE_CDR::ULong index;
@@ -1173,13 +1249,32 @@ bool DynamicDataXcdrReadImpl::skip_to_array_element(MemberId id, DDS::DynamicTyp
     } else if (!get_index_from_id(id, index, length)) {
       return false;
     }
-    for (ACE_CDR::ULong i = 0; i < index; ++i) {
-      if (!skip_member(elem_type)) {
-        return false;
-      }
-    }
-    return true;
+    return skip_elements(index, elem_type, !skip_all);
   }
+}
+
+bool DynamicDataXcdrReadImpl::skip_elements(ACE_CDR::ULong index, DDS::DynamicType_ptr elem_type,
+                                            bool use_cache)
+{
+  ACE_CDR::ULong i = 0;
+  // Resume from the last located element so reading elements in order is linear
+  if (use_cache && cached_elem_index_ != ITEM_COUNT_INVALID && cached_elem_index_ <= index &&
+      cached_elem_rpos_ >= strm_.rpos()) {
+    if (!strm_.skip(cached_elem_rpos_ - strm_.rpos())) {
+      return false;
+    }
+    i = cached_elem_index_;
+  }
+  for (; i < index; ++i) {
+    if (!skip_member(elem_type)) {
+      return false;
+    }
+  }
+  if (use_cache) {
+    cached_elem_index_ = index;
+    cached_elem_rpos_ = strm_.rpos();
+  }
+  return true;
 }
 
 bool DynamicDataXcdrReadImpl::skip_to_map_element(MemberId id)
@@ -1211,10 +1306,30 @@ bool DynamicDataXcdrReadImpl::skip_to_map_entry(MemberId id, bool skip_key, size
       }
     }
     return !skip_key || strm_.skip(1, static_cast<int>(key_size));
+  } else if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+    ACE_CDR::ULong length, index;
+    if (!(strm_ >> length) || !get_index_from_id(id, index, length)) {
+      return false;
+    }
+    for (ACE_CDR::ULong i = 0; i < index; ++i) {
+      if (!skip_member(key_type) || !skip_member(elem_type)) {
+        return false;
+      }
+    }
+    if (skip_key && !skip_member(key_type)) {
+      return false;
+    }
+    return true;
   } else {
     size_t dheader;
     ACE_CDR::ULong index;
     if (!strm_.read_delimiter(dheader) || !get_index_from_id(id, index, ACE_UINT32_MAX)) {
+      return false;
+    }
+    // The limit deliberately outlives this call: the caller reads the located
+    // entry next and must stay within the map's delimited region.  It is reset
+    // when the next ScopedChainManager re-initializes strm_.
+    if (!strm_.set_read_limit(dheader)) {
       return false;
     }
     const size_t end_of_map = strm_.rpos() + dheader;
@@ -1246,7 +1361,7 @@ bool DynamicDataXcdrReadImpl::encoded_member_size(DDS::DynamicType_ptr type, siz
   if (!max_size || max_size > strm_.length()) {
     return false;
   }
-  DynamicDataXcdrReadImpl probe(strm_, type, nested(extent_), max_size);
+  DynamicDataXcdrReadImpl probe(strm_, type, nested(extent_), ByteLimitTag(), max_size);
   const size_t start = probe.strm_.rpos();
   const bool skipped = probe.skip_member(type);
   const size_t consumed = skipped ? probe.strm_.rpos() - start : 0;
@@ -1318,6 +1433,7 @@ void DynamicDataXcdrReadImpl::setup_stream(ACE_Message_Block* chain)
   if (reset_align_state_) {
     strm_.rdstate(align_state_);
   }
+  strm_.nesting_depth(depth_);
 }
 
 template<TypeKind ValueTypeKind, typename ValueType>
@@ -1348,7 +1464,8 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_single_value(ValueType& value, Me
   // can be read as a whole as a unsigned integer.
   switch (treat_as) {
   case ValueTypeKind:
-    good = is_primitive(treat_as) && id == MEMBER_ID_INVALID && read_value(value, ValueTypeKind);
+    good = (is_primitive(treat_as) || treat_as == TK_STRING8 || treat_as == TK_STRING16) &&
+      id == MEMBER_ID_INVALID && read_value(value, ValueTypeKind);
     break;
   case TK_STRUCTURE:
     rc = get_value_from_struct<ValueTypeKind>(value, id);
@@ -1638,6 +1755,11 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_boolean_value(ACE_CDR::Boolean& v
 
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_string_value(ACE_CDR::Char*& value, MemberId id)
 {
+  if (type_->get_kind() == TK_STRING8 && id == MEMBER_ID_INVALID) {
+    CORBA::string_free(value);
+    value = 0;
+    return get_single_value<TK_STRING8>(value, id);
+  }
   if (enum_string_helper(value, id)) {
     return DDS::RETCODE_OK;
   }
@@ -1657,6 +1779,9 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_wstring_value(ACE_CDR::WChar*& va
 
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_complex_value(DDS::DynamicData_ptr& value, MemberId id)
 {
+  if (!can_nest()) {
+    return DDS::RETCODE_ERROR;
+  }
   ScopedChainManager chain_manager(*this);
 
   const TypeKind tk = type_->get_kind();
@@ -1710,7 +1835,8 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_complex_value(DDS::DynamicData_pt
 
       const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
       if (id == DISCRIMINATOR_ID) {
-        if (ek == DDS::APPENDABLE || ek == DDS::MUTABLE) {
+        if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_2 &&
+            (ek == DDS::APPENDABLE || ek == DDS::MUTABLE)) {
           if (!strm_.skip_delimiter()) {
             good = false;
             break;
@@ -1718,15 +1844,23 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_complex_value(DDS::DynamicData_pt
         }
 
         const DDS::DynamicType_var disc_type = get_base_type(type_desc_->discriminator_type());
+        DCPS::Serializer::ScopedReadLimit disc_limit(strm_, 0, false);
         if (ek == DDS::MUTABLE) {
           unsigned disc_id;
           size_t size;
           bool must_understand;
-          if (!strm_.read_parameter_id(disc_id, size, must_understand)) {
+          if (!strm_.read_parameter_id(disc_id, size, must_understand) ||
+              disc_id != DISCRIMINATOR_SERIALIZED_ID) {
+            good = false;
+            break;
+          }
+          if (!disc_limit.reset(size)) {
             good = false;
             break;
           }
         }
+        // The nested reader below snapshots the (possibly narrowed) read limit
+        // at construction; disc_limit keeps it in place until then.
         CORBA::release(value);
         value = new DynamicDataXcdrReadImpl(strm_, disc_type, nested(extent_));
         break;
@@ -1738,11 +1872,16 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_complex_value(DDS::DynamicData_pt
         break;
       }
 
+      DCPS::Serializer::ScopedReadLimit member_limit(strm_, 0, false);
       if (ek == DDS::MUTABLE) {
         unsigned mem_id;
         size_t size;
         bool must_understand;
         if (!strm_.read_parameter_id(mem_id, size, must_understand)) {
+          good = false;
+          break;
+        }
+        if (!member_limit.reset(size)) {
           good = false;
           break;
         }
@@ -1788,6 +1927,9 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_complex_value(DDS::DynamicData_pt
 
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_map_key_i(DDS::DynamicData_ptr& key, DDS::MemberId id)
 {
+  if (!can_nest()) {
+    return DDS::RETCODE_ERROR;
+  }
   if (type_->get_kind() != TK_MAP) {
     return DDS::RETCODE_PRECONDITION_NOT_MET;
   }
@@ -1809,6 +1951,9 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_map_key_i(DDS::DynamicData_ptr& k
 
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::get_map_value_i(DDS::DynamicData_ptr& value, DDS::MemberId id)
 {
+  if (!can_nest()) {
+    return DDS::RETCODE_ERROR;
+  }
   if (type_->get_kind() != TK_MAP) {
     return DDS::RETCODE_PRECONDITION_NOT_MET;
   }
@@ -2197,11 +2342,15 @@ bool DynamicDataXcdrReadImpl::get_values_from_union(SequenceType& value, MemberI
     return false;
   }
 
+  DCPS::Serializer::ScopedReadLimit member_limit(strm_, 0, false);
   if (type_desc_->extensibility_kind() == DDS::MUTABLE) {
     unsigned member_id;
     size_t member_size;
     bool must_understand;
     if (!strm_.read_parameter_id(member_id, member_size, must_understand)) {
+      return false;
+    }
+    if (!member_limit.reset(member_size)) {
       return false;
     }
   }
@@ -2496,14 +2645,12 @@ DDS::DynamicType_ptr DynamicDataXcdrReadImpl::type()
   return DDS::DynamicType::_duplicate(type_);
 }
 
-bool DynamicDataXcdrReadImpl::check_xcdr1_mutable(DDS::DynamicType_ptr dt)
-{
-  DynamicTypeNameSet dtns;
-  return check_xcdr1_mutable_i(dt, dtns);
-}
-
 DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDescriptor* member_desc, MemberId id)
 {
+  // On RETCODE_OK this deliberately leaves strm_ read-limited to the located
+  // member (and, for a delimited struct, to the struct's DHEADER region): the
+  // caller reads that member next and must not run past it.  The limit is reset
+  // when the next ScopedChainManager re-initializes strm_.
   const DDS::ExtensibilityKind ek = type_desc_->extensibility_kind();
   if (ek == DDS::FINAL || ek == DDS::APPENDABLE) {
     size_t dheader = 0;
@@ -2514,6 +2661,9 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDesc
         ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DynamicDataXcdrReadImpl::skip_to_struct_member: "
                    "Failed to read DHEADER for member ID %d\n", id));
       }
+      return DDS::RETCODE_ERROR;
+    }
+    if (xcdr2_appendable && !strm_.set_read_limit(dheader)) {
       return DDS::RETCODE_ERROR;
     }
     const size_t end_of_struct = strm_.rpos() + dheader;
@@ -2555,9 +2705,16 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDesc
       }
     }
 
+    if (ek == DDS::APPENDABLE &&
+        encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1 &&
+        strm_.length() == 0) {
+      return DDS::RETCODE_NO_DATA;
+    }
+
     if (member_desc->is_optional()) {
       bool has_value = false;
-      if (!(strm_ >> ACE_InputCDR::to_boolean(has_value))) {
+      size_t value_size = 0;
+      if (!read_optional_member_header(member_desc->id(), has_value, value_size)) {
         if (DCPS::DCPS_debug_level >= 1) {
           ACE_ERROR((LM_ERROR, "(%P|%t) DynamicDataXcdrReadImpl::skip_to_struct_member: "
                      "Failed to read is_present for member ID %d\n", id));
@@ -2572,17 +2729,21 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDesc
     return DDS::RETCODE_OK;
   } else {
     size_t dheader = 0;
-    if (!strm_.read_delimiter(dheader)) {
+    const bool xcdr1 = encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1;
+    if (!xcdr1 && !strm_.read_delimiter(dheader)) {
       if (DCPS::DCPS_debug_level >= 1) {
         ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) DynamicDataXcdrReadImpl::skip_to_struct_member -")
                    ACE_TEXT(" Failed to read DHEADER for member ID %d\n"), id));
       }
       return DDS::RETCODE_ERROR;
     }
+    if (!xcdr1 && !strm_.set_read_limit(dheader)) {
+      return DDS::RETCODE_ERROR;
+    }
 
-    const size_t end_of_struct = strm_.rpos() + dheader;
+    const size_t end_of_struct = xcdr1 ? 0 : strm_.rpos() + dheader;
     while (true) {
-      if (strm_.rpos() >= end_of_struct) {
+      if (!xcdr1 && strm_.rpos() >= end_of_struct) {
         if (DCPS::DCPS_debug_level >= 1) {
           ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) DynamicDataXcdrReadImpl::skip_to_struct_member -")
                      ACE_TEXT(" Could not find a member with ID %d\n"), id));
@@ -2601,7 +2762,14 @@ DDS::ReturnCode_t DynamicDataXcdrReadImpl::skip_to_struct_member(DDS::MemberDesc
         return DDS::RETCODE_ERROR;
       }
 
+      if (xcdr1 && member_id == DCPS::Serializer::pid_list_end) {
+        return member_size == 0 ? DDS::RETCODE_NO_DATA : DDS::RETCODE_ERROR;
+      }
+
       if (member_id == id) {
+        if (!strm_.set_read_limit(member_size)) {
+          return DDS::RETCODE_ERROR;
+        }
         return DDS::RETCODE_OK;
       }
 
@@ -2665,6 +2833,23 @@ bool DynamicDataXcdrReadImpl::get_from_struct_common_checks(const DDS::MemberDes
   return true;
 }
 
+bool DynamicDataXcdrReadImpl::read_optional_member_header(
+  DDS::MemberId id, bool& present, size_t& value_size)
+{
+  // XCDR1 puts a member header before an optional member, others a presence flag
+  value_size = 0;
+  if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+    ACE_CDR::ULong member_id;
+    bool must_understand;
+    if (!strm_.read_parameter_id(member_id, value_size, must_understand) || member_id != id) {
+      return false;
+    }
+    present = value_size != 0;
+    return true;
+  }
+  return strm_ >> ACE_InputCDR::to_boolean(present);
+}
+
 bool DynamicDataXcdrReadImpl::skip_struct_member_at_index(ACE_CDR::ULong index, ACE_CDR::ULong& num_skipped)
 {
   DDS::DynamicTypeMember_var member;
@@ -2680,15 +2865,20 @@ bool DynamicDataXcdrReadImpl::skip_struct_member_at_index(ACE_CDR::ULong index, 
   if (member->get_descriptor(md) != DDS::RETCODE_OK) {
     return false;
   }
-  if (strm_.encoding().kind() == DCPS::Encoding::KIND_XCDR2 && md->is_optional()) {
-    ACE_CDR::Boolean present;
-    if (!(strm_ >> ACE_InputCDR::to_boolean(present))) {
+  if (md->is_optional()) {
+    bool present = false;
+    size_t value_size = 0;
+    if (!read_optional_member_header(md->id(), present, value_size)) {
       return false;
     }
     // Optional member that is omitted is not counted as a skipped member.
     if (!present) {
       num_skipped = 0;
       return true;
+    }
+    if (encoding_.xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
+      num_skipped = 1;
+      return strm_.skip(value_size);
     }
   }
 
@@ -2918,11 +3108,22 @@ bool DynamicDataXcdrReadImpl::skip_collection_member(DDS::DynamicType_ptr coll_t
     } else if (kind == TK_ARRAY) {
       return skip_to_array_element(0, coll_type);
     } else if (kind == TK_MAP) {
-      if (DCPS::log_level >= DCPS::LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DynamicDataXcdrReadImpl::skip_collection_member: "
-                   "DynamicData does not currently support XCDR1 maps\n"));
+      DDS::TypeDescriptor_var descriptor;
+      if (coll_type->get_descriptor(descriptor) != DDS::RETCODE_OK) {
+        return false;
       }
-      return false;
+      const DDS::DynamicType_var key_type = get_base_type(descriptor->key_element_type());
+      const DDS::DynamicType_var elem_type = get_base_type(descriptor->element_type());
+      ACE_CDR::ULong length;
+      if (!(strm_ >> length)) {
+        return false;
+      }
+      for (ACE_CDR::ULong i = 0; i < length; ++i) {
+        if (!skip_member(key_type) || !skip_member(elem_type)) {
+          return false;
+        }
+      }
+      return true;
     }
   }
 
@@ -2931,7 +3132,11 @@ bool DynamicDataXcdrReadImpl::skip_collection_member(DDS::DynamicType_ptr coll_t
 
 bool DynamicDataXcdrReadImpl::skip_aggregated_member(DDS::DynamicType_ptr member_type)
 {
+  if (!can_nest()) {
+    return false;
+  }
   DynamicDataXcdrReadImpl nested_data(strm_, member_type);
+  const size_t start = nested_data.strm_.rpos();
   if (!nested_data.skip_all()) {
     return false;
   }
@@ -2941,10 +3146,19 @@ bool DynamicDataXcdrReadImpl::skip_aggregated_member(DDS::DynamicType_ptr member
   const IntermediateChains& chains = nested_data.get_intermediate_chains();
   chains_to_release.insert(chains_to_release.end(), chains.begin(), chains.end());
 
+  const DCPS::Serializer::RdState curr_state = nested_data.strm_.rdstate();
+  if (!nested_data.strm_.current()) {
+    if (!strm_.skip(nested_data.strm_.rpos() - start)) {
+      return false;
+    }
+    strm_.rdstate(curr_state);
+    return true;
+  }
+
   ACE_Message_Block* const result_chain = nested_data.strm_.current()->duplicate();
   strm_ = DCPS::Serializer(result_chain, encoding_);
-  const DCPS::Serializer::RdState curr_state = nested_data.strm_.rdstate();
   strm_.rdstate(curr_state);
+  strm_.nesting_depth(depth_);
   chains_to_release.push_back(result_chain);
   return true;
 }
@@ -2959,12 +3173,16 @@ void DynamicDataXcdrReadImpl::release_chains()
 
 bool DynamicDataXcdrReadImpl::read_discriminator(const DDS::DynamicType_ptr disc_type, DDS::ExtensibilityKind union_ek, ACE_CDR::Long& label)
 {
+  size_t member_size = 0;
   if (union_ek == DDS::MUTABLE) {
     unsigned id;
-    size_t size;
     bool must_understand;
-    if (!strm_.read_parameter_id(id, size, must_understand)) { return false; }
+    if (!strm_.read_parameter_id(id, member_size, must_understand) ||
+        id != DISCRIMINATOR_SERIALIZED_ID) { return false; }
   }
+  DCPS::Serializer::ScopedReadLimit member_limit(strm_, member_size,
+    union_ek == DDS::MUTABLE, true);
+  if (!member_limit.valid()) { return false; }
 
   const TypeKind disc_tk = disc_type->get_kind();
   switch (disc_tk) {
@@ -3137,6 +3355,23 @@ bool DynamicDataXcdrReadImpl::skip_all()
   }
 
   const DDS::ExtensibilityKind extensibility = type_desc_->extensibility_kind();
+  if (strm_.encoding().kind() == DCPS::Encoding::KIND_XCDR1 &&
+      extensibility == DDS::MUTABLE) {
+    while (true) {
+      ACE_CDR::ULong member_id;
+      size_t member_size;
+      bool must_understand;
+      if (!strm_.read_parameter_id(member_id, member_size, must_understand)) {
+        return false;
+      }
+      if (member_id == DCPS::Serializer::pid_list_end) {
+        return member_size == 0;
+      }
+      if (!strm_.skip(member_size)) {
+        return false;
+      }
+    }
+  }
   if (strm_.encoding().kind() == DCPS::Encoding::KIND_XCDR2 && (extensibility == DDS::APPENDABLE || extensibility == DDS::MUTABLE)) {
     size_t dheader;
     if (!strm_.read_delimiter(dheader)) {
@@ -3233,45 +3468,6 @@ bool DynamicDataXcdrReadImpl::get_primitive_size(DDS::DynamicType_ptr dt, ACE_CD
     break;
   default:
     return false;
-  }
-  return true;
-}
-
-bool DynamicDataXcdrReadImpl::check_xcdr1_mutable_i(DDS::DynamicType_ptr dt, DynamicTypeNameSet& dtns)
-{
-  DDS::TypeDescriptor_var descriptor;
-  if (dt->get_descriptor(descriptor) != DDS::RETCODE_OK) {
-    return false;
-  }
-
-  if (dtns.find(descriptor->name()) != dtns.end()) {
-    return true;
-  }
-  if (descriptor->extensibility_kind() == DDS::MUTABLE &&
-      encoding_.kind() == DCPS::Encoding::KIND_XCDR1) {
-    if (DCPS::log_level >= DCPS::LogLevel::Notice) {
-      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DynamicDataXcdrReadImpl::check_xcdr1_mutable: "
-                 "XCDR1 mutable is not currently supported in OpenDDS\n"));
-    }
-    return false;
-  }
-  dtns.insert(descriptor->name());
-  for (ACE_CDR::ULong i = 0; i < dt->get_member_count(); ++i) {
-    DDS::DynamicTypeMember_var dtm;
-    if (dt->get_member_by_index(dtm, i) != DDS::RETCODE_OK) {
-      if (DCPS::log_level >= DCPS::LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DynamicDataXcdrReadImpl::check_xcdr1_mutable: "
-                  "Failed to get member from DynamicType\n"));
-      }
-      return false;
-    }
-    DDS::MemberDescriptor_var mem_desc;
-    if (dtm->get_descriptor(mem_desc) != DDS::RETCODE_OK) {
-      return false;
-    }
-    if (!check_xcdr1_mutable_i(mem_desc->type(), dtns)) {
-      return false;
-    }
   }
   return true;
 }

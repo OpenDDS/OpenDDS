@@ -255,7 +255,7 @@ TEST_F(dds_DCPS_XTypes_Utils, member_path_resolve_string_path)
     EXPECT_EQ(path.level(), 3u);
     EXPECT_EQ(path.ids[0], 0u);
     EXPECT_EQ(path.ids[1], 1u);
-    EXPECT_EQ(path.ids[2], 0u);
+    EXPECT_EQ(path.ids[2], 1u);
   }
   {
     MemberPath path;
@@ -521,10 +521,10 @@ TEST_F(dds_DCPS_XTypes_Utils, less_than)
   ASSERT_RC_OK(a->get_complex_value(a_nested_union, id));
   DDS::DynamicData_var b_nested_union;
   ASSERT_RC_OK(b->get_complex_value(b_nested_union, id));
-  ASSERT_RC_OK(b_nested_union->set_char8_value(1, 'x'));
+  ASSERT_RC_OK(b_nested_union->set_char8_value(2, 'x'));
   ASSERT_RC_OK(less_than(is_less_than, a, b, Filter_All));
   ASSERT_TRUE(is_less_than);
-  ASSERT_RC_OK(a_nested_union->set_char8_value(1, 'x'));
+  ASSERT_RC_OK(a_nested_union->set_char8_value(2, 'x'));
   ASSERT_RC_OK(less_than(is_less_than, a, b, Filter_All));
   ASSERT_FALSE(is_less_than);
 
@@ -559,6 +559,106 @@ TEST_F(dds_DCPS_XTypes_Utils, less_than)
   ASSERT_RC_OK(a_uint32_seq->set_uint32_value(a_uint32_seq->get_member_id_at_index(0), 1));
   ASSERT_RC_OK(less_than(is_less_than, a, b, Filter_All));
   ASSERT_FALSE(is_less_than);
+}
+
+namespace {
+  DDS::DynamicData_var new_data(DDS::DynamicType_ptr type)
+  {
+    return DDS::DynamicDataFactory::get_instance()->create_data(type);
+  }
+
+  // Makes a sample whose key collection (member 0) has elements built by set_elem
+  template <typename SetElem>
+  DDS::DynamicData_var make_sample(DDS::DynamicType_ptr type, const ACE_CDR::Long* values,
+    ACE_CDR::ULong count, SetElem set_elem)
+  {
+    DDS::DynamicData_var sample = new_data(type);
+    DDS::DynamicData_var collection;
+    EXPECT_RC_OK(sample->get_complex_value(collection, 0));
+    DDS::DynamicType_var collection_type = collection->type();
+    DDS::TypeDescriptor_var td;
+    EXPECT_RC_OK(collection_type->get_descriptor(td));
+    DDS::DynamicType_var elem_type = get_base_type(td->element_type());
+    for (ACE_CDR::ULong i = 0; i < count; ++i) {
+      DDS::DynamicData_var elem = new_data(elem_type);
+      set_elem(elem, values[2 * i], values[2 * i + 1]);
+      EXPECT_RC_OK(collection->set_complex_value(collection->get_member_id_at_index(i), elem));
+    }
+    EXPECT_RC_OK(sample->set_complex_value(0, collection));
+    return sample;
+  }
+
+  // KeyElem: key id, then the non-key other
+  void set_key_elem(DDS::DynamicData_ptr elem, ACE_CDR::Long id, ACE_CDR::Long other)
+  {
+    EXPECT_RC_OK(elem->set_int32_value(0, id));
+    EXPECT_RC_OK(elem->set_int32_value(1, other));
+  }
+
+  // KeyUnionElem: discriminator, then the selected branch's value (branch ids start at 1)
+  void set_key_union_elem(DDS::DynamicData_ptr elem, ACE_CDR::Long disc, ACE_CDR::Long value)
+  {
+    if (disc == 0) {
+      EXPECT_RC_OK(elem->set_int32_value(1, value));
+    } else {
+      EXPECT_RC_OK(elem->set_int16_value(2, static_cast<ACE_CDR::Short>(value)));
+    }
+    ACE_CDR::Long actual = -1;
+    EXPECT_RC_OK(elem->get_int32_value(actual, DISCRIMINATOR_ID));
+    EXPECT_EQ(disc, actual);
+  }
+
+  void expect_key_order(DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, bool a_less, bool b_less)
+  {
+    bool result = false;
+    EXPECT_RC_OK(key_less_than(result, a, b));
+    EXPECT_EQ(a_less, result);
+    EXPECT_RC_OK(key_less_than(result, b, a));
+    EXPECT_EQ(b_less, result);
+  }
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_struct_sequence_elements)
+{
+  add_type<StructSeqKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<StructSeqKey>();
+  const ACE_CDR::Long base[] = {1, 10};
+  const ACE_CDR::Long other_differs[] = {1, 20};
+  const ACE_CDR::Long key_differs[] = {2, 10};
+  DDS::DynamicData_var a = make_sample(dt, base, 1, set_key_elem);
+  DDS::DynamicData_var b = make_sample(dt, other_differs, 1, set_key_elem);
+  DDS::DynamicData_var c = make_sample(dt, key_differs, 1, set_key_elem);
+  expect_key_order(a, b, false, false);
+  expect_key_order(a, c, true, false);
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_struct_array_elements)
+{
+  add_type<StructArrayKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<StructArrayKey>();
+  const ACE_CDR::Long base[] = {1, 10, 2, 10};
+  const ACE_CDR::Long other_differs[] = {1, 10, 2, 20};
+  const ACE_CDR::Long key_differs[] = {1, 10, 3, 10};
+  DDS::DynamicData_var a = make_sample(dt, base, 2, set_key_elem);
+  DDS::DynamicData_var b = make_sample(dt, other_differs, 2, set_key_elem);
+  DDS::DynamicData_var c = make_sample(dt, key_differs, 2, set_key_elem);
+  expect_key_order(a, b, false, false);
+  expect_key_order(c, a, false, true);
+}
+
+TEST_F(dds_DCPS_XTypes_Utils, key_less_than_union_sequence_elements)
+{
+  add_type<UnionSeqKey>();
+  DDS::DynamicType_var dt = get_dynamic_type<UnionSeqKey>();
+  const ACE_CDR::Long base[] = {0, 5};
+  const ACE_CDR::Long value_differs[] = {0, 6};
+  const ACE_CDR::Long disc_differs[] = {1, 5};
+  DDS::DynamicData_var a = make_sample(dt, base, 1, set_key_union_elem);
+  DDS::DynamicData_var b = make_sample(dt, value_differs, 1, set_key_union_elem);
+  DDS::DynamicData_var c = make_sample(dt, disc_differs, 1, set_key_union_elem);
+  // Only the discriminator is part of the key
+  expect_key_order(a, b, false, false);
+  expect_key_order(a, c, true, false);
 }
 
 TEST_F(dds_DCPS_XTypes_Utils, MemberPathParser)
@@ -944,6 +1044,149 @@ TEST_F(dds_DCPS_XTypes_Utils, remove_enumerators)
   checkTI(newEnumC, compAdded);
   EXPECT_EQ(compAdded.size(), 6u);
   checkAdded(compAdded);
+}
+
+namespace {
+  DynamicTypeImpl* make_type(TypeKind kind, const char* name)
+  {
+    DynamicTypeImpl* const type = new DynamicTypeImpl;
+    DDS::TypeDescriptor_var td = new TypeDescriptorImpl;
+    td->kind(kind);
+    td->name(name);
+    type->set_descriptor(td);
+    return type;
+  }
+
+  void add_member(DynamicTypeImpl* type, DDS::DynamicType_ptr member_type, bool optional = false)
+  {
+    DynamicTypeMemberImpl* const member = new DynamicTypeMemberImpl;
+    DDS::DynamicTypeMember_var member_var = member;
+    DDS::MemberDescriptor_var md = new MemberDescriptorImpl;
+    md->name("m");
+    md->id(type->get_member_count());
+    md->index(type->get_member_count());
+    md->type(member_type);
+    md->is_optional(optional);
+    member->set_descriptor(md);
+    type->insert_dynamic_member(member);
+  }
+
+  DDS::DynamicType_var node_type(TypeLookupService& tls, const GUID_t& guid = GUID_UNKNOWN)
+  {
+    const TypeIdentifier& ti = getCompleteTypeIdentifier<DynamicDataImpl_Node_xtag>();
+    const TypeMap& type_map = getCompleteTypeMap<DynamicDataImpl_Node_xtag>();
+    tls.add(type_map.begin(), type_map.end());
+    return tls.type_identifier_to_dynamic(ti, guid);
+  }
+}
+
+TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Recursive)
+{
+  TypeLookupService tls;
+  const DDS::DynamicType_var node = node_type(tls);
+  EXPECT_TRUE(dynamic_type_is_valid(node));
+}
+
+TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Cycles)
+{
+  // struct S { S s; };
+  DynamicTypeImpl* const s = make_type(TK_STRUCTURE, "S");
+  DDS::DynamicType_var s_var = s;
+  add_member(s, s);
+  EXPECT_FALSE(dynamic_type_is_valid(s));
+  s->clear();
+
+  // struct O { @optional O o; };
+  DynamicTypeImpl* const o = make_type(TK_STRUCTURE, "O");
+  DDS::DynamicType_var o_var = o;
+  add_member(o, o, true);
+  EXPECT_TRUE(dynamic_type_is_valid(o));
+  o->clear();
+
+  // struct B : B {};
+  DynamicTypeImpl* const b = make_type(TK_STRUCTURE, "B");
+  DDS::DynamicType_var b_var = b;
+  DDS::TypeDescriptor_var b_td;
+  b->get_descriptor(b_td);
+  b_td->base_type(b);
+  EXPECT_FALSE(dynamic_type_is_valid(b));
+  b_td->base_type(0);
+
+  // struct A { A_array a; }; through an array
+  DynamicTypeImpl* const a = make_type(TK_STRUCTURE, "A");
+  DDS::DynamicType_var a_var = a;
+  DynamicTypeImpl* const arr = make_type(TK_ARRAY, "A_array");
+  DDS::DynamicType_var arr_var = arr;
+  DDS::TypeDescriptor_var arr_td;
+  arr->get_descriptor(arr_td);
+  arr_td->element_type(a);
+  add_member(a, arr);
+  EXPECT_FALSE(dynamic_type_is_valid(a));
+  a->clear();
+  arr_td->element_type(0);
+}
+
+TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Incomplete)
+{
+  DynamicTypeImpl* const s = make_type(TK_STRUCTURE, "S");
+  DDS::DynamicType_var s_var = s;
+  DDS::DynamicType_var no_descriptor = new DynamicTypeImpl;
+  add_member(s, no_descriptor);
+  EXPECT_FALSE(dynamic_type_is_valid(s));
+  EXPECT_FALSE(dynamic_type_is_valid(0));
+}
+
+TEST(dds_DCPS_XTypes_Utils_DynamicTypeIsValid, Depth)
+{
+  const unsigned prev_max = Serializer::max_nesting_depth();
+  Serializer::max_nesting_depth(3);
+
+  // Structs nested by value: 3 levels pass, 4 fail. Primitives and aliases aren't levels.
+  DDS::DynamicType_var int32 = make_type(TK_INT32, "Int32");
+  DynamicTypeImpl* const inner = make_type(TK_STRUCTURE, "Inner");
+  DDS::DynamicType_var inner_var = inner;
+  add_member(inner, int32);
+  DynamicTypeImpl* const alias = make_type(TK_ALIAS, "InnerAlias");
+  DDS::DynamicType_var alias_var = alias;
+  DDS::TypeDescriptor_var alias_td;
+  alias->get_descriptor(alias_td);
+  alias_td->base_type(inner);
+  DynamicTypeImpl* const middle = make_type(TK_STRUCTURE, "Middle");
+  DDS::DynamicType_var middle_var = middle;
+  add_member(middle, alias);
+  DynamicTypeImpl* const outer = make_type(TK_STRUCTURE, "Outer");
+  DDS::DynamicType_var outer_var = outer;
+  add_member(outer, middle);
+  EXPECT_TRUE(dynamic_type_is_valid(outer));
+  DynamicTypeImpl* const top = make_type(TK_STRUCTURE, "Top");
+  DDS::DynamicType_var top_var = top;
+  add_member(top, outer);
+  EXPECT_FALSE(dynamic_type_is_valid(top));
+  inner->clear();
+  alias_td->base_type(0);
+  middle->clear();
+  outer->clear();
+  top->clear();
+
+  // Building a remote DynamicType counts every type reference, including through
+  // sequences. Node is 1 level by value, but its sequence is 3 references deep.
+  Serializer::max_nesting_depth(2);
+  {
+    TypeLookupService tls;
+    GUID_t remote = GUID_UNKNOWN;
+    remote.guidPrefix[0] = 1;
+    EXPECT_FALSE(dynamic_type_is_valid(node_type(tls, remote)));
+    EXPECT_TRUE(dynamic_type_is_valid(node_type(tls)));
+  }
+  Serializer::max_nesting_depth(3);
+  {
+    TypeLookupService tls;
+    GUID_t remote = GUID_UNKNOWN;
+    remote.guidPrefix[0] = 1;
+    EXPECT_TRUE(dynamic_type_is_valid(node_type(tls, remote)));
+  }
+
+  Serializer::max_nesting_depth(prev_max);
 }
 
 #endif // OPENDDS_SAFETY_PROFILE

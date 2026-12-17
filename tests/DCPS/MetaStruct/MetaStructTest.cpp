@@ -156,6 +156,9 @@ bool run_test_i(Encoding::Kind e)
   src.astra[0] = "hello";
   src.astra[1] = "world!";
   src.astra[2] = "goodbye";
+  src.ndu._default();
+  src.nms.l = 7;
+  src.nms.s = "nested";
   src.s = "hello";
 
   const MetaStruct& meta = getMetaStruct<Type>();
@@ -202,12 +205,14 @@ bool run_test_i(Encoding::Kind e)
     && checkVal(tgt.astra[0], src.astra[0], "astra[0]")
     && checkVal(tgt.astra[1], src.astra[1], "astra[1]")
     && checkVal(tgt.astra[2], src.astra[2], "astra[2]")
+    && checkVal(tgt.ndu._d(), src.ndu._d(), "ndu._d()")
+    && check(tgt.nms.l, src.nms.l, "nms.l", data.get(), Value::VAL_INT, meta, &Value::i_, e)
     && check(tgt.s.inout(), src.s.inout(), "s", data.get(), Value::VAL_STRING, meta, &Value::s_, e);
 }
 
 Encoding::Kind encodings[] = {
   Encoding::KIND_UNALIGNED_CDR,
-  //Encoding::KIND_XCDR1, // XTYPE-155
+  Encoding::KIND_XCDR1,
   Encoding::KIND_XCDR2,
 };
 

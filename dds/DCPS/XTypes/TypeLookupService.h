@@ -31,6 +31,18 @@ public:
   TypeLookupService();
   ~TypeLookupService();
 
+  /// Defers removing TypeObjects received from peers while references to cached TypeObjects are in use
+  class OpenDDS_Dcps_Export Pin {
+  public:
+    explicit Pin(const TypeLookupService* tls);
+    Pin(const Pin& other);
+    ~Pin();
+
+  private:
+    Pin& operator=(const Pin&);
+    TypeLookupService* tls_;
+  };
+
   /// For TypeAssignability
   const TypeObject& get_type_object(const TypeIdentifier& type_id) const;
   void add(const TypeIdentifier& ti, const TypeObject& tobj);
@@ -38,11 +50,19 @@ public:
   /// For TypeLookup_getTypes
   void get_type_objects(const TypeIdentifierSeq& type_ids,
     TypeIdentifierTypeObjectPairSeq& types) const;
-  void add_type_objects_to_cache(const TypeIdentifierTypeObjectPairSeq& types);
+  /// Caches TypeObjects received from a peer that match their TypeIdentifiers.
+  /// They are removed after every participant that sent them is removed.
+  void add_type_objects_to_cache(const TypeIdentifierTypeObjectPairSeq& types,
+                                 const DCPS::GUID_t& participant = DCPS::GUID_UNKNOWN);
+  void remove_participant(const DCPS::GUID_t& participant);
+  /// Keeps a TypeObject received from peers, and its dependencies, from being removed
+  void retain(const TypeIdentifier& type_id);
 
   /// For converting between complete to minimal TypeObject of remote types
   ///@{
   void update_type_identifier_map(const TypeIdentifierPairSeq& tid_pairs);
+  /// Adds pairs received from a peer that match converting the cached complete TypeObject
+  void add_remote_type_identifier_map(const TypeIdentifierPairSeq& tid_pairs);
   bool get_minimal_type_identifier(const TypeIdentifier& complete_ti, TypeIdentifier& minimal_ti) const;
   bool complete_to_minimal_type_object(const TypeObject& cto, TypeObject& mto) const;
   ///@}
@@ -70,7 +90,6 @@ public:
   void add(TypeMap::const_iterator begin, TypeMap::const_iterator end);
 
   bool type_object_in_cache(const TypeIdentifier& ti) const;
-  bool extensibility(TypeFlag extensibility_mask, const TypeIdentifier& ti) const;
 
   /// For caching and retrieving TypeInformation of remote endpoints
   void cache_type_info(const DDS::BuiltinTopicKey_t& key, const TypeInformation& type_info);
@@ -79,11 +98,29 @@ public:
 
 private:
   const TypeObject& get_type_object_i(const TypeIdentifier& type_id) const;
+  bool get_minimal_type_identifier_i(const TypeIdentifier& complete_ti, TypeIdentifier& minimal_ti) const;
+  bool complete_to_minimal_type_object_i(const TypeObject& cto, TypeObject& mto) const;
   void get_type_dependencies_i(const TypeIdentifierSeq& type_ids,
     TypeIdentifierWithSizeSeq& dependencies) const;
 
+  void unpin();
+  void erase_type_i(const TypeIdentifier& type_id);
+  void make_local_i(const TypeIdentifier& type_id);
+  void retain_i(const TypeIdentifier& type_id);
+  void credit_i(TypeIdentifierSet& sent, const TypeIdentifier& type_id);
+
   /// Contains both minimal and complete type mapping.
   TypeMap type_map_;
+
+  /// Number of participants that sent each removable TypeObject
+  typedef OPENDDS_MAP(TypeIdentifier, unsigned) RefCountMap;
+  RefCountMap remote_refs_;
+  typedef OPENDDS_MAP_CMP(DCPS::GUID_t, TypeIdentifierSet, DCPS::GUID_tKeyLessThan) ParticipantTypeMap;
+  ParticipantTypeMap participant_types_;
+  unsigned pins_;
+  TypeIdentifierSet pending_erase_;
+  /// Types passed to retain, kept when they or their dependencies arrive later
+  TypeIdentifierSet retained_;
 
   /// For dependencies of local types
   typedef OPENDDS_MAP(TypeIdentifier, TypeIdentifierWithSizeSeq) TypeIdentifierWithSizeSeqMap;
@@ -112,10 +149,11 @@ private:
   bool complete_to_minimal_bitset(const CompleteBitsetType& ct, MinimalBitsetType& mt) const;
 
 #ifndef OPENDDS_SAFETY_PROFILE
-  DDS::MemberDescriptor* complete_struct_member_to_member_descriptor(const CompleteStructMember& cm, const DCPS::GUID_t& guid);
-  DDS::MemberDescriptor* complete_union_member_to_member_descriptor(const CompleteUnionMember& cm, const DCPS::GUID_t& guid);
-  DDS::MemberDescriptor* complete_annotation_member_to_member_descriptor(const CompleteAnnotationParameter& cm, const DCPS::GUID_t& guid);
-  void complete_to_dynamic_i(DynamicTypeImpl* dt, const CompleteTypeObject& cto, const DCPS::GUID_t& guid);
+  DDS::MemberDescriptor* complete_struct_member_to_member_descriptor(const CompleteStructMember& cm, const DCPS::GUID_t& guid, unsigned depth);
+  DDS::MemberDescriptor* complete_union_member_to_member_descriptor(const CompleteUnionMember& cm, const DCPS::GUID_t& guid, unsigned depth);
+  DDS::MemberDescriptor* complete_annotation_member_to_member_descriptor(const CompleteAnnotationParameter& cm, const DCPS::GUID_t& guid, unsigned depth);
+  void complete_to_dynamic_i(DynamicTypeImpl* dt, const CompleteTypeObject& cto, const DCPS::GUID_t& guid, unsigned depth);
+  DDS::DynamicType_ptr type_identifier_to_dynamic_i(const TypeIdentifier& ti, const DCPS::GUID_t& guid, unsigned depth);
   void remove_guid_from_dynamic_map_i(const DCPS::GUID_t& guid, bool clear);
   GuidTypeMap gt_map_;
 #endif

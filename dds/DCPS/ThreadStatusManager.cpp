@@ -22,12 +22,14 @@ String ThreadInfo::get_bit_key() const
   return to_dds_string(thread_id) + (name.empty() ? "" : (" (" + name + ")"));
 }
 
-ThreadStatusManager::Thread::Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle)
+ThreadStatusManager::Thread::Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle,
+                                     ACE_UINT64 sequence)
   : info_({name, thread_id, handle})
   , bit_key_(info_.get_bit_key())
   , timestamp_(SystemTimePoint::now())
   , last_update_(MonotonicTimePoint::now())
   , last_status_change_(MonotonicTimePoint::now())
+  , sequence_(sequence)
   , status_(ThreadStatus_Active)
   , nesting_depth_(0)
   , detail1_(0)
@@ -39,9 +41,11 @@ void ThreadStatusManager::Thread::update(const MonotonicTimePoint& m_now,
                                          const SystemTimePoint& s_now,
                                          ThreadStatus next_status,
                                          const TimeDuration& bucket_limit,
-                                         bool nested, int detail1, int detail2)
+                                         bool nested, int detail1, int detail2,
+                                         ACE_UINT64 sequence)
 {
   timestamp_ = s_now;
+  sequence_ = sequence;
 
   if (nested) {
     (next_status == ThreadStatus_Active) ? ++nesting_depth_ : --nesting_depth_;
@@ -156,19 +160,25 @@ void ThreadStatusManager::ThreadContainer::set_manager_info(const ManagerInfo& m
   }
 }
 
-void ThreadStatusManager::ThreadContainer::add_thread(const Thread& thread)
+void ThreadStatusManager::ThreadContainer::add_thread(const String& name, const ThreadId& thread_id,
+                                                      ACE_thread_t handle)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   if (!manager_info_.update_thread_status()) {
     return;
   }
-  map_.insert(std::make_pair(thread.info().thread_id, thread));
+  const Thread thread(name, thread_id, handle, ++sequence_);
+  if (DCPS_debug_level > 4) {
+    ACE_DEBUG((LM_DEBUG, "(%P|%t) ThreadStatusManager::add_thread: "
+               "adding thread %C\n", thread.bit_key().c_str()));
+  }
+  map_.insert(std::make_pair(thread_id, thread));
   manager_info_.on_thread_started(thread);
 }
 
 void ThreadStatusManager::ThreadContainer::update(
   Thread::ThreadStatus status, bool finished, bool nested, int detail1, int detail2,
-  const MonotonicTimePoint& m_now, const SystemTimePoint& s_now, const ThreadId& thread_id)
+  const ThreadId& thread_id)
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   if (!manager_info_.update_thread_status()) {
@@ -183,11 +193,14 @@ void ThreadStatusManager::ThreadContainer::update(
     return;
   }
 
+  const MonotonicTimePoint m_now = MonotonicTimePoint::now();
+  const SystemTimePoint s_now = SystemTimePoint::now();
+
   const Map::iterator pos = map_.find(thread_id);
   if (pos != map_.end()) {
     Thread& thread = pos->second;
     if (update_thread_details) {
-      thread.update(m_now, s_now, status, manager_info_.bucket_limit(), nested, detail1, detail2);
+      thread.update(m_now, s_now, status, manager_info_.bucket_limit(), nested, detail1, detail2, ++sequence_);
     }
     if (finished) {
       manager_info_.on_thread_finished(thread);
@@ -206,21 +219,23 @@ void ThreadStatusManager::ThreadContainer::update(
   }
 }
 
-void ThreadStatusManager::ThreadContainer::harvest(const MonotonicTimePoint& start,
+// Updates are numbered by sequence_ under mutex_, so a harvest sees every update since after.
+void ThreadStatusManager::ThreadContainer::harvest(ACE_UINT64& after,
   ThreadStatusManager::List& running, ThreadStatusManager::List& finished) const
 {
   ACE_GUARD(ACE_Thread_Mutex, g, mutex_);
   for (Map::const_iterator pos = map_.begin(), limit = map_.end(); pos != limit; ++pos) {
-    if (pos->second.last_update() > start) {
+    if (pos->second.sequence() > after) {
       running.push_back(pos->second);
     }
   }
 
   for (List::const_iterator pos = finished_.begin(), limit = finished_.end(); pos != limit; ++pos) {
-    if (pos->last_update() > start) {
+    if (pos->sequence() > after) {
       finished.push_back(*pos);
     }
   }
+  after = sequence_;
 }
 
 ThreadStatusManager::ThreadContainer& ThreadStatusManager::get_container(const ThreadId& tid)
@@ -245,32 +260,22 @@ void ThreadStatusManager::update_manager_info(const ManagerInfo& copy)
 void ThreadStatusManager::add_thread(const String& name)
 {
   const ThreadId thread_id = get_thread_id();
-  const Thread thread(name, thread_id, ACE_OS::thr_self());
-
-  if (DCPS_debug_level > 4) {
-    ACE_DEBUG((LM_DEBUG, "(%P|%t) ThreadStatusManager::add_thread: "
-               "adding thread %C\n", thread.bit_key().c_str()));
-  }
-
-  get_container(thread_id).add_thread(thread);
+  get_container(thread_id).add_thread(name, thread_id, ACE_OS::thr_self());
 }
 
 void ThreadStatusManager::update_i(Thread::ThreadStatus status, bool finished,
                                    bool nested, int detail1, int detail2)
 {
-  const MonotonicTimePoint m_now = MonotonicTimePoint::now();
-  const SystemTimePoint s_now = SystemTimePoint::now();
   const ThreadId thread_id = get_thread_id();
-
-  get_container(thread_id).update(status, finished, nested, detail1, detail2, m_now, s_now, thread_id);
+  get_container(thread_id).update(status, finished, nested, detail1, detail2, thread_id);
 }
 
-void ThreadStatusManager::harvest(const MonotonicTimePoint& start,
+void ThreadStatusManager::harvest(HarvestPosition& position,
                                   ThreadStatusManager::List& running,
                                   ThreadStatusManager::List& finished) const
 {
   for (size_t i = 0; i < NUM_CONTAINERS; ++i) {
-    containers_[i].harvest(start, running, finished);
+    containers_[i].harvest(position.sequence[i], running, finished);
   }
 }
 

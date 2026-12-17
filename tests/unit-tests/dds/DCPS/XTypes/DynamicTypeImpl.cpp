@@ -213,6 +213,44 @@ TEST_F(dds_DCPS_XTypes_DynamicTypeImpl, CompleteToDynamicType_MyAliasStruct)
   test_conversion<DCPS::MyModCompleteToDynamic_MyAliasStruct_xtag>(expected_alias_dt);
 }
 
+TEST(dds_DCPS_XTypes_DynamicTypeImpl_GetBaseType, CyclicAlias)
+{
+  XTypes::DynamicTypeImpl* const alias_a = new XTypes::DynamicTypeImpl();
+  DDS::DynamicType_var alias_a_var = alias_a;
+  XTypes::DynamicTypeImpl* const alias_b = new XTypes::DynamicTypeImpl();
+  DDS::DynamicType_var alias_b_var = alias_b;
+  DDS::TypeDescriptor_var td_a = new XTypes::TypeDescriptorImpl();
+  td_a->kind(XTypes::TK_ALIAS);
+  td_a->base_type(alias_b);
+  alias_a->set_descriptor(td_a);
+  DDS::TypeDescriptor_var td_b = new XTypes::TypeDescriptorImpl();
+  td_b->kind(XTypes::TK_ALIAS);
+  td_b->base_type(alias_a);
+  alias_b->set_descriptor(td_b);
+
+  EXPECT_FALSE(XTypes::get_base_type(alias_a));
+
+  XTypes::DynamicTypeImpl* const alias_self = new XTypes::DynamicTypeImpl();
+  DDS::DynamicType_var alias_self_var = alias_self;
+  DDS::TypeDescriptor_var td_self = new XTypes::TypeDescriptorImpl();
+  td_self->kind(XTypes::TK_ALIAS);
+  td_self->base_type(alias_self);
+  alias_self->set_descriptor(td_self);
+  EXPECT_FALSE(XTypes::get_base_type(alias_self));
+  alias_self->clear();
+
+  // Acyclic chains still resolve
+  DDS::DynamicType_var int32 = new XTypes::DynamicTypeImpl();
+  DDS::TypeDescriptor_var td_int32 = new XTypes::TypeDescriptorImpl();
+  td_int32->kind(XTypes::TK_INT32);
+  dynamic_cast<XTypes::DynamicTypeImpl*>(int32.in())->set_descriptor(td_int32);
+  td_b->base_type(int32);
+  EXPECT_EQ(int32.in(), XTypes::get_base_type(alias_a).in());
+
+  alias_a->clear();
+  alias_b->clear();
+}
+
 TEST_F(dds_DCPS_XTypes_DynamicTypeImpl, CompleteToDynamicType_StructWithTypedefMember)
 {
   XTypes::DynamicTypeImpl* swtm_dt = new XTypes::DynamicTypeImpl();
@@ -296,7 +334,7 @@ TEST_F(dds_DCPS_XTypes_DynamicTypeImpl, CompleteToDynamicType_MyUnion)
   DDS::MemberDescriptor_var long_expected_md = new XTypes::MemberDescriptorImpl();
   //long_expected_dtm->set_parent(expected_union_dt);
   long_expected_md->name("l");
-  long_expected_md->id(0);
+  long_expected_md->id(1);
   long_expected_md->index(0);
   long_expected_md->try_construct_kind(DDS::DISCARD);
   long_expected_md->label().length(1);
@@ -307,7 +345,7 @@ TEST_F(dds_DCPS_XTypes_DynamicTypeImpl, CompleteToDynamicType_MyUnion)
   DDS::MemberDescriptor_var char_expected_md = new XTypes::MemberDescriptorImpl();
   //char_expected_dtm->set_parent(expected_union_dt);
   char_expected_md->name("c");
-  char_expected_md->id(1);
+  char_expected_md->id(2);
   char_expected_md->index(1);
   char_expected_md->try_construct_kind(DDS::DISCARD);
   char_expected_md->label().length(1);
@@ -318,7 +356,7 @@ TEST_F(dds_DCPS_XTypes_DynamicTypeImpl, CompleteToDynamicType_MyUnion)
   DDS::MemberDescriptor_var short_expected_md = new XTypes::MemberDescriptorImpl();
   //short_expected_dtm->set_parent(expected_union_dt);
   short_expected_md->name("s");
-  short_expected_md->id(2);
+  short_expected_md->id(3);
   short_expected_md->index(2);
   short_expected_md->try_construct_kind(DDS::DISCARD);
   short_expected_md->is_default_label(1);

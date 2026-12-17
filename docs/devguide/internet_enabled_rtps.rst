@@ -256,9 +256,28 @@ The command-line options for the RtpsRelay:
 
 .. option:: -LogActivity 0|1
 
+  .. deprecated:: 3.35.0
+
+    Use :option:`-ActivityLogLevel` instead.
+
   :ref:`Config store key <config-store-keys>`: ``RTPS_RELAY_LOG_ACTIVITY``
 
   Enable/disable logging of activity events.
+
+.. option:: -ActivityLogLevel <level>
+
+  :ref:`Config store key <config-store-keys>`: ``RTPS_RELAY_ACTIVITY_LOG_LEVEL``
+
+  Set the activity log level for the relay. Possible values are:
+
+  - 0: No logging
+  - 1: Log lifecycle events
+  - 2: Log discovery and admission events
+  - 3: Log certificate identity matching events
+  - 4: Log expiration, rejection and refresh events
+
+  A specified log level enables logging for that level and all lower levels. The default value is 1.
+  Note that this is different from the default value of the deprecated ``-LogActivity`` option, which is 0 (disabled).
 
 .. option:: -LogHttp 0|1
 
@@ -308,7 +327,13 @@ The command-line options for the RtpsRelay:
 
   :ref:`Config store key <config-store-keys>`: ``RTPS_RELAY_UTILIZATION_LIMIT``
 
-  If :cfg:prop:`thread monitoring is enabled <DCPSThreadStatusInterval>`, the RtpsRelay will not accept new client participants if the CPU utilization of any thread is above this limit, default .95.
+  If :cfg:prop:`thread monitoring is enabled <DCPSThreadStatusInterval>`, the RtpsRelay will not accept new client participants if the thread activity utilization of any thread is above this limit, default .95.
+
+.. option:: -UtilizationLimitTolerance <integer>
+
+  :ref:`Config store key <config-store-keys>`: ``RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE``
+
+  If :cfg:prop:`thread monitoring is enabled <DCPSThreadStatusInterval>`, the RtpsRelay will allow a thread to exceed the utilization limit this many times consecutively before rejecting new clients, default 2.
 
 .. option:: -AdmissionControlQueueSize <count>
 
@@ -432,6 +457,16 @@ The command-line options for the RtpsRelay:
   e.g., cache hits/misses, cache updates and prunes.
   The default is 0 (disabled).
 
+.. option:: -EarlyAdmissionQueueFreeup 0|1
+
+  :ref:`Config store key <config-store-keys>`: ``RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP``
+
+  Specify whether to remove an entry from the admission control queue when the relay detects that a reader or writer
+  from the corresponding client participant is no longer alive. This is taken as a rough indicator that the client
+  participant is disconnecting from the relay, and its entry in the admission queue can be removed to allow other
+  participants to be admitted.
+  The default is 0 (disabled).
+
 .. _internet_enabled_rtps--rtps_relay_control:
 
 RtpsRelayControl
@@ -448,6 +483,7 @@ DomainParticipantFactory.  Therefore options like ``-DCPSConfigFile`` are all su
 In most cases, the same config file used for the RtpsRelay can be used for RtpsRelayControl.
 If a different config file is desired, it must configure the Relay Domain with compatible discovery
 and transport options.
+Any participant that can reach the Relay Domain can change the relays' configuration, so the Relay Domain must be isolated as described in :ref:`internet_enabled_rtps--deployment-considerations`.
 
 The command-line options specific to ``RtpsRelayControl`` are:
 
@@ -513,6 +549,11 @@ Load balancing can be achieved by having the participants choose a relay accordi
 To support this usage, the RtpsRelay includes a :ref:`web server <internet_enabled_rtps--metadisc-server>` which can be configured to serve the public IP address of the relay.
 These web server ports would be exposed via a centralized load balancer.
 A participant, then, could access the HTTP load balancer to select a relay.
+
+The Relay Participant does not use DDS Security, even when the Application Participant does.
+Relay instances trust everything they receive in the Relay Domain (:option:`RtpsRelay -RelayDomain`), including information from other relays and configuration changes from :ref:`internet_enabled_rtps--rtps_relay_control`.
+The Relay Domain and the horizontal ports (:option:`RtpsRelay -HorizontalAddress`) must therefore only be reachable by the relays and trusted control applications, for example through an isolated (virtual) network.
+They must not be exposed to the public Internet or to clients.
 
 .. _internet_enabled_rtps--interactive-connectivity-establishment-ice-for-rtps:
 .. _ice:

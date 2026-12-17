@@ -26,6 +26,7 @@
 #include <dds/DCPS/ReactorTask.h>
 #include <dds/DCPS/ReactorEvent.h>
 #include <dds/DCPS/SporadicEvent.h>
+#include <dds/DCPS/ThreadStatusManager.h>
 #include <dds/DCPS/TimeTypes.h>
 
 #include <dds/DCPS/security/framework/SecurityConfig_rch.h>
@@ -218,12 +219,14 @@ public:
   VendorId_t get_vendor_id_i(const GUID_t& guid) const;
 
   /**
-   * Combines get_vendor_id() and participant_uses_rtps_duration_fraction()
-   * into a single locked lookup, for callers that need both for the same guid.
+   * Combines get_vendor_id(), participant_uses_rtps_duration_fraction(), and
+   * whether the participant uses XTypes TypeConsistencyEnforcementQosPolicyKind_t
+   * values into a single locked lookup, for callers that need all of them for the same guid.
    */
-  void get_vendor_id_and_duration_encoding(const GUID_t& guid,
-                                            VendorId_t& vendor_id,
-                                            bool& uses_rtps_duration_fraction) const;
+  void get_vendor_id_and_encodings(const GUID_t& guid,
+                                   VendorId_t& vendor_id,
+                                   bool& uses_rtps_duration_fraction,
+                                   bool& uses_xtypes_type_consistency_kind) const;
 
   OPENDDS_SET(DDS::UInt32) get_ignored_user_tags() const;
 
@@ -393,8 +396,9 @@ private:
             const DDS::DomainParticipantQos& qos,
             XTypes::TypeLookupService_rch tls);
 
-  // lock_ must be held before calling this.
+  // lock_ must be held before calling these.
   bool participant_uses_rtps_duration_fraction_i(const DCPS::GUID_t& guid) const;
+  bool participant_uses_xtypes_type_consistency_kind_i(const DCPS::GUID_t& guid) const;
 
   mutable ACE_Thread_Mutex lock_;
   DCPS::RcHandle<DCPS::BitSubscriber> bit_subscriber_;
@@ -581,7 +585,7 @@ private:
 #ifndef DDS_HAS_MINIMUM_BIT
     void thread_status_task();
     DCPS::PeriodicEvent_rch thread_status_event_;
-    DCPS::MonotonicTimePoint last_thread_status_harvest_;
+    DCPS::ThreadStatusManager::HarvestPosition last_thread_status_harvest_;
 #endif
     DCPS::RcHandle<DCPS::InternalDataReader<DCPS::NetworkInterfaceAddress> > network_interface_address_reader_;
 #if OPENDDS_CONFIG_SECURITY

@@ -274,6 +274,14 @@ TEST(dds_DCPS_ConfigStoreImpl, set_get_StringList)
   EXPECT_EQ(store.get("key", default_list), default_list);
   store.set("key", other_list);
   EXPECT_EQ(store.get("key", default_list), other_list);
+
+  // Whitespace around elements is trimmed (GitHub issue #1470).
+  store.set_string("key", "net1, net2 ,net3");
+  ConfigStoreImpl::StringList trimmed_list;
+  trimmed_list.push_back("net1");
+  trimmed_list.push_back("net2");
+  trimmed_list.push_back("net3");
+  EXPECT_EQ(store.get("key", default_list), trimmed_list);
 }
 
 TEST(dds_DCPS_ConfigStoreImpl, set_get_IntList)
@@ -678,6 +686,11 @@ TEST(dds_DCPS_ConfigStoreImpl, get_section_values)
 
   const ConfigStoreImpl::StringMap sm = config_store.get_section_values("MYPREFIX_MY_SECTION");
   EXPECT_EQ(sm, expected_sm);
+
+  // A section whose name extends this one's isn't part of it
+  config_store.set("MYPREFIX_MY_SECTION2", "@my_section2");
+  config_store.set("MYPREFIX_MY_SECTION2_KEY", "value");
+  EXPECT_EQ(config_store.get_section_values("MYPREFIX_MY_SECTION"), expected_sm);
 }
 
 TEST(dds_DCPS_ConfigStoreImpl, delete_section)

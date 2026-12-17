@@ -114,6 +114,9 @@ namespace XTypes {
     const_iterator end() const { return members.end(); }
   };
 
+  /// Longest alias chain resolved before treating it as cyclic
+  const size_t MAX_ALIAS_CHAIN_LENGTH = 64;
+
   // Based on dds-xtypes_typeobject.idl
 
   // The types in this file shall be serialized with XCDR encoding version 2
@@ -299,7 +302,7 @@ namespace XTypes {
   typedef MemberFlag CollectionElementFlag;   // T1, T2, X
   typedef MemberFlag StructMemberFlag;        // T1, T2, O, M, K, X
   typedef MemberFlag UnionMemberFlag;         // T1, T2, D, X
-  typedef MemberFlag UnionDiscriminatorFlag;  // T1, T2, K
+  typedef MemberFlag UnionDiscriminatorFlag;  // T1, T2, M, K (M per 7.2.2.4.4.4.6, not in Annex B)
   typedef MemberFlag EnumeratedLiteralFlag;   // D
   typedef MemberFlag AnnotationParameterFlag; // Unused. No flags apply
   typedef MemberFlag AliasMemberFlag;         // Unused. No flags apply
@@ -3273,6 +3276,12 @@ namespace XTypes {
   TypeIdentifier makeTypeIdentifier(const TypeObject& type_object,
                                     const DCPS::Encoding* encoding_option = 0);
 
+  /// Hash of a strongly connected component's members, in scc_index order, as opendds_idl
+  /// computes it: references to the component (same kind, hash, and length) count as zero.
+  OpenDDS_Dcps_Export
+  void make_scc_hash(EquivalenceHash& hash, const StronglyConnectedComponentId& scc,
+                     const TypeObjectSeq& members, const DCPS::Encoding* encoding_option = 0);
+
   template <typename T>
   void serialize_type_info(const TypeInformation& type_info, T& seq,
                            const DCPS::Encoding* encoding_option = 0)
@@ -3508,13 +3517,18 @@ bool operator>>(Serializer& strm, XTypes::Sequence<T>& seq)
     return false;
   }
 
+  Serializer::ScopedReadLimit read_limit(strm, total_size, true, true);
+  if (!read_limit.valid()) {
+    return false;
+  }
+
   const size_t end_of_seq = strm.rpos() + total_size;
   ACE_CDR::ULong length;
   if (!(strm >> length)) {
     return false;
   }
 
-  if (length > strm.length()) {
+  if (!strm.check_size(length, 1u)) {
     // if encoded incorrectly, the first 4 bytes of the elements were read
     // as if they were the length - this may end up being larger than the
     // number of bytes remaining in the Serializer
@@ -3550,13 +3564,18 @@ bool operator>>(Serializer& strm, NestedKeyOnly<XTypes::Sequence<T> >& seq)
     return false;
   }
 
+  Serializer::ScopedReadLimit read_limit(strm, total_size, true, true);
+  if (!read_limit.valid()) {
+    return false;
+  }
+
   const size_t end_of_seq = strm.rpos() + total_size;
   ACE_CDR::ULong length;
   if (!(strm >> length)) {
     return false;
   }
 
-  if (length > strm.length()) {
+  if (!strm.check_size(length, 1u)) {
     // if encoded incorrectly, the first 4 bytes of the elements were read
     // as if they were the length - this may end up being larger than the
     // number of bytes remaining in the Serializer

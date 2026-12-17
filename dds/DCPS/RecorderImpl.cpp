@@ -32,6 +32,7 @@
 #endif
 
 #include "XTypes/DynamicDataXcdrReadImpl.h"
+#include "XTypes/Utils.h"
 
 #include "transport/framework/EntryExit.h"
 #include "transport/framework/TransportExceptions.h"
@@ -234,6 +235,13 @@ RecorderImpl::add_to_dynamic_type_map(const GUID_t& pub_id, const XTypes::TypeId
 {
   XTypes::TypeLookupService_rch tls = participant_servant_->get_type_lookup_service();
   DDS::DynamicType_var dt = tls->type_identifier_to_dynamic(ti, pub_id);
+  if (!XTypes::dynamic_type_is_valid(dt)) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: RecorderImpl::add_to_dynamic_type_map: "
+                 "invalid DynamicType for %C\n", LogGuid(pub_id).c_str()));
+    }
+    return;
+  }
   if (DCPS_debug_level >= 4) {
     ACE_DEBUG((LM_DEBUG,
                "(%P|%t) RecorderImpl::add_association: "
@@ -1008,13 +1016,6 @@ DDS::DynamicData_ptr RecorderImpl::get_dynamic_data(const RawDataSample& sample)
   DDS::DynamicType_var dt = dt_found->second;
   XTypes::DynamicDataXcdrReadImpl* dd = new XTypes::DynamicDataXcdrReadImpl(sample.sample_.get(), enc, dt);
   DDS::DynamicData_var dd_var = dd;
-  if (!dd->check_xcdr1_mutable(dt)) {
-    if (log_level >= LogLevel::Notice) {
-      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: RecorderImpl::get_dynamic_data: "
-        "Encountered unsupported combination of XCDR1 encoding and mutable extensibility.\n"));
-    }
-    return 0;
-  }
   return dd_var._retn();
 }
 #endif

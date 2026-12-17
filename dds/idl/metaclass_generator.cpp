@@ -4,6 +4,7 @@
  */
 
 #include "metaclass_generator.h"
+#include "tao_idl_compat.h"
 
 #include "marshal_generator.h"
 #include "field_info.h"
@@ -134,7 +135,7 @@ namespace {
   get_raw_field(AST_Field* field)
   {
     const bool use_cxx11 = be_global->language_mapping() == BE_GlobalData::LANGMAP_CXX11;
-    const char* fieldName = field->local_name()->get_string();
+    const char* fieldName = tao_idl_compat::c_str(field->local_name()->get_string());
     const std::string idl_name = canonical_name(field);
     be_global->impl_ <<
       "    if (std::strcmp(field, \"" << idl_name << "\") == 0) {\n"
@@ -210,7 +211,7 @@ namespace {
     const bool use_cxx11 = be_global->language_mapping() == BE_GlobalData::LANGMAP_CXX11;
     Classification cls = classify(field->field_type());
     if (!(cls & CL_SCALAR)) return;
-    const char* fieldName = field->local_name()->get_string();
+    const char* fieldName = tao_idl_compat::c_str(field->local_name()->get_string());
     const std::string idl_name = canonical_name(field);
     be_global->impl_ <<
       "    if (std::strcmp(field, \"" << idl_name << "\") == 0) {\n";
@@ -623,8 +624,9 @@ std::string metaclass_generator::gen_union_branch(const std::string&, AST_Decl* 
     ss << call_gen_skip_over(br_type, field_type_name(dynamic_cast<AST_Field*>(branch), br_type),
                              get_tag_name(scoped_helper(deepest_named_type(br_type)->name(), "::")));
   }
+  // Consume the PID_SENTINEL that ends an XCDR1 mutable union (a no-op otherwise)
   ss <<
-    "    return true;\n";
+    "    return is_mutable ? strm.read_list_end_parameter_id() : true;\n";
   return ss.str();
 }
 
@@ -678,8 +680,9 @@ metaclass_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
       "  }\n";
     if (generateSwitchForUnion(node, "disc", gen_union_branch, branches, discriminator, "", "", "",
                                false, true, false)) {
+      // No branch matched, so the sentinel is next
       be_global->impl_ <<
-        "  return true;\n";
+        "  return is_mutable ? strm.read_list_end_parameter_id() : true;\n";
     }
   }
   return true;

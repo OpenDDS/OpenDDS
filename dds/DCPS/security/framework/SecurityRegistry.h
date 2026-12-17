@@ -108,8 +108,11 @@ private:
     DCPS::String get_auth_name() const;
     DCPS::String get_access_control_name() const;
     DCPS::String get_crypto_name() const;
+    DCPS::String get_utility_name() const;
 
     ConfigPropertyList get_properties() const;
+    /// Values of this section, without those of sections whose names extend this one
+    DCPS::ConfigStoreImpl::StringMap section_values() const;
 
   private:
     const DCPS::String name_;
@@ -125,11 +128,11 @@ private:
   SecurityRegistry();
   ~SecurityRegistry();
 
-  int load_security_sections(ACE_Configuration_Heap& cf, ConfigEntryMap& entries);
-
   /// For internal use by OpenDDS DCPS layer:
   /// Dynamically load the library for the supplied security plugin type.
-  void load_security_plugin_lib(const OPENDDS_STRING& security_plugin_type);
+  bool load_security_plugin_lib(const OPENDDS_STRING& security_plugin_type);
+
+  static int load_security_plugin_directives(LibDirectiveMap& directives);
 
   bool find_config(const OPENDDS_STRING& name, SecurityConfig_rch& config);
   bool add_config(const OPENDDS_STRING& name, SecurityConfig_rch& config);
@@ -137,8 +140,12 @@ private:
   typedef ACE_SYNCH_MUTEX LockType;
   typedef ACE_Guard<LockType> GuardType;
 
+  typedef OPENDDS_MAP(OPENDDS_STRING, DCPS::ConfigStoreImpl::StringMap) SectionValuesMap;
+
   ConfigEntryMap config_entries_;
   ConfigMap config_map_;
+  /// Section values that each config created from a [security] section used
+  SectionValuesMap section_config_values_;
   InstMap registered_plugins_;
   LibDirectiveMap lib_directive_map_;
   mutable SecurityConfig_rch default_config_;

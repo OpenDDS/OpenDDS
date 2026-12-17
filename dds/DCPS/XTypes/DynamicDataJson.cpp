@@ -16,12 +16,14 @@
 #include "Utils.h"
 
 #include <dds/DCPS/RapidJsonWrapper.h>
+#include <dds/DCPS/Serializer.h>
 #include <dds/DCPS/debug.h>
 
 #include <ace/Basic_Types.h>
 #include <ace/Log_Msg.h>
 #include <ace/OS_NS_string.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -318,28 +320,12 @@ int hex_nibble(char c)
   return -1;
 }
 
-char* float128_bytes(ACE_CDR::LongDouble& value)
-{
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-  return reinterpret_cast<char*>(&value);
-#else
-  return value.ld;
-#endif
-}
-
 void float128_big_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
 {
-  ACE_CDR::LongDouble canonical = value;
-  canonicalize_float128_padding(canonical);
-  const char* const src = float128_bytes(canonical);
-#if defined(ACE_BIG_ENDIAN)
-  ACE_OS::memcpy(bytes, src, 16);
-#else
-  for (size_t i = 0; i != 16; ++i) {
-    bytes[i] = src[15 - i];
-  }
+  DCPS::longdouble_to_binary128(value, bytes);
+#ifndef ACE_BIG_ENDIAN
+  std::reverse(bytes, bytes + 16);
 #endif
-
 }
 
 bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
@@ -363,13 +349,16 @@ bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
     }
     bytes[i] = static_cast<char>((high << 4) | low);
   }
-
-  char* const dest = float128_bytes(value);
-#if defined(ACE_BIG_ENDIAN)
-  ACE_OS::memcpy(dest, bytes, 16);
-#else
-  for (size_t i = 0; i != 16; ++i) {
-    dest[i] = bytes[15 - i];
+#ifndef ACE_BIG_ENDIAN
+  std::reverse(bytes, bytes + 16);
+#endif
+  DCPS::binary128_to_longdouble(bytes, value);
+#ifdef OPENDDS_X87_LONG_DOUBLE
+  char round_trip[16];
+  DCPS::longdouble_to_binary128(value, round_trip);
+  if (std::memcmp(bytes, round_trip, 16) && DCPS::log_level >= DCPS::LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: dynamic_data_json: float128 %C was rounded to fit long double\n",
+      text));
   }
 #endif
   return true;
@@ -614,11 +603,43 @@ bool discriminator_variant_key(
   }
 }
 
+struct PopulateContext : DynamicDataJsonOptions {
+  explicit PopulateContext(const DynamicDataJsonOptions& options)
+    : DynamicDataJsonOptions(options)
+    , depth(0)
+  {}
+
+  /// Number of structs, unions, and collections being populated
+  mutable unsigned depth;
+};
+
+class ScopedPopulateDepth {
+public:
+  ScopedPopulateDepth(const PopulateContext& context, const std::string& path)
+    : context_(context)
+    , valid_(++context.depth <= DCPS::Serializer::max_nesting_depth())
+  {
+    if (!valid_ && DCPS::log_level >= DCPS::LogLevel::Error) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: dynamic_data_json: "
+        "exceeded the maximum nesting depth of %u at %C\n",
+        DCPS::Serializer::max_nesting_depth(), path.c_str()));
+    }
+  }
+
+  ~ScopedPopulateDepth() { --context_.depth; }
+
+  bool valid() const { return valid_; }
+
+private:
+  const PopulateContext& context_;
+  const bool valid_;
+};
+
 DDS::ReturnCode_t populate_value(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path);
 
 DDS::ReturnCode_t populate_member(
@@ -626,7 +647,7 @@ DDS::ReturnCode_t populate_member(
   DDS::MemberId id,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   DDS::DynamicType_var base = get_base_type(type);
@@ -757,10 +778,14 @@ DDS::ReturnCode_t populate_structure(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsObject()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -805,7 +830,7 @@ DDS::ReturnCode_t populate_union_with_discriminator(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path,
   JsonValue::ConstMemberIterator discriminator)
 {
@@ -891,7 +916,7 @@ DDS::ReturnCode_t populate_union_active_member(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   JsonValue::ConstMemberIterator branch = value.MemberEnd();
@@ -916,10 +941,14 @@ DDS::ReturnCode_t populate_union(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsObject()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -938,10 +967,14 @@ DDS::ReturnCode_t populate_collection(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsArray()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -979,10 +1012,14 @@ DDS::ReturnCode_t populate_map(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsArray()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -1048,7 +1085,7 @@ DDS::ReturnCode_t populate_value(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   DDS::DynamicType_var base = get_base_type(type);
@@ -1416,7 +1453,8 @@ DDS::ReturnCode_t dynamic_data_from_json(
   }
 
   JsonDocument document;
-  document.Parse(json);
+  // Iterative parsing doesn't recurse for nested JSON values
+  document.Parse<rapidjson::kParseIterativeFlag>(json);
   if (document.HasParseError()) {
     report_error("failed to parse JSON at offset " + dynamic_data_json_value_to_string(document.GetErrorOffset()));
     return DDS::RETCODE_BAD_PARAMETER;
@@ -1424,7 +1462,8 @@ DDS::ReturnCode_t dynamic_data_from_json(
 
   DDS::DynamicType_var type = data->type();
   DDS::DynamicType_var base = get_base_type(type);
-  DDS::ReturnCode_t rc = populate_value(data, base, document, options, "$");
+  const PopulateContext context(options);
+  DDS::ReturnCode_t rc = populate_value(data, base, document, context, "$");
   if (rc != DDS::RETCODE_OK) {
     report_error("failed to populate DynamicData for " + type_name(base));
   }

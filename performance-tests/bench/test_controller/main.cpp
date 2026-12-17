@@ -49,6 +49,8 @@ int handle_report(const Bench::TestController::Report& report,
 
 int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 {
+  Bench::ignore_sigpipe();
+
   int result = EXIT_SUCCESS;
   const char* cstr = ACE_OS::getenv("BENCH_ROOT");
   bench_root = cstr ? cstr : "";
@@ -168,6 +170,11 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
           << "--override-start-time N                      Override the system-wide starting time." << std::endl
           << "--override-stop-time N                       Override the system-wide stopping time." << std::endl
           << "--override-destruction-time N                Override the system-wide destruction time." << std::endl
+          << "--local-only                 Rewrite worker DDS configs so no DDS traffic leaves" << std::endl
+          << "                             the host (unicast discovery on loopback, multicast" << std::endl
+          << "                             TTL 0). For running every node controller on one host" << std::endl
+          << "                             where network traffic is blocked. Only RTPS discovery" << std::endl
+          << "                             and rtps_udp transports are rewritten." << std::endl
           << "--tag TAG                    Specify a tag for which the user wants to collect" << std::endl
           << "                             the statistics information. User can specify multiple" << std::endl
           << "                             --tag options, each with a single tag." << std::endl
@@ -207,6 +214,8 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
         overrides.stop_time_delta = get_option_argument_uint(i, argc, argv);
       } else if (!ACE_OS::strcmp(argument, ACE_TEXT("--override-destruction-time"))) {
         overrides.destruction_time_delta = get_option_argument_uint(i, argc, argv);
+      } else if (!ACE_OS::strcmp(argument, ACE_TEXT("--local-only"))) {
+        overrides.local_only = true;
       } else if (!ACE_OS::strcmp(argument, ACE_TEXT("--tag"))) {
         tags.insert(get_option_argument(i, argc, argv));
       } else if (!ACE_OS::strcmp(argument, ACE_TEXT("--json"))) {
@@ -368,6 +377,10 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 
   try {
     DdsEntities dds_entities(dpf, domain);
+    if (overrides.local_only && preallocated_scenario_input_path.size()) {
+      std::cerr << "--local-only can't be applied to a preallocated scenario" << std::endl;
+      return 1;
+    }
     ScenarioManager scenario_manager(bench_root, test_context_path, overrides, dds_entities);
 
     // Part 1: Get What Needs to be Broadcast

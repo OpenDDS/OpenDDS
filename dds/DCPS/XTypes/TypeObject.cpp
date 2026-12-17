@@ -368,6 +368,108 @@ TypeIdentifier makeTypeIdentifier(const TypeObject& type_object, const DCPS::Enc
   return ti;
 }
 
+namespace {
+  void zero_scc_refs(TypeIdentifier& ti, const StronglyConnectedComponentId& scc)
+  {
+    switch (ti.kind()) {
+    case TI_PLAIN_SEQUENCE_SMALL:
+      zero_scc_refs(*ti.seq_sdefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_SEQUENCE_LARGE:
+      zero_scc_refs(*ti.seq_ldefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_ARRAY_SMALL:
+      zero_scc_refs(*ti.array_sdefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_ARRAY_LARGE:
+      zero_scc_refs(*ti.array_ldefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_MAP_SMALL:
+      zero_scc_refs(*ti.map_sdefn().element_identifier, scc);
+      zero_scc_refs(*ti.map_sdefn().key_identifier, scc);
+      break;
+    case TI_PLAIN_MAP_LARGE:
+      zero_scc_refs(*ti.map_ldefn().element_identifier, scc);
+      zero_scc_refs(*ti.map_ldefn().key_identifier, scc);
+      break;
+    case TI_STRONGLY_CONNECTED_COMPONENT:
+      {
+        StronglyConnectedComponentId& ref = ti.sc_component_id();
+        if (ref.sc_component_id.kind == scc.sc_component_id.kind &&
+            std::memcmp(ref.sc_component_id.hash, scc.sc_component_id.hash, sizeof(EquivalenceHash)) == 0 &&
+            ref.scc_length == scc.scc_length) {
+          std::memset(ref.sc_component_id.hash, 0, sizeof(EquivalenceHash));
+        }
+      }
+      break;
+    }
+  }
+
+  template <typename T>
+  void zero_scc_refs_in_members(T& members, const StronglyConnectedComponentId& scc)
+  {
+    for (ACE_CDR::ULong i = 0; i < members.length(); ++i) {
+      zero_scc_refs(members[i].common.member_type_id, scc);
+    }
+  }
+
+  template <typename T>
+  void zero_scc_refs_in_type(T& type, const StronglyConnectedComponentId& scc)
+  {
+    switch (type.kind) {
+    case TK_ALIAS:
+      zero_scc_refs(type.alias_type.body.common.related_type, scc);
+      break;
+    case TK_ANNOTATION:
+      zero_scc_refs_in_members(type.annotation_type.member_seq, scc);
+      break;
+    case TK_STRUCTURE:
+      zero_scc_refs(type.struct_type.header.base_type, scc);
+      zero_scc_refs_in_members(type.struct_type.member_seq, scc);
+      break;
+    case TK_UNION:
+      zero_scc_refs(type.union_type.discriminator.common.type_id, scc);
+      for (ACE_CDR::ULong i = 0; i < type.union_type.member_seq.length(); ++i) {
+        zero_scc_refs(type.union_type.member_seq[i].common.type_id, scc);
+      }
+      break;
+    case TK_SEQUENCE:
+      zero_scc_refs(type.sequence_type.element.common.type, scc);
+      break;
+    case TK_ARRAY:
+      zero_scc_refs(type.array_type.element.common.type, scc);
+      break;
+    case TK_MAP:
+      zero_scc_refs(type.map_type.key.common.type, scc);
+      zero_scc_refs(type.map_type.element.common.type, scc);
+      break;
+    }
+  }
+}
+
+void make_scc_hash(EquivalenceHash& hash, const StronglyConnectedComponentId& scc,
+                   const TypeObjectSeq& members, const DCPS::Encoding* encoding_option)
+{
+  TypeObjectSeq zeroed(members);
+  for (ACE_CDR::ULong i = 0; i < zeroed.length(); ++i) {
+    TypeObject& to = zeroed[i];
+    if (to.kind == EK_MINIMAL) {
+      zero_scc_refs_in_type(to.minimal, scc);
+    } else if (to.kind == EK_COMPLETE) {
+      zero_scc_refs_in_type(to.complete, scc);
+    }
+  }
+
+  const Encoding& encoding = encoding_option ? *encoding_option : get_typeobject_encoding();
+  ACE_Message_Block buff(serialized_size(encoding, zeroed));
+  DCPS::Serializer ser(&buff, encoding);
+  ser << zeroed;
+
+  unsigned char result[16];
+  DCPS::MD5Hash(result, buff.rd_ptr(), buff.length());
+  std::memcpy(hash, result, sizeof(EquivalenceHash));
+}
+
 AnnotationParameterValue::AnnotationParameterValue(ACE_CDR::Octet kind)
   : kind_(kind)
   , active_(0)
@@ -574,50 +676,60 @@ TypeIdentifier make_scc_id_or_default(const TypeIdentifier& tid)
 const TypeMap TypeMapBuilder::EmptyMap;
 
 namespace {
+  // Identifiers found so far, and TypeObjects whose references haven't been walked.
+  // Walking each TypeObject from a list instead of recursing keeps long chains off the stack.
+  struct DependencyWalk {
+    explicit DependencyWalk(TypeIdentifierSet& id_set)
+      : ids(id_set)
+    {}
+    TypeIdentifierSet& ids;
+    OPENDDS_VECTOR(const TypeObject*) pending;
+  };
+
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   void compute_dependencies_j(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const Sequence<T>& type,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonAliasBody& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.related_type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAliasBody& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAliasType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.body, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const AppliedAnnotation& ann,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, ann.annotation_typeid, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const OPENDDS_OPTIONAL_NS::optional<AppliedAnnotationSeq>& ann_seq,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     if (ann_seq) {
       compute_dependencies_i(type_map, ann_seq.value(), dependencies);
@@ -626,21 +738,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteTypeDetail& type_detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type_detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasBody& body,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, body.common, dependencies);
     compute_dependencies_i(type_map, body.ann_custom, dependencies);
@@ -648,7 +760,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.body, dependencies);
@@ -656,63 +768,63 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAnnotationType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_seq, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAnnotationType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_seq, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructHeader& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.base_type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonStructMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -720,7 +832,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.base_type, dependencies);
     compute_dependencies_i(type_map, header.detail, dependencies);
@@ -728,14 +840,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteMemberDetail& detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructMember& member,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, member.common, dependencies);
     compute_dependencies_i(type_map, member.detail, dependencies);
@@ -743,7 +855,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -751,35 +863,35 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalUnionType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.discriminator, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -787,14 +899,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
     compute_dependencies_i(type_map, type.ann_custom, dependencies);
@@ -802,7 +914,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
     compute_dependencies_i(type_map, type.detail, dependencies);
@@ -810,7 +922,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.discriminator, dependencies);
@@ -819,28 +931,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalBitsetType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitsetHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitfield& field,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, field.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitsetType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.field_seq, dependencies);
@@ -848,28 +960,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonCollectionElement& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalCollectionElement& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalSequenceType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.element, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteCollectionHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     if (header.detail) {
       compute_dependencies_i(type_map, header.detail.value(), dependencies);
@@ -878,14 +990,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteElementDetail& detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteCollectionElement& element,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, element.common, dependencies);
     compute_dependencies_i(type_map, element.detail, dependencies);
@@ -893,7 +1005,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteSequenceType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -901,21 +1013,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalArrayType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.element, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteArrayHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteArrayType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -923,7 +1035,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalMapType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.key, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -931,7 +1043,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteMapType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.key, dependencies);
@@ -940,28 +1052,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalEnumeratedType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedLiteral& literal,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, literal.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.literal_seq, dependencies);
@@ -969,21 +1081,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalBitmaskType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitflag& bitflag,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, bitflag.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitmaskType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.flag_seq, dependencies);
@@ -992,7 +1104,7 @@ namespace {
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const T& type_object, // MinimalTypeObject, CompleteTypeObject
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_object.kind) {
     case TK_ALIAS:
@@ -1030,7 +1142,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeObject& type_object,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_object.kind) {
     case EK_COMPLETE:
@@ -1044,28 +1156,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const StringSTypeDefn&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap&,
                               const StringLTypeDefn&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap&,
                               const PlainCollectionHeader&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainSequenceSElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1073,7 +1185,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainSequenceLElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1081,7 +1193,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainArraySElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1089,7 +1201,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainArrayLElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1097,7 +1209,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainMapSTypeDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1106,7 +1218,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainMapLTypeDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1115,23 +1227,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const StronglyConnectedComponentId& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     // An SCCId (identifies the entire component.)
+    // Walk the members in the map instead of trusting scc_length, which may be remote input.
     TypeIdentifier scc_id(TI_STRONGLY_CONNECTED_COMPONENT, type);
-    for (ACE_CDR::Long i = 1; i <= scc_id.sc_component_id().scc_length; ++i) {
-      scc_id.sc_component_id().scc_index = i;
-      TypeMap::const_iterator pos = type_map.find(scc_id);
-      if (pos != type_map.end()) {
-        compute_dependencies_i(type_map, pos->second, dependencies);
+    scc_id.sc_component_id().scc_index = 1;
+    for (TypeMap::const_iterator pos = type_map.lower_bound(scc_id);
+         pos != type_map.end() && pos->first.kind() == TI_STRONGLY_CONNECTED_COMPONENT; ++pos) {
+      const StronglyConnectedComponentId& member = pos->first.sc_component_id();
+      if (member.sc_component_id.kind != type.sc_component_id.kind ||
+          std::memcmp(member.sc_component_id.hash, type.sc_component_id.hash, sizeof(EquivalenceHash)) != 0 ||
+          member.scc_length != type.scc_length) {
+        break;
       }
+      dependencies.pending.push_back(&pos->second);
     }
   }
 
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const Sequence<T>& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     for (typename Sequence<T>::const_iterator pos = type.begin(), limit = type.end(); pos != limit; ++pos) {
       compute_dependencies_i(type_map, *pos, dependencies);
@@ -1140,16 +1257,16 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     const TypeIdentifier scc_id = make_scc_id_or_default(type_identifier);
 
-    if (dependencies.count(scc_id) != 0) {
+    if (dependencies.ids.count(scc_id) != 0) {
       return;
     }
 
     if (scc_id.kind() != TK_NONE) {
-      dependencies.insert(scc_id);
+      dependencies.ids.insert(scc_id);
     }
 
     compute_dependencies_j(type_map, scc_id, dependencies);
@@ -1157,7 +1274,7 @@ namespace {
 
   void compute_dependencies_j(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_identifier.kind()) {
     case TI_STRING8_SMALL:
@@ -1194,7 +1311,7 @@ namespace {
       {
         TypeMap::const_iterator pos = type_map.find(type_identifier);
         if (pos != type_map.end()) {
-          compute_dependencies_i(type_map, pos->second, dependencies);
+          dependencies.pending.push_back(&pos->second);
         }
         break;
       }
@@ -1206,7 +1323,13 @@ void compute_dependencies(const TypeMap& type_map,
                           const TypeIdentifier& type_identifier,
                           TypeIdentifierSet& dependencies)
 {
-  compute_dependencies_j(type_map, type_identifier, dependencies);
+  DependencyWalk walk(dependencies);
+  compute_dependencies_j(type_map, type_identifier, walk);
+  while (!walk.pending.empty()) {
+    const TypeObject* const type_object = walk.pending.back();
+    walk.pending.pop_back();
+    compute_dependencies_i(type_map, *type_object, walk);
+  }
 }
 
 bool write_empty_xcdr2_nonfinal(DCPS::Serializer& strm)
@@ -1218,11 +1341,8 @@ bool write_empty_xcdr2_nonfinal(DCPS::Serializer& strm)
 
 bool read_empty_xcdr2_nonfinal(DCPS::Serializer& strm)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
-    return false;
-  }
-  return strm.skip(total_size);
+  DCPS::Serializer::ScopedReadLimit read_limit(strm);
+  return read_limit.valid() && read_limit.skip_to_end();
 }
 
 const char* typekind_to_string(TypeKind tk)
@@ -1496,6 +1616,10 @@ bool operator<<(Serializer& strm, const NestedKeyOnly<const XTypes::TypeIdentifi
 
 bool operator>>(Serializer& strm, XTypes::TypeIdentifier& uni)
 {
+  const Serializer::ScopedNesting nesting(strm);
+  if (!nesting.valid()) {
+    return false;
+  }
   ACE_CDR::Octet k;
   if (!(strm >> ACE_InputCDR::to_octet(k))) {
     return false;
@@ -1584,6 +1708,9 @@ bool operator>>(Serializer& strm, XTypes::LBoundSeq& seq)
   if (!(strm >> length)) {
     return false;
   }
+  if (!strm.check_size(length, uint32_cdr_size)) {
+    return false;
+  }
   seq.length(length);
   if (length == 0) {
     return true;
@@ -1620,6 +1747,9 @@ bool operator>>(Serializer& strm, XTypes::SBoundSeq& seq)
   if (!(strm >> length)) {
     return false;
   }
+  if (!strm.check_size(length, 1u)) {
+    return false;
+  }
   seq.length(length);
   if (length == 0) {
     return true;
@@ -1654,6 +1784,9 @@ bool operator>>(Serializer& strm, XTypes::UnionCaseLabelSeq& seq)
 {
   ACE_CDR::ULong length;
   if (!(strm >> length)) {
+    return false;
+  }
+  if (!strm.check_size(length, int32_cdr_size)) {
     return false;
   }
   seq.length(length);
@@ -1761,19 +1894,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteStructHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteStructHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.base_type)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -1800,19 +1928,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalStructHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalStructHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.base_type)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2076,20 +2199,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteArrayType& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteArrayType& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.collection_flag)
     && (strm >> stru.header)
     && (strm >> stru.element);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2191,19 +2309,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteEnumeratedHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteEnumeratedHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2227,18 +2340,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalEnumeratedHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalEnumeratedHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2313,20 +2421,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteBitmaskType& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteBitmaskType& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.bitmask_flags)
     && (strm >> stru.header)
     && (strm >> stru.flag_seq);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2355,20 +2458,15 @@ bool operator<<(Serializer& strm, const XTypes::MinimalBitmaskType& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalBitmaskType& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.bitmask_flags)
     && (strm >> stru.header)
     && (strm >> stru.flag_seq);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2397,20 +2495,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteBitsetType& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteBitsetType& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.bitset_flags)
     && (strm >> stru.header)
     && (strm >> stru.field_seq);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2439,20 +2532,15 @@ bool operator<<(Serializer& strm, const XTypes::MinimalBitsetType& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalBitsetType& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.bitset_flags)
     && (strm >> stru.header)
     && (strm >> stru.field_seq);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2507,19 +2595,14 @@ bool operator<<(Serializer& strm, const NestedKeyOnly<const XTypes::TypeIdentifi
 
 bool operator>>(Serializer& strm, XTypes::TypeIdentifierWithSize& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.type_id)
     && (strm >> stru.typeobject_serialized_size);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2552,20 +2635,15 @@ bool operator<<(Serializer& strm, const XTypes::TypeIdentifierWithDependencies& 
 
 bool operator>>(Serializer& strm, XTypes::TypeIdentifierWithDependencies& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.typeid_with_size)
     && (strm >> stru.dependent_typeid_count)
     && (strm >> stru.dependent_typeids);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2592,18 +2670,13 @@ bool operator<<(Serializer& strm, const XTypes::AppliedAnnotation& stru)
 
 bool operator>>(Serializer& strm, XTypes::AppliedAnnotation& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
   const bool ret = (strm >> stru.annotation_typeid)
     && (strm >> stru.param_seq);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2628,18 +2701,13 @@ bool operator<<(Serializer& strm, const XTypes::AppliedBuiltinTypeAnnotations& s
 
 bool operator>>(Serializer& strm, XTypes::AppliedBuiltinTypeAnnotations& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.verbatim);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2668,20 +2736,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteAliasBody& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteAliasBody& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.ann_builtin)
     && (strm >> stru.ann_custom);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2706,18 +2769,13 @@ bool operator<<(Serializer& strm, const XTypes::CompleteAliasHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteAliasHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2743,18 +2801,13 @@ bool operator<<(Serializer& strm, const XTypes::CompleteAnnotationHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteAnnotationHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> Serializer::ToBoundedString<char>(stru.annotation_name, TYPE_NAME_MAX_LENGTH));
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2784,20 +2837,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteAnnotationParameter& str
 
 bool operator>>(Serializer& strm, XTypes::CompleteAnnotationParameter& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> Serializer::ToBoundedString<char>(stru.name, MEMBER_NAME_MAX_LENGTH))
     && (strm >> stru.default_value);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2824,19 +2872,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteArrayHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteArrayHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2863,19 +2906,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteBitfield& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteBitfield& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2902,19 +2940,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteBitflag& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteBitflag& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2939,18 +2972,13 @@ bool operator<<(Serializer& strm, const XTypes::CompleteBitsetHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteBitsetHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -2977,19 +3005,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteCollectionElement& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteCollectionElement& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3016,19 +3039,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteCollectionHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteCollectionHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3057,20 +3075,15 @@ bool operator<<(Serializer& strm, const XTypes::CompleteDiscriminatorMember& str
 
 bool operator>>(Serializer& strm, XTypes::CompleteDiscriminatorMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.ann_builtin)
     && (strm >> stru.ann_custom);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3097,19 +3110,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteEnumeratedLiteral& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteEnumeratedLiteral& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3136,19 +3144,13 @@ bool operator<<(Serializer& strm, const XTypes::CompleteStructMember& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteStructMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
-
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
 
   return ret;
 }
@@ -3174,18 +3176,13 @@ bool operator<<(Serializer& strm, const XTypes::CompleteUnionHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteUnionHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3212,19 +3209,14 @@ bool operator<<(Serializer& strm, const XTypes::CompleteUnionMember& stru)
 
 bool operator>>(Serializer& strm, XTypes::CompleteUnionMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3249,18 +3241,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalAliasBody& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalAliasBody& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3326,20 +3313,15 @@ bool operator<<(Serializer& strm, const XTypes::MinimalAnnotationParameter& stru
 bool operator>>(Serializer& strm, XTypes::MinimalAnnotationParameter& stru)
 {
   XTypes::NameHash_forany stru_name_hash(const_cast<XTypes::NameHash_slice*>(stru.name_hash));
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru_name_hash)
     && (strm >> stru.default_value);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3364,18 +3346,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalArrayHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalArrayHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3405,19 +3382,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalBitfield& stru)
 bool operator>>(Serializer& strm, XTypes::MinimalBitfield& stru)
 {
   XTypes::NameHash_forany stru_name_hash(const_cast<XTypes::NameHash_slice*>(stru.name_hash));
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru_name_hash);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3444,19 +3416,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalBitflag& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalBitflag& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3498,18 +3465,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalCollectionElement& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalCollectionElement& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3534,18 +3496,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalCollectionHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalCollectionHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3570,18 +3527,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalDiscriminatorMember& stru
 
 bool operator>>(Serializer& strm, XTypes::MinimalDiscriminatorMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.common);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3608,19 +3560,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalEnumeratedLiteral& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalEnumeratedLiteral& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3647,19 +3594,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalStructMember& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalStructMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3684,18 +3626,13 @@ bool operator<<(Serializer& strm, const XTypes::MinimalUnionHeader& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalUnionHeader& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   const bool ret = (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3722,19 +3659,14 @@ bool operator<<(Serializer& strm, const XTypes::MinimalUnionMember& stru)
 
 bool operator>>(Serializer& strm, XTypes::MinimalUnionMember& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.common)
     && (strm >> stru.detail);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -3958,20 +3890,15 @@ bool operator<<(Serializer& strm, const XTypes::AppliedAnnotationParameter& stru
 
 bool operator>>(Serializer& strm, XTypes::AppliedAnnotationParameter& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   XTypes::NameHash_forany stru_paramname_hash(const_cast<XTypes::NameHash_slice*>(stru.paramname_hash));
   const bool ret = (strm >> stru_paramname_hash)
     && (strm >> stru.value);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -4013,21 +3940,16 @@ bool operator<<(Serializer& strm, const XTypes::AppliedBuiltinMemberAnnotations&
 
 bool operator>>(Serializer& strm, XTypes::AppliedBuiltinMemberAnnotations& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.unit)
     && (strm >> stru.min)
     && (strm >> stru.max)
     && (strm >> stru.hash_id);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -4257,19 +4179,14 @@ bool operator<<(Serializer& strm, const XTypes::CommonEnumeratedLiteral& stru)
 
 bool operator>>(Serializer& strm, XTypes::CommonEnumeratedLiteral& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   const bool ret = (strm >> stru.value)
     && (strm >> stru.flags);
 
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
   return ret;
 }
 
@@ -4612,22 +4529,16 @@ bool operator<<(Serializer& strm, const XTypes::StronglyConnectedComponentId& st
 
 bool operator>>(Serializer& strm, XTypes::StronglyConnectedComponentId& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
-
-  const size_t start_pos = strm.rpos();
 
   // appendable, but no need to handle truncated streams since
   // this struct is defined in the spec with the following members:
   const bool ret = (strm >> stru.sc_component_id)
     && (strm >> stru.scc_length)
     && (strm >> stru.scc_index);
-
-  if (ret && strm.rpos() - start_pos < total_size) {
-    strm.skip(total_size - strm.rpos() + start_pos);
-  }
 
   return ret;
 }
@@ -4949,8 +4860,8 @@ bool operator<<(Serializer& ser, const XTypes::TypeObject& type_object)
 
 bool operator>>(Serializer& ser, XTypes::TypeObject& type_object)
 {
-  size_t total_size = 0;
-  if (!ser.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(ser);
+  if (!read_limit.valid()) {
     return false;
   }
 
@@ -4993,15 +4904,19 @@ void serialized_size(const Encoding& encoding, size_t& size,
   const XTypes::TypeInformation& stru)
 {
   size_t mutable_running_total = 0;
+  bool previous_header_extended = false;
   serialized_size_delimiter(encoding, size);
 
-  serialized_size_parameter_id(encoding, size, mutable_running_total);
+  serialized_size_parameter_id(encoding, size, mutable_running_total, 4097,
+                               previous_header_extended);
   serialized_size(encoding, size, stru.minimal);
 
-  serialized_size_parameter_id(encoding, size, mutable_running_total);
+  serialized_size_parameter_id(encoding, size, mutable_running_total, 4098,
+                               previous_header_extended);
   serialized_size(encoding, size, stru.complete);
 
-  serialized_size_list_end_parameter_id(encoding, size, mutable_running_total);
+  serialized_size_list_end_parameter_id(encoding, size, mutable_running_total,
+                                        previous_header_extended);
 }
 
 bool operator<<(Serializer& strm, const XTypes::TypeInformation& stru)
@@ -5038,23 +4953,20 @@ bool operator<<(Serializer& strm, const XTypes::TypeInformation& stru)
 
 bool operator>>(Serializer& strm, XTypes::TypeInformation& stru)
 {
-  size_t total_size = 0;
-  if (!strm.read_delimiter(total_size)) {
+  Serializer::ScopedReadLimit read_limit(strm);
+  if (!read_limit.valid()) {
     return false;
   }
 
-  const size_t start_pos = strm.rpos();
-
   unsigned member_id = 0;
   size_t field_size = 0;
-  while (true) {
-
-    if (strm.rpos() - start_pos >= total_size) {
-      return true;
-    }
-
+  while (read_limit.remaining() != 0) {
     bool must_understand = false;
     if (!strm.read_parameter_id(member_id, field_size, must_understand)) {
+      return false;
+    }
+    Serializer::ScopedReadLimit member_limit(strm, field_size, true, true);
+    if (!member_limit.valid()) {
       return false;
     }
 
@@ -5082,7 +4994,7 @@ bool operator>>(Serializer& strm, XTypes::TypeInformation& stru)
       break;
     }
   }
-  return false;
+  return true;
 }
 
 

@@ -31,8 +31,22 @@ bool Config::from_arg(ACE_Arg_Shifter_T<char>& args)
   } else if ((arg = args.get_the_parameter("-LogDiscovery"))) {
     log_discovery(ACE_OS::atoi(arg));
     args.consume_arg();
+  } else if ((arg = args.get_the_parameter("-ActivityLogLevel"))) {
+    activity_log_level(ACE_OS::atoi(arg));
+    activity_log_level_explicitly_set_ = true;
+    args.consume_arg();
   } else if ((arg = args.get_the_parameter("-LogActivity"))) {
-    log_activity(ACE_OS::atoi(arg));
+    // Deprecated: retained for existing scripted invocations (tests, perf
+    // scenarios, and documented examples). Non-zero maps to the most verbose
+    // level to preserve prior all-or-nothing behavior.
+    // Ignore if -ActivityLogLevel was given so the new option always wins.
+    if (activity_log_level_explicitly_set_) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Config::from_arg: "
+        "-LogActivity ignored because -ActivityLogLevel was specified\n"));
+    } else {
+      activity_log_level(ACE_OS::atoi(arg) ?
+        static_cast<int>(ActivityLogLevel::Expiration) : static_cast<int>(ActivityLogLevel::None));
+    }
     args.consume_arg();
   } else if ((arg = args.get_the_parameter("-LogHttp"))) {
     log_http(ACE_OS::atoi(arg));
@@ -41,10 +55,23 @@ bool Config::from_arg(ACE_Arg_Shifter_T<char>& args)
     log_thread_status(ACE_OS::atoi(arg));
     args.consume_arg();
   } else if ((arg = args.get_the_parameter("-ThreadStatusSafetyFactor"))) {
-    thread_status_safety_factor(ACE_OS::atoi(arg));
+    const auto val = ACE_OS::atoi(arg);
+    if (val <= 0) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: Argument for -ThreadStatusSafetyFactor option must be positive: %d\n", val));
+      return false;
+    }
+    thread_status_safety_factor(val);
     args.consume_arg();
   } else if ((arg = args.get_the_parameter("-UtilizationLimit"))) {
     utilization_limit(ACE_OS::atof(arg));
+    args.consume_arg();
+  } else if ((arg = args.get_the_parameter("-UtilizationLimitTolerance"))) {
+    const auto val = ACE_OS::atoi(arg);
+    if (val < 0) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: Argument for -UtilizationLimitTolerance option must be non-negative: %d\n", val));
+      return false;
+    }
+    utilization_limit_tolerance(val);
     args.consume_arg();
   } else if ((arg = args.get_the_parameter("-LogUtilizationChanges"))) {
     log_utilization_changes(ACE_OS::atoi(arg));
@@ -123,6 +150,9 @@ bool Config::from_arg(ACE_Arg_Shifter_T<char>& args)
   } else if ((arg = args.get_the_parameter("-AsyncDiscoveryCrossRelayTimeout"))) {
     async_discovery_cross_relay_timeout(OpenDDS::DCPS::TimeDuration(ACE_OS::atoi(arg)));
     args.consume_arg();
+  } else if ((arg = args.get_the_parameter("-EarlyAdmissionQueueFreeup"))) {
+    early_admission_queue_freeup(ACE_OS::atoi(arg));
+    args.consume_arg();
   } else {
     return false;
   }
@@ -171,8 +201,8 @@ void Config::set_defaults()
   cached_log_discovery_.default_if_empty([&](bool default_val) {
     TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_LOG_DISCOVERY, default_val);
   });
-  cached_log_activity_.default_if_empty([&](bool default_val) {
-    TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_LOG_ACTIVITY, default_val);
+  cached_activity_log_level_.default_if_empty([&](int default_val) {
+    TheServiceParticipant->config_store()->set_int32(RTPS_RELAY_ACTIVITY_LOG_LEVEL, default_val);
   });
   cached_log_http_.default_if_empty([&](bool default_val) {
     TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_LOG_HTTP, default_val);
@@ -185,6 +215,9 @@ void Config::set_defaults()
   });
   cached_utilization_limit_.default_if_empty([&](double default_val) {
     TheServiceParticipant->config_store()->set_float64(RTPS_RELAY_UTILIZATION_LIMIT, default_val);
+  });
+  cached_utilization_limit_tolerance_.default_if_empty([&](int default_val) {
+    TheServiceParticipant->config_store()->set_int32(RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE, default_val);
   });
   cached_log_utilization_changes_.default_if_empty([&](bool default_val) {
     TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_LOG_UTILIZATION_CHANGES, default_val);
@@ -246,6 +279,9 @@ void Config::set_defaults()
   cached_async_discovery_cross_relay_timeout_.default_if_empty([&](const TimeDuration& default_val) {
     TheServiceParticipant->config_store()->set_duration(RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT, default_val.to_dds_duration());
   });
+  cached_early_admission_queue_freeup_.default_if_empty([&](bool default_val) {
+    TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP, default_val);
+  });
 }
 
 void Config::on_data_available(InternalDataReader_rch reader)
@@ -266,8 +302,8 @@ void Config::on_data_available(InternalDataReader_rch reader)
         cached_log_warnings_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_LOG_DISCOVERY) {
         cached_log_discovery_.set(pair.value());
-      } else if (pair.key() == RTPS_RELAY_LOG_ACTIVITY) {
-        cached_log_activity_.set(pair.value());
+      } else if (pair.key() == RTPS_RELAY_ACTIVITY_LOG_LEVEL) {
+        cached_activity_log_level_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_LOG_HTTP) {
         cached_log_http_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_LOG_THREAD_STATUS) {
@@ -276,6 +312,8 @@ void Config::on_data_available(InternalDataReader_rch reader)
         cached_thread_status_safety_factor_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_UTILIZATION_LIMIT) {
         cached_utilization_limit_.set(pair.value());
+      } else if (pair.key() == RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE) {
+        cached_utilization_limit_tolerance_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_LOG_UTILIZATION_CHANGES) {
         cached_log_utilization_changes_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_LOG_RELAY_STATISTICS) {
@@ -316,6 +354,8 @@ void Config::on_data_available(InternalDataReader_rch reader)
         cached_async_discovery_remote_cache_timeout_.set(pair.value());
       } else if (pair.key() == RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT) {
         cached_async_discovery_cross_relay_timeout_.set(pair.value());
+      } else if (pair.key() == RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP) {
+        cached_early_admission_queue_freeup_.set(pair.value());
       }
     }
   }

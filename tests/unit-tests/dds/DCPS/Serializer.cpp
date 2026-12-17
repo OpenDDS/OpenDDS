@@ -3,7 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <string>
 
 using namespace OpenDDS::DCPS;
 
@@ -165,6 +168,218 @@ TEST(dds_DCPS_Serializer, Serializer_swap_bytes_endianness)
 
   ser.swap_bytes(true);
   EXPECT_EQ(ser.endianness(), ENDIAN_NONNATIVE);
+}
+
+TEST(dds_DCPS_Serializer, Serializer_read_boolean_normalizes)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(4));
+  const Encoding enc;
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 255};
+  ASSERT_TRUE(writer.write_octet_array(input, 4));
+
+  Serializer reader(mb.get(), enc);
+  const ACE_CDR::Octet expected[] = {0, 1, 1, 1};
+  for (size_t i = 0; i < 4; ++i) {
+    ACE_CDR::Boolean value = false;
+    ASSERT_TRUE(reader >> ACE_InputCDR::to_boolean(value));
+    ACE_CDR::Octet representation = 0;
+    std::memcpy(&representation, &value, boolean_cdr_size);
+    EXPECT_EQ(expected[i], representation);
+  }
+}
+
+TEST(dds_DCPS_Serializer, Serializer_read_boolean_array_normalizes)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(4));
+  const Encoding enc;
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 255};
+  ASSERT_TRUE(writer.write_octet_array(input, 4));
+
+  Serializer reader(mb.get(), enc);
+  ACE_CDR::Boolean values[4] = {};
+  ASSERT_TRUE(reader.read_boolean_array(values, 4));
+
+  const ACE_CDR::Octet expected[] = {0, 1, 1, 1};
+  ACE_CDR::Octet representations[4] = {};
+  std::memcpy(representations, values, sizeof values);
+  for (size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(expected[i], representations[i]);
+  }
+}
+
+TEST(dds_DCPS_Serializer, Serializer_scoped_read_limit_nested)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  const Encoding enc(Encoding::KIND_XCDR2, ENDIAN_BIG);
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 3, 4, 5, 6, 7};
+  ASSERT_TRUE(writer.write_octet_array(input, 8));
+
+  Serializer reader(mb.get(), enc);
+  {
+    Serializer::ScopedReadLimit outer(reader, 6);
+    ASSERT_TRUE(outer.valid());
+    EXPECT_EQ(6u, reader.length());
+    ACE_CDR::Octet value[2];
+    ASSERT_TRUE(reader.read_octet_array(value, 2));
+    {
+      Serializer::ScopedReadLimit inner(reader, 2);
+      ASSERT_TRUE(inner.valid());
+      ASSERT_TRUE(reader.read_octet_array(value, 2));
+      EXPECT_EQ(0u, inner.remaining());
+    }
+    EXPECT_EQ(2u, outer.remaining());
+    ASSERT_TRUE(outer.skip_to_end());
+  }
+  EXPECT_EQ(2u, reader.length());
+  EXPECT_EQ(6u, reader.rpos());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_scoped_read_limit_rejects_crossing)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  const Encoding enc(Encoding::KIND_XCDR2, ENDIAN_BIG);
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 3, 4, 5, 6, 7};
+  ASSERT_TRUE(writer.write_octet_array(input, 8));
+
+  Serializer reader(mb.get(), enc);
+  Serializer::ScopedReadLimit limit(reader, 3);
+  ASSERT_TRUE(limit.valid());
+  ACE_CDR::ULong value = 0;
+  EXPECT_FALSE(reader >> value);
+  EXPECT_FALSE(reader.good_bit());
+  EXPECT_EQ(0u, reader.rpos());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_scoped_read_limit_skips_remainder)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(4));
+  const Encoding enc;
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 3};
+  ASSERT_TRUE(writer.write_octet_array(input, 4));
+
+  Serializer reader(mb.get(), enc);
+  {
+    Serializer::ScopedReadLimit limit(reader, 3, true, true);
+    ASSERT_TRUE(limit.valid());
+    ACE_CDR::Octet value = 0;
+    ASSERT_TRUE(reader >> ACE_InputCDR::to_octet(value));
+    EXPECT_EQ(0, value);
+  }
+  EXPECT_EQ(3u, reader.rpos());
+  EXPECT_EQ(1u, reader.length());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_check_size)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(12));
+  const Encoding enc(Encoding::KIND_XCDR2, ENDIAN_BIG);
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[12] = {};
+  ASSERT_TRUE(writer.write_octet_array(input, 12));
+
+  Serializer reader(mb.get(), enc);
+  ACE_CDR::Octet value = 0;
+  ASSERT_TRUE(reader >> ACE_InputCDR::to_octet(value));
+  EXPECT_TRUE(reader.check_size(2, uint32_cdr_size, uint32_cdr_size));
+  EXPECT_FALSE(reader.check_size(3, uint32_cdr_size, uint32_cdr_size));
+  EXPECT_FALSE(reader.good_bit());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_check_size_zero_count_ignores_padding)
+{
+  // Regression test: an empty sequence (count == 0) needs no bytes and no
+  // alignment padding, even if the padding a *first* element would have
+  // needed exceeds what's left in the stream. Before this fix, check_size()
+  // computed alignment padding unconditionally -- based only on element_size/
+  // element_alignment and the current stream position, never on count -- and
+  // could reject a valid, empty sequence solely because of that hypothetical
+  // padding for an element that doesn't exist.
+  Message_Block_Ptr mb(new ACE_Message_Block(16));
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[16] = {};
+  ASSERT_TRUE(writer.write_octet_array(input, 16));
+
+  Serializer reader(mb.get(), enc);
+  // Land on a known-aligned position regardless of the buffer's actual
+  // address, then step 1 byte past it so an 8-byte-aligned element would
+  // need up to 7 bytes of padding.
+  ASSERT_TRUE(reader.align_r(8));
+  ACE_CDR::Octet value = 0;
+  ASSERT_TRUE(reader >> ACE_InputCDR::to_octet(value));
+  // Leave less in the stream than that hypothetical padding would need.
+  ASSERT_TRUE(reader.set_read_limit(1));
+  EXPECT_TRUE(reader.check_size(0, int64_cdr_size, int64_cdr_size));
+  EXPECT_TRUE(reader.good_bit());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_check_size_overflow)
+{
+  ACE_Message_Block mb(1);
+  const ACE_CDR::Octet value = 0;
+  ASSERT_EQ(0, mb.copy(reinterpret_cast<const char*>(&value), 1));
+  Serializer reader(&mb, Encoding());
+  EXPECT_FALSE(reader.check_size((std::numeric_limits<size_t>::max)(), 2));
+  EXPECT_FALSE(reader.good_bit());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_read_limit_in_rdstate)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  Serializer writer(mb.get(), Encoding());
+  const ACE_CDR::Octet input[8] = {};
+  ASSERT_TRUE(writer.write_octet_array(input, 8));
+
+  Serializer reader(mb.get(), Encoding());
+  const Serializer::RdState unrestricted = reader.rdstate();
+  ASSERT_TRUE(reader.set_read_limit(3));
+  const Serializer::RdState restricted = reader.rdstate();
+  EXPECT_EQ(3u, reader.length());
+
+  reader.rdstate(unrestricted);
+  EXPECT_EQ(8u, reader.length());
+  reader.rdstate(restricted);
+  EXPECT_EQ(3u, reader.length());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_scoped_read_limit_rejects_skip)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  const Encoding enc;
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 3, 4, 5, 6, 7};
+  ASSERT_TRUE(writer.write_octet_array(input, 8));
+
+  Serializer reader(mb.get(), enc);
+  Serializer::ScopedReadLimit limit(reader, 3);
+  ASSERT_TRUE(limit.valid());
+  EXPECT_FALSE(reader.skip(4));
+  EXPECT_FALSE(reader.good_bit());
+  EXPECT_EQ(0u, reader.rpos());
+}
+
+TEST(dds_DCPS_Serializer, Serializer_scoped_read_limit_rejects_alignment)
+{
+  Message_Block_Ptr mb(new ACE_Message_Block(8));
+  const Encoding enc(Encoding::KIND_XCDR2, ENDIAN_BIG);
+  Serializer writer(mb.get(), enc);
+  const ACE_CDR::Octet input[] = {0, 1, 2, 3, 4, 5, 6, 7};
+  ASSERT_TRUE(writer.write_octet_array(input, 8));
+
+  Serializer reader(mb.get(), enc);
+  Serializer::ScopedReadLimit limit(reader, 3);
+  ASSERT_TRUE(limit.valid());
+  ACE_CDR::Octet octet = 0;
+  ASSERT_TRUE(reader >> ACE_InputCDR::to_octet(octet));
+  ACE_CDR::ULong value = 0;
+  EXPECT_FALSE(reader >> value);
+  EXPECT_FALSE(reader.good_bit());
+  EXPECT_EQ(1u, reader.rpos());
 }
 
 TEST(dds_DCPS_Serializer, Serializer_align_context_basic_reference)
@@ -532,6 +747,22 @@ TEST(dds_DCPS_Serializer, Serializer_test_bad_wstring)
   ASSERT_EQ(0, str);
 }
 
+TEST(dds_DCPS_Serializer, Serializer_test_odd_wstring_bytecount)
+{
+  Message_Block_Ptr amb(new ACE_Message_Block(7));
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_LITTLE);
+  Serializer ser_w(amb.get(), enc);
+  const ACE_CDR::Octet value[] = {0x41, 0, 0x42};
+  ASSERT_TRUE(ser_w << ACE_CDR::ULong(sizeof value));
+  ASSERT_TRUE(ser_w.write_octet_array(value, sizeof value));
+
+  Serializer ser(amb.get(), enc);
+  ACE_CDR::WChar* str = 0;
+  ASSERT_EQ(0u, ser.read_string(str));
+  ASSERT_FALSE(ser.good_bit());
+  ASSERT_EQ(0, str);
+}
+
 TEST(dds_DCPS_Serializer, Serializer_test_bad_string2)
 {
   static const ACE_CDR::Octet x[] = {1, 0, 0, 0, 1};
@@ -644,6 +875,171 @@ TEST(dds_DCPS_Serializer, read_parameter_id_xcdr2)
   EXPECT_EQ(28u, size);
   EXPECT_FALSE(must_understand);
   ASSERT_TRUE(ser.skip(size));
+}
+
+TEST(dds_DCPS_Serializer, parameter_id_xcdr1_flags)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  ACE_Message_Block mb(48);
+  Serializer writer(&mb, enc);
+
+  ASSERT_TRUE(writer.write_parameter_id(1, 4, false));
+  ASSERT_TRUE(writer.write_parameter_id(2, 4, true));
+  ASSERT_TRUE(writer.write_parameter_id(0x4000, 4, false));
+  ASSERT_TRUE(writer.write_parameter_id(0x4001, 4, true));
+  ASSERT_TRUE(writer.write_parameter_id(3, 0x10000, false));
+
+  const unsigned char expected[] = {
+    0x00, 0x01, 0x00, 0x04,
+    0x40, 0x02, 0x00, 0x04,
+    0x7f, 0x01, 0x00, 0x08, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x04,
+    0x7f, 0x01, 0x00, 0x08, 0x40, 0x00, 0x40, 0x01, 0x00, 0x00, 0x00, 0x04,
+    0x7f, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x00
+  };
+  ASSERT_EQ(sizeof(expected), mb.length());
+  EXPECT_EQ(0, std::memcmp(mb.rd_ptr(), expected, sizeof(expected)));
+
+  Serializer reader(&mb, enc);
+  unsigned id;
+  size_t size;
+  bool must_understand;
+  ASSERT_TRUE(reader.read_parameter_id(id, size, must_understand));
+  EXPECT_EQ(1u, id);
+  EXPECT_EQ(4u, size);
+  EXPECT_FALSE(must_understand);
+  ASSERT_TRUE(reader.read_parameter_id(id, size, must_understand));
+  EXPECT_EQ(2u, id);
+  EXPECT_EQ(4u, size);
+  EXPECT_TRUE(must_understand);
+  ASSERT_TRUE(reader.read_parameter_id(id, size, must_understand));
+  EXPECT_EQ(0x4000u, id);
+  EXPECT_EQ(4u, size);
+  EXPECT_FALSE(must_understand);
+  ASSERT_TRUE(reader.read_parameter_id(id, size, must_understand));
+  EXPECT_EQ(0x4001u, id);
+  EXPECT_EQ(4u, size);
+  EXPECT_TRUE(must_understand);
+  ASSERT_TRUE(reader.read_parameter_id(id, size, must_understand));
+  EXPECT_EQ(3u, id);
+  EXPECT_EQ(0x10000u, size);
+  EXPECT_FALSE(must_understand);
+}
+
+TEST(dds_DCPS_Serializer, parameter_id_xcdr1_serialized_size)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  size_t size = 0;
+  size_t running_size = 0;
+  bool previous_header_extended = false;
+
+  serialized_size_parameter_id(enc, size, running_size, 1,
+                               previous_header_extended);
+  primitive_serialized_size_ulong(enc, size);
+
+  serialized_size_parameter_id(enc, size, running_size, 0x4000,
+                               previous_header_extended);
+  primitive_serialized_size_ulong(enc, size);
+
+  serialized_size_parameter_id(enc, size, running_size, 3,
+                               previous_header_extended);
+  size += 0x10000;
+
+  // This member needs an extended header for both its ID and its size.  The
+  // header must be counted once, not once for each reason.
+  serialized_size_parameter_id(enc, size, running_size, 0x4001,
+                               previous_header_extended);
+  size += 0x10000;
+
+  serialized_size_list_end_parameter_id(enc, size, running_size,
+                                        previous_header_extended);
+  EXPECT_EQ(131124u, size);
+}
+
+TEST(dds_DCPS_Serializer, parameter_length_xcdr1_written_after_value)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  // The first length is split between the first two blocks
+  Message_Block_Ptr amb(new ACE_Message_Block(3));
+  amb->cont(new ACE_Message_Block(32));
+  Serializer writer(amb.get(), enc);
+
+  Serializer::ParameterLength length;
+  ASSERT_TRUE(writer.write_parameter_id(1, 100, false, length));
+  ASSERT_TRUE(writer << ACE_CDR::ULong(7));
+  ASSERT_TRUE(writer.write_parameter_length(length));
+
+  Serializer::ParameterLength long_length;
+  ASSERT_TRUE(writer.write_parameter_id(2, 0x10000, true, long_length));
+  ASSERT_TRUE(writer << ACE_CDR::UShort(9));
+  ASSERT_TRUE(writer.write_parameter_length(long_length));
+
+  const unsigned char expected[] = {
+    0x00, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07,
+    0x7f, 0x01, 0x00, 0x08, 0x40, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x09
+  };
+  std::string written(amb->rd_ptr(), amb->length());
+  written.append(amb->cont()->rd_ptr(), amb->cont()->length());
+  ASSERT_EQ(sizeof(expected), written.size());
+  EXPECT_EQ(0, std::memcmp(written.data(), expected, sizeof(expected)));
+}
+
+TEST(dds_DCPS_Serializer, parameter_length_xcdr1_little_endian)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_LITTLE);
+  ACE_Message_Block mb(16);
+  Serializer writer(&mb, enc);
+  Serializer::ParameterLength length;
+  ASSERT_TRUE(writer.write_parameter_id(1, 0xff00, false, length));
+  ASSERT_TRUE(writer.write_octet_array(reinterpret_cast<const ACE_CDR::Octet*>("abcdef"), 6));
+  ASSERT_TRUE(writer.write_parameter_length(length));
+  const unsigned char expected[] = {0x01, 0x00, 0x06, 0x00, 'a', 'b', 'c', 'd', 'e', 'f'};
+  ASSERT_EQ(sizeof(expected), mb.length());
+  EXPECT_EQ(0, std::memcmp(mb.rd_ptr(), expected, sizeof(expected)));
+}
+
+TEST(dds_DCPS_Serializer, xcdr1_optional_member_serialized_size)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  // Rounded up so what follows is aligned from after the header
+  size_t size = 1;
+  serialized_size_xcdr1_optional_member(enc, size, 0, 2);
+  EXPECT_EQ(10u, size);
+  size = 0;
+  serialized_size_xcdr1_optional_member(enc, size, 0x4000, 0);
+  EXPECT_EQ(16u, size);
+}
+
+TEST(dds_DCPS_Serializer, read_parameter_id_xcdr1_short_extended_header)
+{
+  const unsigned char xcdr[] = {
+    0x3f, 0x01, // PID_EXTENDED
+    0x00, 0x07  // Too short to contain the long ID and size
+  };
+  ACE_Message_Block mb(sizeof xcdr);
+  ASSERT_EQ(0, mb.copy(reinterpret_cast<const char*>(xcdr), sizeof xcdr));
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  Serializer ser(&mb, enc);
+  unsigned id = 0;
+  size_t size = 0;
+  bool must_understand = false;
+  EXPECT_FALSE(ser.read_parameter_id(id, size, must_understand));
+  EXPECT_FALSE(ser.good_bit());
+}
+
+TEST(dds_DCPS_Serializer, read_delimiter_larger_than_input)
+{
+  const unsigned char xcdr[] = {
+    0x00, 0x00, 0x00, 0x05,
+    0x00, 0x00, 0x00, 0x00
+  };
+  ACE_Message_Block mb(sizeof xcdr);
+  ASSERT_EQ(0, mb.copy(reinterpret_cast<const char*>(xcdr), sizeof xcdr));
+  const Encoding enc(Encoding::KIND_XCDR2, ENDIAN_BIG);
+  Serializer ser(&mb, enc);
+  size_t size = 0;
+  EXPECT_FALSE(ser.read_delimiter(size));
+  EXPECT_FALSE(ser.good_bit());
 }
 
 namespace {
@@ -794,4 +1190,257 @@ TEST(dds_DCPS_Serializer, read_parameter_id_xcdr2_truncated_nextint)
     };
     test_read_parameter_id_xcdr2_malformed(xcdr, sizeof(xcdr));
   }
+}
+
+namespace {
+  // Build a message block chain of `n` bytes from `xcdr`, split into `chunk`-byte
+  // links (0 == single block), mimicking the fragmented buffers the RTPS receive
+  // path hands to the Serializer.
+  ACE_Message_Block* chain_from(const unsigned char* xcdr, size_t n, size_t chunk)
+  {
+    if (chunk == 0 || chunk >= n) {
+      ACE_Message_Block* mb = new ACE_Message_Block(n ? n : 1);
+      mb->copy(reinterpret_cast<const char*>(xcdr), n);
+      return mb;
+    }
+    ACE_Message_Block* head = 0;
+    ACE_Message_Block* tail = 0;
+    for (size_t i = 0; i < n; i += chunk) {
+      const size_t len = (n - i < chunk) ? (n - i) : chunk;
+      ACE_Message_Block* mb = new ACE_Message_Block(len);
+      mb->copy(reinterpret_cast<const char*>(xcdr) + i, len);
+      if (!head) { head = tail = mb; } else { tail->cont(mb); tail = mb; }
+    }
+    return head;
+  }
+
+  // Walk an XCDR2 parameter list the way a mutable-struct/union reader does:
+  // read_parameter_id() then skip(size), until the reader reports end of stream,
+  // then call read_parameter_id() once more.  Returns the number of parameters
+  // consumed; sets `extra_ok` from the trailing call.  Must never crash.
+  int walk_parameter_ids_xcdr2(const unsigned char* xcdr, size_t n, Endianness endian,
+                               size_t chunk, bool& extra_ok)
+  {
+    const Encoding enc(Encoding::KIND_XCDR2, endian);
+    ACE_Message_Block* head = chain_from(xcdr, n, chunk);
+    Serializer ser(head, enc);
+    int count = 0;
+    for (;;) {
+      unsigned id = 0xdead;
+      size_t size = 0xdead;
+      bool must_understand = false;
+      if (!ser.read_parameter_id(id, size, must_understand)) {
+        break;
+      }
+      ++count;
+      if (!ser.skip(size)) {
+        break;
+      }
+    }
+    unsigned id = 0xdead;
+    size_t size = 0xdead;
+    bool must_understand = false;
+    extra_ok = ser.read_parameter_id(id, size, must_understand);
+    ACE_Message_Block::release(head);
+    return count;
+  }
+}
+
+// Regression test for GHSA-w6x3-92q6-jr7g: reading past the end of an XCDR2
+// parameter list must fail cleanly instead of dereferencing an exhausted
+// message-block chain in Serializer::peek() / peek_helper().  Exercised over
+// single and fragmented buffers and both endiannesses, plus a list whose final
+// bytes are a bare LCgt4 EMHEADER (which forces the peek() at end of stream).
+TEST(dds_DCPS_Serializer, read_parameter_id_xcdr2_walk_past_end)
+{
+  // Three well-formed members: LC=4 (4-byte body), LC=6 (nextint 1 => 4-byte
+  // body), LC=7 (nextint 1 => 8-byte body).  Nothing follows the last member.
+  const unsigned char be[] = {
+    0x40, 0x00, 0x00, 0x01,  0x00, 0x00, 0x00, 0x04,  0xde, 0xad, 0xbe, 0xef,
+    0x60, 0x00, 0x00, 0x02,  0x00, 0x00, 0x00, 0x01,  0x11, 0x22, 0x33, 0x44,
+    0x70, 0x00, 0x00, 0x03,  0x00, 0x00, 0x00, 0x01,
+    0x01, 0x02, 0x03, 0x04,  0x05, 0x06, 0x07, 0x08
+  };
+  const unsigned char le[] = {
+    0x01, 0x00, 0x00, 0x40,  0x04, 0x00, 0x00, 0x00,  0xde, 0xad, 0xbe, 0xef,
+    0x02, 0x00, 0x00, 0x60,  0x01, 0x00, 0x00, 0x00,  0x11, 0x22, 0x33, 0x44,
+    0x03, 0x00, 0x00, 0x70,  0x01, 0x00, 0x00, 0x00,
+    0x01, 0x02, 0x03, 0x04,  0x05, 0x06, 0x07, 0x08
+  };
+  const size_t chunks[] = {0, 1, 3, 4, 7};
+  for (size_t c = 0; c < sizeof(chunks) / sizeof(chunks[0]); ++c) {
+    bool extra_ok = true;
+    EXPECT_EQ(3, walk_parameter_ids_xcdr2(be, sizeof(be), ENDIAN_BIG, chunks[c], extra_ok));
+    EXPECT_FALSE(extra_ok);
+    extra_ok = true;
+    EXPECT_EQ(3, walk_parameter_ids_xcdr2(le, sizeof(le), ENDIAN_LITTLE, chunks[c], extra_ok));
+    EXPECT_FALSE(extra_ok);
+  }
+
+  // List that ends on a bare LC=5 EMHEADER: the first read_parameter_id()
+  // consumes it and then peek()s for the nextint with the stream exhausted.
+  const unsigned char trailing_emheader[] = {
+    0x40, 0x00, 0x00, 0x01,  0x00, 0x00, 0x00, 0x04,  0xde, 0xad, 0xbe, 0xef,
+    0x50, 0x00, 0x00, 0x02
+  };
+  for (size_t c = 0; c < sizeof(chunks) / sizeof(chunks[0]); ++c) {
+    bool extra_ok = true;
+    EXPECT_EQ(1, walk_parameter_ids_xcdr2(trailing_emheader, sizeof(trailing_emheader),
+                                          ENDIAN_BIG, chunks[c], extra_ok));
+    EXPECT_FALSE(extra_ok);
+  }
+}
+
+// IBM double-double long double isn't converted to binary128
+#ifndef OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+TEST(dds_DCPS_Serializer, Float128WireFormat)
+{
+  const unsigned char one[16] = {0x3f, 0xff};
+  const unsigned char minus_two_and_a_half[16] = {0xc0, 0x00, 0x40};
+  const unsigned char* const expected[] = {one, minus_two_and_a_half};
+  ACE_CDR::LongDouble values[2];
+  ACE_CDR_LONG_DOUBLE_ASSIGNMENT(values[0], 1.0L);
+  ACE_CDR_LONG_DOUBLE_ASSIGNMENT(values[1], -2.5L);
+
+  for (size_t i = 0; i < 2; ++i) {
+    for (int e = 0; e < 2; ++e) {
+      const Encoding encoding(Encoding::KIND_XCDR2, e ? ENDIAN_BIG : ENDIAN_LITTLE);
+      ACE_Message_Block mb(float128_cdr_size);
+      Serializer out(&mb, encoding);
+      ASSERT_TRUE(out << values[i]);
+      for (size_t b = 0; b < float128_cdr_size; ++b) {
+        EXPECT_EQ(expected[i][e ? b : 15 - b], static_cast<unsigned char>(mb.rd_ptr()[b]));
+      }
+
+      Serializer in(&mb, encoding);
+      ACE_CDR::LongDouble value = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+      ASSERT_TRUE(in >> value);
+      EXPECT_EQ(static_cast<long double>(values[i]), static_cast<long double>(value));
+    }
+  }
+}
+#endif
+
+#if defined OPENDDS_X87_LONG_DOUBLE && ACE_SIZEOF_LONG_DOUBLE == 16
+namespace {
+
+// x87 is little-endian, so binary128 is too
+ACE_CDR::LongDouble from_big_endian_binary128(const unsigned char (&be)[16])
+{
+  char bytes[16];
+  for (size_t i = 0; i < 16; ++i) {
+    bytes[i] = static_cast<char>(be[15 - i]);
+  }
+  ACE_CDR::LongDouble value = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+  binary128_to_longdouble(bytes, value);
+  return value;
+}
+
+std::string binary128_to_hex(const char* bytes)
+{
+  static const char hex[] = "0123456789abcdef";
+  std::string result;
+  for (size_t i = 0; i < 16; ++i) {
+    const unsigned char byte = static_cast<unsigned char>(bytes[15 - i]);
+    result += hex[byte >> 4];
+    result += hex[byte & 0xf];
+  }
+  return result;
+}
+
+}
+
+TEST(dds_DCPS_Serializer, Float128X87Conversion)
+{
+  // Fraction bit k of a big-endian binary128 is worth 2^(k - 112)
+  struct Case {
+    unsigned char exp_hi;
+    unsigned char exp_lo;
+    int bits[3];
+    long double expected;
+  };
+  const Case cases[] = {
+    {0x3f, 0xff, {48, -1, -1}, 1.0L}, // Tie, rounds to even
+    {0x3f, 0xff, {49, 48, -1}, 1.0L + std::ldexp(1.0L, -62)}, // Tie, rounds up to even
+    {0x3f, 0xff, {48, 0, -1}, 1.0L + std::ldexp(1.0L, -63)}, // Above the tie
+    {0xbf, 0xff, {111, -1, -1}, -1.5L},
+    {0x7f, 0xff, {-1, -1, -1}, std::numeric_limits<long double>::infinity()},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    unsigned char be[16] = {cases[i].exp_hi, cases[i].exp_lo};
+    for (size_t b = 0; b < 3 && cases[i].bits[b] >= 0; ++b) {
+      be[15 - cases[i].bits[b] / 8] |= 1 << (cases[i].bits[b] % 8);
+    }
+    EXPECT_EQ(cases[i].expected, from_big_endian_binary128(be)) << "case " << i;
+  }
+
+  // Rounding up carries into the exponent
+  unsigned char all_ones[16] = {0x3f, 0xff};
+  unsigned char subnormal_all_ones[16] = {0};
+  for (size_t b = 2; b < 16; ++b) {
+    all_ones[b] = subnormal_all_ones[b] = 0xff;
+  }
+  EXPECT_EQ(2.0L, from_big_endian_binary128(all_ones));
+  EXPECT_EQ(std::numeric_limits<long double>::min(), from_big_endian_binary128(subnormal_all_ones));
+
+  // Any NaN payload stays a NaN
+  const unsigned char nan[16] = {0x7f, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  const long double nan_value = from_big_endian_binary128(nan);
+  EXPECT_NE(nan_value, nan_value);
+
+  // x87 values convert to binary128 exactly
+  const long double exact[] = {
+    1.0L / 3, -std::numeric_limits<long double>::max(),
+    std::numeric_limits<long double>::denorm_min(), 0.0L,
+  };
+  for (size_t i = 0; i < sizeof exact / sizeof exact[0]; ++i) {
+    char bytes[16];
+    longdouble_to_binary128(exact[i], bytes);
+    ACE_CDR::LongDouble round_trip = 0;
+    binary128_to_longdouble(bytes, round_trip);
+    EXPECT_EQ(exact[i], round_trip) << "value " << i;
+  }
+
+  // A pseudo-denormal has the value of the smallest normal
+  long double odd;
+  unsigned char* const odd_bytes = reinterpret_cast<unsigned char*>(&odd);
+  std::memset(odd_bytes, 0, sizeof odd);
+  odd_bytes[7] = 0x80;
+  char bytes[16];
+  longdouble_to_binary128(odd, bytes);
+  EXPECT_EQ("00010000000000000000000000000000", binary128_to_hex(bytes));
+
+  // An unnormal (0.5 without the integer bit) is invalid on x87, so it's a NaN
+  odd_bytes[7] = 0x40;
+  odd_bytes[8] = 0xff;
+  odd_bytes[9] = 0x3f;
+  longdouble_to_binary128(odd, bytes);
+  EXPECT_EQ("7fff8000000000000000000000000000", binary128_to_hex(bytes));
+}
+#endif
+
+TEST(dds_DCPS_Serializer, ScopedNesting)
+{
+  const unsigned prev_max = Serializer::max_nesting_depth();
+  Serializer::max_nesting_depth(2);
+  {
+    ACE_Message_Block mb(8);
+    Serializer ser(&mb, Encoding::KIND_XCDR2);
+    {
+      const Serializer::ScopedNesting one(ser);
+      EXPECT_TRUE(one.valid());
+      {
+        const Serializer::ScopedNesting two(ser);
+        EXPECT_TRUE(two.valid());
+        EXPECT_EQ(2u, ser.nesting_depth());
+        {
+          const Serializer::ScopedNesting three(ser);
+          EXPECT_FALSE(three.valid());
+          EXPECT_FALSE(ser.good_bit());
+        }
+      }
+    }
+    EXPECT_EQ(0u, ser.nesting_depth());
+  }
+  Serializer::max_nesting_depth(prev_max);
 }

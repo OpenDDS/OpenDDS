@@ -90,7 +90,7 @@ struct SimpleTC: TransportClient {
 
 struct SimpleDataReader: SimpleTC, TransportReceiveListener {
   explicit SimpleDataReader(const GUID_t& sub_id)
-    : SimpleTC(sub_id), have_frag_(false) {
+    : SimpleTC(sub_id), have_frag_(false), fragment_error_(false) {
 
       // The reference count is explicited incremented to avoid been explcitly deleted
       // via the RcHandle<TransportClient> because the object is always been created
@@ -110,9 +110,11 @@ struct SimpleDataReader: SimpleTC, TransportReceiveListener {
       if (sample.header_.message_length_ != 3 * 1024
           || sample.data_length() != 3 * 1024) {
         ACE_ERROR((LM_ERROR, "ERROR: unexpected reassembled sample length\n"));
+        fragment_error_ = true;
       }
       if (have_frag_) {
         ACE_ERROR((LM_ERROR, "ERROR: duplicate delivery from DATA_FRAG\n"));
+        fragment_error_ = true;
       }
       have_frag_ = true;
     }
@@ -125,6 +127,7 @@ struct SimpleDataReader: SimpleTC, TransportReceiveListener {
 
   DisjointSequence recvd_;
   bool have_frag_;
+  bool fragment_error_;
 };
 
 class DDS_TEST
@@ -271,7 +274,7 @@ struct TestParticipant: ACE_Event_Handler {
       inlineQoS[0].string_data("my_topic_name");
       inlineQoS[0]._d(PID_TOPIC_NAME);
     }
-    const DataFragSubmessage df = {
+    DataFragSubmessage df = {
       {DATA_FRAG, CORBA::Octet(FLAG_E | (i ? 0 : FLAG_Q)), 0},
       0, DATA_FRAG_OCTETS_TO_IQOS, ENTITYID_UNKNOWN, writer, seq,
       {i + 1},       // fragmentStartingNum
@@ -281,10 +284,19 @@ struct TestParticipant: ACE_Event_Handler {
       inlineQoS
     };
 
+    // Another submessage follows the fragment in the same message, as with
+    // writers that pack several fragments and heartbeats into one datagram.
+    // The fragment's data must end where its submessage ends.
+    const PadSubmessage pad = {{PAD, FLAG_E, 0}};
+    size_t df_size = 0;
+    serialized_size(encoding, df_size, df);
+    df.smHeader.submessageLength =
+      static_cast<CORBA::UShort>(df_size - SMHDR_SZ + FRAG_SIZE);
+
     size_t size = 0;
     serialized_size(encoding, size, hdr_);
-    serialized_size(encoding, size, df);
-    size += FRAG_SIZE;
+    size += df_size + FRAG_SIZE;
+    serialized_size(encoding, size, pad);
     ACE_Message_Block mb(size);
     Serializer ser(&mb, encoding);
     const EncapsulationHeader encap(encoding, FINAL);
@@ -292,6 +304,7 @@ struct TestParticipant: ACE_Event_Handler {
     if (i == 0) ok &= (ser << encap);
     ok &= ser.write_octet_array(data_for_frag_,
                                 i ? FRAG_SIZE : FRAG_SIZE - 4);
+    ok &= (ser << pad);
     if (!ok) {
       ACE_DEBUG((LM_DEBUG, "ERROR: failed to serialize data frag %d\n", i));
       return false;
@@ -931,7 +944,7 @@ bool run_test()
   sdr2.disassociate(writer1);
   sdw2.transport_stop();
   sdr2.transport_stop();
-  return true;
+  return sdr2.have_frag_ && !sdr2.fragment_error_;
 }
 
 int ACE_TMAIN(int /*argc*/, ACE_TCHAR* /*argv*/[])

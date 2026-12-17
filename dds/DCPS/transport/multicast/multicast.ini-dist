@@ -8,16 +8,16 @@ transport_type=multicast
 # The default value is: 0 (disabled).
 default_to_ipv6=0
 
-# The offset used to determine default port numbers; this value
-# will be added to the transport ID for the actual port number.
-# The default value is: 49400.
-port_offset=49400
+# The port used when group_address doesn't specify one.
+# Avoid the operating system's ephemeral port range.
+# The default value is: 7405.
+port_offset=7405
 
 # The multicast group to join to send/receive data.
 # The default value is:
 #   224.0.0.128:<port> (IPv4), or
 #    [FF01::80]:<port> (IPv6)
-group_address=224.0.0.128:49401
+group_address=224.0.0.128:7405
 
 # Enables reliable communication. This option will eventually
 # be deprecated.

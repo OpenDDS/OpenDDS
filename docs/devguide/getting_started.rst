@@ -151,9 +151,11 @@ Fields marked with ``@key(FALSE)`` are always excluded from being a key, such as
   There is an example of a keyed union topic type in the next section, but keep in mind a union being used as a key doesn't have to be a topic type.
 
 * Arrays of any of the previous data types.
-  ``@key`` can't be applied to sequences, even if the base type would be valid in an array.
-  Also ``@key``, when applied to arrays, it makes every element in the array part of the key.
+  When applied to arrays, ``@key`` makes every element in the array part of the key.
   They can't be applied to individual array elements.
+
+* Sequences of any of the previous data types.
+  When applied to a sequence, ``@key`` makes its length and all of its elements part of the key.
 
 .. _getting_started--union-topic-types:
 

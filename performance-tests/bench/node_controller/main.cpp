@@ -17,6 +17,7 @@
 #include <ace/Process_Manager.h>
 #include <ace/OS_NS_stdlib.h>
 #include <ace/OS_NS_fcntl.h>
+#include <ace/OS_NS_signal.h>
 #ifdef ACE_WIN32
 #include <ace/WFMO_Reactor.h>
 #endif
@@ -38,6 +39,7 @@
 #include <tests/Utils/StatusMatching.h>
 #include <Common.h>
 #include "ProcessStatsCollector.h"
+#include <HostNetworkStatsCollector.h>
 #include "PropertyStatBlock.h"
 
 using namespace Bench::NodeController;
@@ -50,6 +52,17 @@ using Bench::TestController::AllocatedScenarioDataReader;
 using Bench::TestController::AllocatedScenarioDataReader_var;
 
 using ProcessManagerPtr = std::shared_ptr<ACE_Process_Manager>;
+
+// Ignored signals stay ignored across exec, so undo ignore_sigpipe in spawned processes
+class DefaultSigpipeProcess : public ACE_Managed_Process {
+public:
+  void child(pid_t) override
+  {
+#if defined SIGPIPE && !defined ACE_LACKS_UNIX_SIGNALS
+    ACE_OS::signal(SIGPIPE, (ACE_SignalHandler) SIG_DFL);
+#endif
+  }
+};
 
 std::string bench_root;
 std::string temp_dir;
@@ -347,6 +360,7 @@ public:
   bool run_spawned_processes(ReportDataWriter_var report_writer_impl)
   {
     ACE_Reactor::instance()->schedule_timer(this, nullptr, ACE_Time_Value(timeout_));
+    const Bench::HostNetworkStatsCollector host_network_stats;
     // Spawn Processes
     {
       std::lock_guard<std::mutex> guard(mutex_);
@@ -362,7 +376,8 @@ public:
       int index = 0;
       for (auto spawned_process_i : all_spawned_processes_) {
         auto& spawned_process = spawned_process_i.second;
-        const pid_t pid = process_manager_->spawn(*spawned_proc_opts[index]);
+        DefaultSigpipeProcess* const proc = new DefaultSigpipeProcess;
+        const pid_t pid = process_manager_->spawn(proc, *spawned_proc_opts[index]);
         if (log_handles[index] != ACE_INVALID_HANDLE) {
           ACE_OS::close(log_handles[index]);
         }
@@ -372,6 +387,7 @@ public:
           spawned_process_process_stat_collectors_[pid] = std::make_shared<ProcessStatsCollector>(pid);
           spawned_process->log_process_creation();
         } else {
+          proc->unmanage();
           std::cerr << "Failed to run spawned process " << spawned_process->id() << std::endl;
           spawned_process_is_finished(spawned_process);
         }
@@ -383,9 +399,13 @@ public:
     Report report{};
     report.spawned_process_reports.length(static_cast<CORBA::ULong>(all_spawned_processes_.size()));
     constexpr size_t max_stat_buffer_size = 3600; // one hour in seconds
-    auto cpu_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "cpu_percent", max_stat_buffer_size, true);
-    auto mem_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "mem_percent", max_stat_buffer_size, true);
-    auto virtual_mem_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "virtual_mem_percent", max_stat_buffer_size, true);
+    const bool process_stats_supported = ProcessStatsCollector::supported();
+    std::shared_ptr<Bench::PropertyStatBlock> cpu_block, mem_block, virtual_mem_block;
+    if (process_stats_supported) {
+      cpu_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "cpu_percent", max_stat_buffer_size, true);
+      mem_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "mem_percent", max_stat_buffer_size, true);
+      virtual_mem_block = std::make_shared<Bench::PropertyStatBlock>(report.properties, "virtual_mem_percent", max_stat_buffer_size, true);
+    }
     CORBA::ULong pos = 0;
     report.node_name = node_name_.c_str();
     report.node_id = node_id_;
@@ -396,6 +416,9 @@ public:
 
       while (running) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (!process_stats_supported) {
+          continue;
+        }
 
         double cpu_sum = 0.0;
         double mem_sum = 0.0;
@@ -487,9 +510,22 @@ public:
     stat_collector.join();
 
     try {
-      cpu_block->finalize();
-      mem_block->finalize();
-      virtual_mem_block->finalize();
+      if (process_stats_supported) {
+        cpu_block->finalize();
+        mem_block->finalize();
+        virtual_mem_block->finalize();
+      }
+
+      Bench::HostNetworkStatsCollector::CounterMap network_deltas;
+      const bool network_stats_available = host_network_stats.deltas(network_deltas);
+      Builder::get_or_create_property(report.properties,
+        Bench::HostNetworkStatsCollector::available_property_name,
+        Builder::PVK_ULL)->value.ull_prop(network_stats_available ? 1 : 0);
+      for (const auto& delta : network_deltas) {
+        Bench::PropertyStatBlock block(report.properties, delta.first, 1);
+        block.update(static_cast<double>(delta.second));
+        block.finalize();
+      }
     } catch (const std::exception& e) {
       std::cerr << Bench::iso8601() << ": Exception caught trying to finalize statistic blocks: " << e.what() << std::endl;
       return false;
@@ -583,6 +619,8 @@ enum class RunMode {
 
 int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 {
+  Bench::ignore_sigpipe();
+
   const char* cstr = ACE_OS::getenv("BENCH_ROOT");
   bench_root = cstr ? cstr : "";
   if (bench_root.empty()) {

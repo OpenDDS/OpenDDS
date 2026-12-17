@@ -46,8 +46,18 @@ const bool RTPS_RELAY_LOG_WARNINGS_default = false;
 const char RTPS_RELAY_LOG_DISCOVERY[] = "RTPS_RELAY_LOG_DISCOVERY";
 const bool RTPS_RELAY_LOG_DISCOVERY_default = false;
 
-const char RTPS_RELAY_LOG_ACTIVITY[] = "RTPS_RELAY_LOG_ACTIVITY";
-const bool RTPS_RELAY_LOG_ACTIVITY_default = false;
+// Activity log verbosity for the RtpsRelay. Higher levels are more verbose and
+// include logging from all lower levels.
+enum class ActivityLogLevel {
+  None = 0,       // No activity logging.
+  Lifecycle = 1,  // Client lifecycle activities.
+  Discovery = 2,  // Client discovery and admission.
+  Identity = 3,   // Identity certificate-match diagnostic.
+  Expiration = 4  // Expiration, rejection and refresh processing.
+};
+
+const char RTPS_RELAY_ACTIVITY_LOG_LEVEL[] = "RTPS_RELAY_ACTIVITY_LOG_LEVEL";
+const int RTPS_RELAY_ACTIVITY_LOG_LEVEL_default = static_cast<int>(ActivityLogLevel::Lifecycle);
 
 const char RTPS_RELAY_LOG_HTTP[] = "RTPS_RELAY_LOG_HTTP";
 const bool RTPS_RELAY_LOG_HTTP_default = false;
@@ -60,6 +70,9 @@ const int RTPS_RELAY_THREAD_STATUS_SAFETY_FACTOR_default = 3;
 
 const char RTPS_RELAY_UTILIZATION_LIMIT[] = "RTPS_RELAY_UTILIZATION_LIMIT";
 const double RTPS_RELAY_UTILIZATION_LIMIT_default = .95;
+
+const char RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE[] = "RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE";
+const int RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE_default = 2;
 
 const char RTPS_RELAY_LOG_UTILIZATION_CHANGES[] = "RTPS_RELAY_LOG_UTILIZATION_CHANGES";
 const bool RTPS_RELAY_LOG_UTILIZATION_CHANGES_default = false;
@@ -120,6 +133,9 @@ const DDS::Duration_t RTPS_RELAY_ASYNC_DISCOVERY_REMOTE_CACHE_TIMEOUT_default = 
 
 const char RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT[] = "RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT";
 const DDS::Duration_t RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT_default = {5, 0};
+
+const char RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP[] = "RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREE_UP";
+const bool RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP_default = false;
 
 /// Configuration values for the RtpsRelay
 ///
@@ -233,15 +249,21 @@ public:
     return cached_log_discovery_.get();
   }
 
-  void log_activity(bool flag)
+  void activity_log_level(int value)
   {
-    TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_LOG_ACTIVITY, flag);
-    cached_log_activity_.set(flag);
+    TheServiceParticipant->config_store()->set_int32(RTPS_RELAY_ACTIVITY_LOG_LEVEL, value);
+    cached_activity_log_level_.set(value);
   }
 
-  bool log_activity() const
+  int activity_log_level() const
   {
-    return cached_log_activity_.get();
+    return cached_activity_log_level_.get();
+  }
+
+  // True if an activity log line at the given verbosity level should be emitted.
+  bool activity_log_enabled(ActivityLogLevel level) const
+  {
+    return cached_activity_log_level_.get() >= static_cast<int>(level);
   }
 
   void log_http(bool flag)
@@ -286,6 +308,17 @@ public:
   double utilization_limit() const
   {
     return cached_utilization_limit_.get();
+  }
+
+  void utilization_limit_tolerance(int value)
+  {
+    TheServiceParticipant->config_store()->set_int32(RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE, value);
+    cached_utilization_limit_tolerance_.set(value);
+  }
+
+  int utilization_limit_tolerance() const
+  {
+    return cached_utilization_limit_tolerance_.get();
   }
 
   void log_utilization_changes(bool value)
@@ -569,6 +602,17 @@ public:
     return cached_async_discovery_cross_relay_timeout_.get();
   }
 
+  void early_admission_queue_freeup(bool flag)
+  {
+    TheServiceParticipant->config_store()->set_boolean(RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP, flag);
+    cached_early_admission_queue_freeup_.set(flag);
+  }
+
+  bool early_admission_queue_freeup() const
+  {
+    return cached_early_admission_queue_freeup_.get();
+  }
+
   static bool to_time_duration(const std::string& value, OpenDDS::DCPS::TimeDuration& out);
 
 private:
@@ -636,11 +680,12 @@ private:
   CachedValue<OpenDDS::DCPS::TimeDuration, to_time_duration> cached_inactive_period_{OpenDDS::DCPS::TimeDuration{RTPS_RELAY_INACTIVE_PERIOD_default}};
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_warnings_{RTPS_RELAY_LOG_WARNINGS_default};
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_discovery_{RTPS_RELAY_LOG_DISCOVERY_default};
-  CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_activity_{RTPS_RELAY_LOG_ACTIVITY_default};
+  CachedValue<int, OpenDDS::DCPS::convertToInteger> cached_activity_log_level_{RTPS_RELAY_ACTIVITY_LOG_LEVEL_default};
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_http_{RTPS_RELAY_LOG_HTTP_default};
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_thread_status_{RTPS_RELAY_LOG_THREAD_STATUS_default};
   CachedValue<int, OpenDDS::DCPS::convertToInteger> cached_thread_status_safety_factor_{RTPS_RELAY_THREAD_STATUS_SAFETY_FACTOR_default};
   CachedValue<double, OpenDDS::DCPS::convertToFloating> cached_utilization_limit_{RTPS_RELAY_UTILIZATION_LIMIT_default};
+  CachedValue<int, OpenDDS::DCPS::convertToInteger> cached_utilization_limit_tolerance_{RTPS_RELAY_UTILIZATION_LIMIT_TOLERANCE_default};
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_log_utilization_changes_{RTPS_RELAY_LOG_UTILIZATION_CHANGES_default};
   CachedValue<OpenDDS::DCPS::TimeDuration, to_time_duration> cached_log_relay_statistics_{OpenDDS::DCPS::TimeDuration{RTPS_RELAY_LOG_RELAY_STATISTICS_default}};
   CachedValue<OpenDDS::DCPS::TimeDuration, to_time_duration> cached_log_handler_statistics_{OpenDDS::DCPS::TimeDuration{RTPS_RELAY_LOG_HANDLER_STATISTICS_default}};
@@ -661,6 +706,7 @@ private:
   CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_synchronize_async_discovery_cache_{RTPS_RELAY_SYNCHRONIZE_ASYNC_DISCOVERY_CACHE_default};
   CachedValue<OpenDDS::DCPS::TimeDuration, to_time_duration> cached_async_discovery_remote_cache_timeout_{OpenDDS::DCPS::TimeDuration{RTPS_RELAY_ASYNC_DISCOVERY_REMOTE_CACHE_TIMEOUT_default}};
   CachedValue<OpenDDS::DCPS::TimeDuration, to_time_duration> cached_async_discovery_cross_relay_timeout_{OpenDDS::DCPS::TimeDuration{RTPS_RELAY_ASYNC_DISCOVERY_CROSS_RELAY_TIMEOUT_default}};
+  CachedValue<bool, OpenDDS::DCPS::ConfigStoreImpl::convert_value> cached_early_admission_queue_freeup_{RTPS_RELAY_EARLY_ADMISSION_QUEUE_FREEUP_default};
 
   // start of variables without ConfigStore support
   std::string relay_id_;
@@ -676,6 +722,9 @@ private:
   OpenDDS::DCPS::TimeDuration run_time_;
   bool synchronous_output_ = false;
   size_t handler_threads_ = 1;
+  // True once -ActivityLogLevel is parsed so legacy -LogActivity invocations in
+  // existing scripts/docs can still work without overriding the new option.
+  bool activity_log_level_explicitly_set_ = false;
 
   // User-provided pattern, e.g., "CN=([\d]+)-.*", to extract a component from dds.cert.sn
   // that will be used as the key into the partition cache for asynchronous discovery.

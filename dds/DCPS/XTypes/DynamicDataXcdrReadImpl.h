@@ -338,8 +338,6 @@ public:
 
   DDS::DynamicType_ptr type();
 
-  bool check_xcdr1_mutable(DDS::DynamicType_ptr dt);
-
   bool serialized_size(const DCPS::Encoding&, size_t&, DCPS::Sample::Extent) const
   {
     // Not supported.
@@ -465,6 +463,9 @@ private:
   /** Skip to an element with a given ID in a sequence or array, or skip the entire collection. */
   bool skip_to_sequence_element(MemberId id, DDS::DynamicType_ptr coll_type = 0);
   bool skip_to_array_element(MemberId id, DDS::DynamicType_ptr coll_type = 0);
+
+  /// Skip the first @a index elements of the collection at the current position
+  bool skip_elements(ACE_CDR::ULong index, DDS::DynamicType_ptr elem_type, bool use_cache);
   ///@}
 
   /// Skip to an element with a given ID in a map. The key associated with that
@@ -531,6 +532,9 @@ private:
   bool read_discriminator(const DDS::DynamicType_ptr disc_type, DDS::ExtensibilityKind union_ek, ACE_CDR::Long& label);
   bool apply_union_discriminator_try_construct(ACE_CDR::Long& label);
 
+  /// Read whether an optional member of a final or appendable struct is present
+  bool read_optional_member_header(DDS::MemberId id, bool& present, size_t& value_size);
+
   /// Skip a member of a final or appendable struct at the given index.
   ///
   bool skip_struct_member_at_index(ACE_CDR::ULong index, ACE_CDR::ULong& num_skipped);
@@ -563,10 +567,6 @@ private:
   bool has_optional_member(bool& has_optional) const;
 
   DDS::ReturnCode_t try_construct_item_count_limit(ACE_CDR::ULong& limit, DDS::MemberDescriptor* md);
-
-  /// A set of strings used to prevent infinite recursion when checking for XCDR1 Mutable
-  typedef OPENDDS_SET(DCPS::String) DynamicTypeNameSet;
-  bool check_xcdr1_mutable_i(DDS::DynamicType_ptr dt, DynamicTypeNameSet& dtns);
 
   typedef OPENDDS_VECTOR(ACE_Message_Block*) IntermediateChains;
   const IntermediateChains& get_intermediate_chains() const { return chains_to_release; }
@@ -601,6 +601,15 @@ private:
   /// Cache the number of items (i.e., members or elements) in the data it holds.
   ACE_CDR::ULong item_count_;
   ACE_CDR::ULong item_count_limit_;
+
+  /// Nesting level of this object (1 at the top), limited by Serializer::max_nesting_depth()
+  unsigned depth_;
+
+  /// Index and read position of the last collection element located by skip_elements
+  ACE_CDR::ULong cached_elem_index_;
+  size_t cached_elem_rpos_;
+
+  bool can_nest() const;
 };
 
 OpenDDS_Dcps_Export bool print_dynamic_data(DDS::DynamicData_ptr dd,

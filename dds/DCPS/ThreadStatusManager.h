@@ -54,12 +54,13 @@ public:
       ThreadStatus_Idle,
     };
 
-    Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle);
+    Thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle, ACE_UINT64 sequence);
 
     const ThreadInfo& info() const { return info_; }
     const String& bit_key() const { return bit_key_; }
     const SystemTimePoint& timestamp() const { return timestamp_; }
     const MonotonicTimePoint& last_update() const { return last_update_; }
+    ACE_UINT64 sequence() const { return sequence_; }
     int detail1() const { return detail1_; }
     int detail2() const { return detail2_; }
 
@@ -67,7 +68,8 @@ public:
                 const SystemTimePoint& s_now,
                 ThreadStatus next_status,
                 const TimeDuration& bucket_limit,
-                bool nested, int detail1, int detail2);
+                bool nested, int detail1, int detail2,
+                ACE_UINT64 sequence);
     double utilization(const MonotonicTimePoint& now) const;
 
     static const size_t BUCKET_COUNT = 8;
@@ -77,6 +79,7 @@ public:
     const String bit_key_;
     SystemTimePoint timestamp_;
     MonotonicTimePoint last_update_, last_status_change_;
+    ACE_UINT64 sequence_;
     ThreadStatus status_;
     size_t nesting_depth_;
     int detail1_, detail2_;
@@ -177,9 +180,22 @@ public:
     }
   };
 
-  /// Copy active and idle threads to running and finished threads to
-  /// finished.  Only threads updated after start are considered.
-  void harvest(const MonotonicTimePoint& start,
+  static const size_t NUM_CONTAINERS = 11;
+
+  /// Where a caller's previous harvest stopped in each container.
+  struct HarvestPosition {
+    HarvestPosition()
+    {
+      for (size_t i = 0; i < NUM_CONTAINERS; ++i) {
+        sequence[i] = 0;
+      }
+    }
+    ACE_UINT64 sequence[NUM_CONTAINERS];
+  };
+
+  /// Copy active and idle threads to running and finished threads to finished.
+  /// Only updates since the previous harvest at position are considered, and position is advanced.
+  void harvest(HarvestPosition& position,
                List& running,
                List& finished) const;
 
@@ -242,14 +258,19 @@ private:
 
   class ThreadContainer {
   public:
+    ThreadContainer()
+      : sequence_(0)
+    {}
+
     void set_manager_info(const ManagerInfo& manager_info);
-    void add_thread(const Thread& thread);
+    void add_thread(const String& name, const ThreadId& thread_id, ACE_thread_t handle);
     void update(Thread::ThreadStatus status, bool finished, bool nested, int detail1, int detail2,
-      const MonotonicTimePoint& m_now, const SystemTimePoint& s_now, const ThreadId& thread_id);
-    void harvest(const MonotonicTimePoint& start, List& running, List& finished) const;
+      const ThreadId& thread_id);
+    void harvest(ACE_UINT64& after, List& running, List& finished) const;
 
   protected:
     ManagerInfo manager_info_;
+    ACE_UINT64 sequence_;
     Map map_;
     List finished_;
     mutable ACE_Thread_Mutex mutex_;
@@ -284,8 +305,6 @@ private:
 
   ManagerInfo manager_info_;
   mutable ACE_Thread_Mutex lock_;
-
-  static const size_t NUM_CONTAINERS = 11;
   ThreadContainer containers_[NUM_CONTAINERS];
 };
 

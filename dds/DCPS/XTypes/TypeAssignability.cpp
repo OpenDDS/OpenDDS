@@ -14,8 +14,6 @@ namespace OpenDDS {
 namespace XTypes {
 
 namespace {
-  const size_t MAX_ALIAS_CHAIN_LENGTH = 64;
-
   bool bound_assignable(LBound a, LBound b)
   {
     return a == 0 || (b != 0 && b <= a);
@@ -706,7 +704,7 @@ bool TypeAssignability::assignable_struct(const MinimalTypeObject& ta,
     if (TK_STRUCTURE == tob.kind) {
       return assignable_struct(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_struct(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -847,12 +845,6 @@ bool TypeAssignability::assignable_union(const MinimalTypeObject& ta,
       for (unsigned k = 0; k < label_seq_b.length(); ++k) {
         for (unsigned t = 0; t < label_seq_a.length(); ++t) {
           if (label_seq_b.members[k] == label_seq_a.members[t]) {
-            if (name_hash_equal(ta.union_type.member_seq[j].detail.name_hash,
-                                tb.union_type.member_seq[i].detail.name_hash) &&
-                ta.union_type.member_seq[j].common.member_id !=
-                tb.union_type.member_seq[i].common.member_id) {
-              return false;
-            }
             const TypeIdentifier& ti_a = ta.union_type.member_seq[j].common.type_id;
             const TypeIdentifier& ti_b = tb.union_type.member_seq[i].common.type_id;
             if (!assignable(ti_a, ti_b)) {
@@ -954,7 +946,7 @@ bool TypeAssignability::assignable_union(const MinimalTypeObject& ta,
     if (TK_UNION == tob.kind) {
       return assignable_union(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_union(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1032,7 +1024,7 @@ bool TypeAssignability::assignable_sequence(const MinimalTypeObject& ta,
     if (TK_SEQUENCE == tob.kind) {
       return assignable_sequence(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_sequence(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1110,7 +1102,7 @@ bool TypeAssignability::assignable_array(const MinimalTypeObject& ta,
     if (TK_ARRAY == tob.kind) {
       return assignable_array(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_array(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1159,7 +1151,7 @@ bool TypeAssignability::assignable_map(const MinimalTypeObject& ta,
     if (TK_MAP == tob.kind) {
       return assignable_map(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_map(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1263,7 +1255,7 @@ bool TypeAssignability::assignable_enum(const MinimalTypeObject& ta,
     if (TK_ENUM == tob.kind) {
       return assignable_enum(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_enum(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1310,7 +1302,7 @@ bool TypeAssignability::assignable_bitmask(const MinimalTypeObject& ta,
     if (TK_BITMASK == tob.kind) {
       return assignable_bitmask(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_bitmask(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1348,7 +1340,7 @@ bool TypeAssignability::assignable_primitive(const TypeIdentifier& ta,
     if (TK_BITMASK == tob.kind) {
       return assignable_primitive(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_primitive(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1410,7 +1402,7 @@ bool TypeAssignability::assignable_string(const TypeIdentifier& ta,
   } else if (EK_MINIMAL == tb.kind()) {
     const MinimalTypeObject& tob = lookup_minimal(tb);
     if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_string(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1469,7 +1461,7 @@ bool TypeAssignability::assignable_plain_sequence(const TypeIdentifier& ta,
     if (TK_SEQUENCE == tob.kind) {
       return assignable_plain_sequence(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_plain_sequence(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1581,7 +1573,7 @@ bool TypeAssignability::assignable_plain_array(const TypeIdentifier& ta,
     if (TK_ARRAY == tob.kind) {
       return assignable_plain_array(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_plain_array(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {
@@ -1672,7 +1664,7 @@ bool TypeAssignability::assignable_plain_map(const TypeIdentifier& ta,
     if (TK_MAP == tob.kind) {
       return assignable_plain_map(ta, tob);
     } else if (TK_ALIAS == tob.kind) {
-      const TypeIdentifier& base = tob.alias_type.body.common.related_type;
+      const TypeIdentifier& base = get_base_type(tob);
       return assignable_plain_map(ta, base);
     }
   } else if (EK_COMPLETE == tb.kind()) {

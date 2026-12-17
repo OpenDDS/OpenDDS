@@ -14,4 +14,48 @@ module Optional {
     @optional sequence<int32> seq_field;
     @optional TestStruct struct_field;
   };
+
+  @appendable
+  struct AppendableOptionalLongLong {
+    @optional int64 value;
+  };
+
+  @appendable
+  struct OptionalShort {
+    @optional int16 value;
+  };
+
+  @mutable
+  struct MutableOptionalShort {
+    OptionalShort value;
+  };
+
+  @final
+  struct FinalOptionalThenDouble {
+    @optional int32 value;
+    double after;
+  };
+
+  @appendable
+  struct AppendableOptionalOctet {
+    @optional octet value;
+    int16 after;
+  };
+
+  @mutable
+  struct MutableOptionalMembers {
+    @optional int16 opt;
+    int32 value;
+  };
+
+  @mutable
+  struct MutableOptionalSeq {
+    @optional sequence<int32> seq;
+  };
+
+  @mutable
+  union MutableUnionHoldsOptional switch (int32) {
+  case 1:
+    OptionalShort value;
+  };
 };

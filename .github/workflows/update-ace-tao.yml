@@ -19,12 +19,10 @@ jobs:
         path: OpenDDS
         submodules: true
     - name: Install Perl Dependencies
-      uses: shogo82148/actions-setup-perl@v1.42.0
+      uses: shogo82148/actions-setup-perl@v1.44.6
       with:
         install-modules: |
           Pithub
-          Net::SFTP::Foreign
-          Time::Piece
           LWP::UserAgent
           LWP::Protocol::https
     - name: Run gitrelease.pl --update-ace-tao

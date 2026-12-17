@@ -1,3 +1,4 @@
+tests/security/ExternalPlugin/run_test.pl: !STATIC !DCPS_MIN !NO_MCAST RTPS !DDS_NO_OWNERSHIP_PROFILE
 tests/security/IDL_Serialization/run_test.pl
 tests/security/attributes/run_test.pl SC0_sec_off
 tests/security/attributes/run_test.pl SC0_sec_sub

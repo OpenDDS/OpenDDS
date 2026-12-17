@@ -17,6 +17,8 @@
 #include <ace/Malloc_Allocator.h>
 #include <ace/Malloc_T.h>
 
+#include <limits>
+
 #if !defined (ACE_LACKS_PRAGMA_ONCE)
 # pragma once
 #endif /* ACE_LACKS_PRAGMA_ONCE */
@@ -52,10 +54,19 @@ public:
     frees_to_heap_(0),
     frees_to_pool_(0),
     chunk_size_(ACE_MALLOC_ROUNDUP(chunk_size, ACE_MALLOC_ALIGN)),
-    begin_(static_cast<unsigned char*>(ACE_Allocator::instance()->malloc(n_chunks * chunk_size_))),
-    end_(begin_ + n_chunks * chunk_size_),
+    begin_(allocate_pool(n_chunks, chunk_size_)),
+    end_(begin_ ? begin_ + n_chunks * chunk_size_ : 0),
     free_list_(ACE_PURE_FREE_LIST)
   {
+    if (!begin_) {
+      if (n_chunks && chunk_size_ && log_level >= LogLevel::Warning) {
+        ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Dynamic_Cached_Allocator_With_Overflow: "
+                   "couldn't allocate a pool of %B %B byte chunks, using the heap instead\n",
+                   n_chunks, chunk_size_));
+      }
+      return;
+    }
+
     // Put into free list using placement contructor, no real memory
     // allocation in the <new> below.
     for (size_t c = 0; c < n_chunks; ++c) {
@@ -85,6 +96,9 @@ public:
 
     if (0 == rtn) {
       rtn = ACE_Allocator::instance()->malloc(chunk_size_);
+      if (!rtn) {
+        return 0;
+      }
       ++allocs_from_heap_;
       heap_allocated_ += chunk_size_;
 
@@ -216,6 +230,16 @@ public:
   Atomic<unsigned long> frees_to_pool_;
 
 private:
+  /// Null if the pool size overflows or can't be allocated
+  static unsigned char* allocate_pool(size_t n_chunks, size_t chunk_size)
+  {
+    if (n_chunks == 0 || chunk_size == 0 ||
+        n_chunks > (std::numeric_limits<size_t>::max)() / chunk_size) {
+      return 0;
+    }
+    return static_cast<unsigned char*>(ACE_Allocator::instance()->malloc(n_chunks * chunk_size));
+  }
+
   /// Remember the size of our chunks.
   const size_t chunk_size_;
 

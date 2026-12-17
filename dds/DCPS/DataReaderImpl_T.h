@@ -278,6 +278,10 @@ namespace OpenDDS {
   virtual DDS::ReturnCode_t read_next_sample(MessageType& received_data,
                                              DDS::SampleInfo& sample_info_ref)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     bool found_data = false;
     ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, sample_lock_, DDS::RETCODE_ERROR);
 
@@ -332,6 +336,10 @@ namespace OpenDDS {
   virtual DDS::ReturnCode_t take_next_sample(MessageType& received_data,
                                              DDS::SampleInfo& sample_info_ref)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     bool found_data = false;
     ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, sample_lock_, DDS::RETCODE_ERROR);
 
@@ -638,6 +646,10 @@ namespace OpenDDS {
                                            MessageSequenceType & received_data,
                                            DDS::SampleInfoSeq & info_seq)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     // Some incomplete tests to see that the data and info are from the
     // same read.
     if (received_data.length() != info_seq.length())
@@ -661,6 +673,10 @@ namespace OpenDDS {
   virtual DDS::ReturnCode_t get_key_value(MessageType& key_holder,
                                           DDS::InstanceHandle_t handle)
   {
+    if (!enabled_) {
+      return DDS::RETCODE_NOT_ENABLED;
+    }
+
     ACE_Guard<ACE_Recursive_Thread_Mutex> guard(sample_lock_);
 
     const typename ReverseInstanceMap::const_iterator pos = reverse_instance_map_.find(handle);
@@ -930,8 +946,9 @@ namespace OpenDDS {
       static_cast<Endianness>(sample.header_.byte_order_));
 
     if (encapsulated) {
-      EncapsulationHeader encap;
-      if (!(ser >> encap)) {
+      const EncapsulationReadStatus::Value read_status =
+        read_encapsulation_header(ser, type_support_->base_extensibility());
+      if (read_status == EncapsulationReadStatus::HeaderError) {
         if (DCPS_debug_level > 0) {
           ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR ")
             ACE_TEXT("%CDataReaderImpl::lookup_instance: ")
@@ -939,18 +956,18 @@ namespace OpenDDS {
             TraitsType::type_name()));
         }
         return;
-      }
-      Encoding encoding;
-      if (!to_encoding(encoding, encap, type_support_->base_extensibility())) {
+      } else if (read_status == EncapsulationReadStatus::ExtensibilityMismatch) {
         if (log_level >= LogLevel::Error) {
           ACE_ERROR((LM_ERROR,
                      "(%P|%t) ERROR: %CDataReaderImpl::lookup_instance: "
                      "to_encoding failed writer %C reader %C\n",
+                     TraitsType::type_name(),
                      LogGuid(sample.header_.publication_id_).c_str(),
                      LogGuid(subscription_id()).c_str()));
         }
         return;
       }
+      const Encoding& encoding = ser.encoding();
 
       if (decoding_modes_.find(encoding.kind()) == decoding_modes_.end()) {
         if (DCPS_debug_level >= 1) {
@@ -970,8 +987,6 @@ namespace OpenDDS {
           TraitsType::type_name(),
           Encoding::kind_to_string(encoding.kind()).c_str()));
       }
-
-      ser.encoding(encoding);
     }
 
     bool ser_ret = true;
@@ -1106,8 +1121,9 @@ protected:
       static_cast<Endianness>(sample.header_.byte_order_));
 
     if (encapsulated) {
-      EncapsulationHeader encap;
-      if (!(ser >> encap)) {
+      const EncapsulationReadStatus::Value read_status =
+        read_encapsulation_header(ser, type_support_->base_extensibility());
+      if (read_status == EncapsulationReadStatus::HeaderError) {
         if (DCPS_debug_level > 0) {
           ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR ")
             ACE_TEXT("%CDataReaderImpl::dds_demarshal: ")
@@ -1115,18 +1131,18 @@ protected:
             TraitsType::type_name()));
         }
         return;
-      }
-      Encoding encoding;
-      if (!to_encoding(encoding, encap, type_support_->base_extensibility())) {
+      } else if (read_status == EncapsulationReadStatus::ExtensibilityMismatch) {
         if (log_level >= LogLevel::Error) {
           ACE_ERROR((LM_ERROR,
                      "(%P|%t) ERROR: %CDataReaderImpl::dds_demarshal: "
                      "to_encoding failed writer %C reader %C\n",
+                     TraitsType::type_name(),
                      LogGuid(sample.header_.publication_id_).c_str(),
                      LogGuid(subscription_id()).c_str()));
         }
         return;
       }
+      const Encoding& encoding = ser.encoding();
 
       if (decoding_modes_.find(encoding.kind()) == decoding_modes_.end()) {
         if (DCPS_debug_level >= 1) {
@@ -1146,8 +1162,6 @@ protected:
           TraitsType::type_name(),
           Encoding::kind_to_string(encoding.kind()).c_str()));
       }
-
-      ser.encoding(encoding);
     }
 
     const bool key_only_marshaling =
@@ -2133,6 +2147,7 @@ void finish_store_instance_data(unique_ptr<MessageTypeWithAllocator> instance_da
   // release it while status notifications temporarily release sample_lock_.
   ptr->inc_ref();
   instance_ptr->rcvd_strategy_->add(ptr);
+  schedule_lifespan(ptr);
 
   if (! is_dispose_msg  && ! is_unregister_msg
       && instance_ptr->rcvd_samples_.size() > get_depth())
@@ -2243,6 +2258,10 @@ DDS::ReturnCode_t check_inputs(const char* method_name,
                                DDS::SampleInfoSeq& info_seq,
                                ::CORBA::Long max_samples)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   typename DDSTraits<MessageType>::MessageSequenceAdapterType received_data_p(received_data);
 
   // ---- start of preconditions common to read and take -----

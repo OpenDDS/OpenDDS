@@ -623,6 +623,22 @@ ConfigStoreImpl::get(const char* key,
   // Append everything after last comma
   retval.push_back(start);
 
+  // Trim leading/trailing whitespace from each element so that config
+  // values like "transports=net1, net2" work as expected (GitHub #1470).
+  for (StringList::iterator pos = retval.begin(), limit = retval.end();
+       pos != limit; ++pos) {
+    String& str = *pos;
+    String::size_type begin = 0;
+    while (begin < str.size() && ACE_OS::ace_isspace(str[begin])) {
+      ++begin;
+    }
+    String::size_type end = str.size();
+    while (end > begin && ACE_OS::ace_isspace(str[end - 1])) {
+      --end;
+    }
+    str = str.substr(begin, end - begin);
+  }
+
   return retval;
 }
 
@@ -1172,8 +1188,10 @@ ConfigStoreImpl::get_section_values(const String& prefix) const
                        DDS::ANY_SAMPLE_STATE, DDS::ANY_VIEW_STATE, DDS::ALIVE_INSTANCE_STATE);
   StringMap retval;
   for (ConfigReader::SampleSequence::const_iterator pos = samples.begin(), limit = samples.end(); pos != limit; ++pos) {
+    // The prefix must end at a separator, so MY_SECTION doesn't match MY_SECTION2_KEY
     if (pos->key_has_prefix(cprefix) &&
-        pos->key() != cprefix) {
+        pos->key().size() > cprefix.size() + 1 &&
+        pos->key()[cprefix.size()] == '_') {
       retval[pos->key().substr(cprefix.size() + 1)] = pos->value();
     }
   }

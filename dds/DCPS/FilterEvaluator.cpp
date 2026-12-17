@@ -20,12 +20,49 @@
 #include <ace/ACE.h>
 
 #include <stdexcept>
+#include <cctype>
 #include <cstring>
 #include <algorithm>
 #include <sstream>
 
 namespace {
   const char MOD[] = "MOD";
+
+  bool is_ident_char(char c)
+  {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+  }
+
+  bool is_keyword_at(const char* begin, const char* pos, const char* keyword)
+  {
+    const size_t len = std::strlen(keyword);
+    // A keyword can directly follow a number, as in "x = 1AND y = 2"
+    if (pos != begin && (std::isalpha(static_cast<unsigned char>(pos[-1])) || pos[-1] == '_')) {
+      return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+      if (std::toupper(static_cast<unsigned char>(pos[i])) != keyword[i]) {
+        return false;
+      }
+    }
+    return !is_ident_char(pos[len]);
+  }
+
+  // The parser and evaluator recurse once for each '(', AND, OR, and NOT.
+  // These are also counted inside string literals, which only makes this stricter.
+  bool within_nesting_limit(const char* filter)
+  {
+    unsigned count = 0;
+    for (const char* pos = filter; *pos; ++pos) {
+      if (*pos == '(' || is_keyword_at(filter, pos, "AND") ||
+          is_keyword_at(filter, pos, "OR") || is_keyword_at(filter, pos, "NOT")) {
+        if (++count > OpenDDS::DCPS::Serializer::max_nesting_depth()) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 }
 
 using namespace OpenDDS::DCPS::FilterExpressionGrammar;
@@ -46,6 +83,9 @@ FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
   , filter_root_(0)
   , number_parameters_(0)
 {
+  if (!within_nesting_limit(filter)) {
+    throw std::runtime_error("Expression exceeds the maximum nesting depth");
+  }
   const char* out = filter + std::strlen(filter);
   yard::SimpleTextParser parser(filter, out);
   if (!(allowOrderBy ? parser.Parse<QueryCompleteInput>()
@@ -140,23 +180,20 @@ FilterEvaluator::SerializedForEval::lookup(const char* field) const
   Message_Block_Ptr mb(serialized_->duplicate());
   Serializer ser(mb.get(), encoding_);
   if (encoding_.is_encapsulated()) {
-    EncapsulationHeader encap;
-    if (!(ser >> encap)) {
+    const EncapsulationReadStatus::Value read_status = read_encapsulation_header(ser, exten_);
+    if (read_status == EncapsulationReadStatus::HeaderError) {
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR ")
         ACE_TEXT("FilterEvaluator::SerializedForEval::lookup: ")
         ACE_TEXT("deserialization of encapsulation header failed.\n")));
       throw std::runtime_error("FilterEvaluator::SerializedForEval::lookup:"
         "deserialization of encapsulation header failed.\n");
-    }
-    Encoding encoding;
-    if (!to_encoding(encoding, encap, exten_)) {
+    } else if (read_status == EncapsulationReadStatus::ExtensibilityMismatch) {
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR ")
         ACE_TEXT("FilterEvaluator::SerializedForEval::lookup: ")
         ACE_TEXT("failed to convert encapsulation header to encoding.\n")));
       throw std::runtime_error("FilterEvaluator::SerializedForEval::lookup:"
         "failed to convert encapsulation header to encoding.\n");
     }
-    ser.encoding(encoding);
   }
   const Value v = meta_.getValue(ser, field, &type_support_);
   cache_.insert(std::make_pair(OPENDDS_STRING(field), v));

@@ -79,8 +79,6 @@ bool try_marshaling(const FOO& in_foo, FOO& out_foo,
   SerializedSizeBound expected_bound, size_t expected_size,
   size_t expected_pad, SerializedSizeBound expected_aligned_bound, const char* name)
 {
-  expected_aligned_bound = SerializedSizeBound(); // TODO: Remove Once This Is Fixed
-
   const OPENDDS_STRING expected_bound_str = expected_bound.to_string();
   const OPENDDS_STRING expected_aligned_bound_str = expected_aligned_bound.to_string();
   const size_t expected_aligned_size = expected_size + expected_pad;
@@ -120,7 +118,7 @@ bool try_marshaling(const FOO& in_foo, FOO& out_foo,
     return false;
   }
 
-  if (expected_bound != bound) {
+  if (expected_bound_str != bound_str) {
     ACE_ERROR((LM_ERROR,
                ACE_TEXT("%C: serialized_size_bound(unaligned_encoding) got %C but expected %C\n"),
                name, bound_str.c_str(), expected_bound_str.c_str()));
@@ -136,7 +134,7 @@ bool try_marshaling(const FOO& in_foo, FOO& out_foo,
     return false;
   }
 
-  if (expected_aligned_bound != aligned_bound) {
+  if (expected_aligned_bound_str != aligned_bound_str) {
     ACE_ERROR((LM_ERROR,
                ACE_TEXT("%C: serialized_size_bound(aligned_encoding) got %C but expected %C\n"),
                name, aligned_bound_str.c_str(), expected_aligned_bound_str.c_str()));
@@ -485,7 +483,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
     Xyz::StructOfSeqOfAnEnum val_out;
 
     const size_t sz = SEQ_LEN_SIZE + SEQ_LEN*4;
-    if (try_marshaling(val, val_out, SerializedSizeBound(), sz, 0, 0,
+    if (try_marshaling(val, val_out, SerializedSizeBound(), sz, 0, SerializedSizeBound(),
                        "Xyz::StructOfSeqOfAnEnum")) {
       for (CORBA::ULong ii = 0; ii < SEQ_LEN; ii++) {
         if (val_out.field[ii] != ((ii % 2 == 0) ? Xyz::greenx : Xyz::bluex)) {
@@ -564,7 +562,6 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
   {
     //=====================================================================
     Xyz::StructAUnion val;
-    val.sau_f1._d(Xyz::redx);
     val.sau_f1.rv(CORBA::string_dup("joe"));
     // size = union descr/4 + string length/4 + string contents/4
     Xyz::StructAUnion val_out;
@@ -618,22 +615,18 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
     initialize_enums(my_foo.structArray[k]);
   }
 
-  my_foo.theUnion._d(Xyz::bluex); //+4 = 3570
-
   Xyz::SeqOfLong asol;
   asol.length(2);
   asol[0] = 77;
   asol[1] = 88;
-  my_foo.theUnion.bv(asol); //+4+8 = 3582
+  my_foo.theUnion.bv(asol); //+4+4+8 = 3582
   my_foo.theSeqOfUnion.length(2); //+4 = 3586
-  my_foo.theSeqOfUnion[0]._d(Xyz::redx); //+4 = 3590
-  my_foo.theSeqOfUnion[0].rv("Berkley"); //+4+8 = 3602
-  my_foo.theSeqOfUnion[1]._d(Xyz::greenx); //+4 = 3606
+  my_foo.theSeqOfUnion[0].rv("Berkley"); //+4+4+8 = 3602
   Xyz::AStruct as;
   initialize_enums(as);
   as.f2 = 3.14F;
   as.f5 = 42;
-  my_foo.theSeqOfUnion[1].gv(as); //+885 = 4491   {padding +123 = 629}
+  my_foo.theSeqOfUnion[1].gv(as); //+4+885 = 4491   {padding +123 = 629}
 
   //  BigUnion theBigUnion;        //+4 = 4495
   //  BigUnionSeq theSeqOfBigUnion;//+4 = 4499

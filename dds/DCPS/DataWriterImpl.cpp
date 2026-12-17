@@ -1097,6 +1097,10 @@ DataWriterImpl::send_request_ack()
 DDS::ReturnCode_t
 DataWriterImpl::wait_for_acknowledgments(const DDS::Duration_t& max_wait)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   if (this->qos_.reliability.kind != DDS::RELIABLE_RELIABILITY_QOS)
     return DDS::RETCODE_OK;
 
@@ -1198,13 +1202,18 @@ DataWriterImpl::get_publication_matched_status(
 DDS::ReturnCode_t
 DataWriterImpl::assert_liveliness()
 {
-  ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
+  // Liveliness QoS can't change once enabled
   switch (this->qos_.liveliness.kind) {
   case DDS::AUTOMATIC_LIVELINESS_QOS:
     // Do nothing.
     break;
   case DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS:
     {
+      // Not under lock_, since the participant takes every writer's lock_
       RcHandle<DomainParticipantImpl> participant = this->participant_servant_.lock();
       if (participant) {
         return participant->assert_liveliness();
@@ -1212,8 +1221,11 @@ DataWriterImpl::assert_liveliness()
     }
     break;
   case DDS::MANUAL_BY_TOPIC_LIVELINESS_QOS:
-    if (!send_liveliness(MonotonicTimePoint::now())) {
-      return DDS::RETCODE_ERROR;
+    {
+      ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+      if (!send_liveliness(MonotonicTimePoint::now())) {
+        return DDS::RETCODE_ERROR;
+      }
     }
     break;
   }
@@ -1328,6 +1340,11 @@ DataWriterImpl::enable()
   // effect.
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
+
+  const EnableScope enable_scope(*this);
+  if (!enable_scope.ok()) {
+    return DDS::RETCODE_ALREADY_DELETED;
+  }
 
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
@@ -2854,16 +2871,7 @@ DDS::ReturnCode_t DataWriterImpl::setup_serialization()
     // simply use qos_.representation.value[0].
     if (repr_to_encoding_kind(qos_.representation.value[0], encoding_kind)) {
       encoding_mode_ = EncodingMode(type_support_, encoding_kind, swap_bytes());
-      if (encoding_kind == Encoding::KIND_XCDR1 &&
-          type_support_->max_extensibility() == MUTABLE) {
-        if (log_level >= LogLevel::Notice) {
-          ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DataWriterImpl::setup_serialization: "
-            "Encountered unsupported combination of XCDR1 encoding and mutable extensibility "
-            "for writer of type %C\n",
-            type_support_->name()));
-        }
-        return DDS::RETCODE_ERROR;
-      } else if (encoding_kind == Encoding::KIND_UNALIGNED_CDR) {
+      if (encoding_kind == Encoding::KIND_UNALIGNED_CDR) {
         if (log_level >= LogLevel::Notice) {
           ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: DataWriterImpl::setup_serialization: "
             "Unaligned CDR is not supported by transport types that require encapsulation\n"));
@@ -2909,14 +2917,18 @@ DDS::ReturnCode_t DataWriterImpl::setup_serialization()
     }
   } else if (DCPS_debug_level >= 2) {
     ACE_DEBUG((LM_DEBUG, "(%P|%t) DataWriterImpl::setup_serialization: "
-      "sample size is unbounded, not using data allocator, "
-      "always allocating from heap\n"));
+      "sample size is unbounded or its bound is over %B bytes, not using data allocator, "
+      "always allocating from heap\n", max_preallocated_sample_bound));
   }
   return DDS::RETCODE_OK;
 }
 
 DDS::ReturnCode_t DataWriterImpl::get_key_value(Sample_rch& sample, DDS::InstanceHandle_t handle)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
   const InstanceHandlesToValues::iterator it = instance_handles_to_values_.find(handle);
   if (it == instance_handles_to_values_.end()) {
@@ -2928,6 +2940,10 @@ DDS::ReturnCode_t DataWriterImpl::get_key_value(Sample_rch& sample, DDS::Instanc
 
 DDS::InstanceHandle_t DataWriterImpl::lookup_instance(const Sample& sample)
 {
+  if (!enabled_) {
+    return DDS::HANDLE_NIL;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
   const InstanceValuesToHandles::iterator it = find_instance(sample);
   return it == instance_values_to_handles_.end() ? DDS::HANDLE_NIL : it->second;
@@ -2951,6 +2967,10 @@ DDS::ReturnCode_t DataWriterImpl::unregister_instance_w_timestamp(
   DDS::InstanceHandle_t instance_handle,
   const DDS::Time_t& timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   const DDS::ReturnCode_t rc = instance_must_exist(
     "unregister_instance_w_timestamp", sample, instance_handle, /* remove = */ true);
   if (rc != DDS::RETCODE_OK) {
@@ -2964,6 +2984,10 @@ DDS::ReturnCode_t DataWriterImpl::dispose_w_timestamp(
   DDS::InstanceHandle_t instance_handle,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
 #if OPENDDS_CONFIG_SECURITY && OPENDDS_HAS_DYNAMIC_DATA_ADAPTER
   DDS::DynamicData_var dynamic_data = sample.get_dynamic_data(dynamic_type_);
   DDS::Security::SecurityException ex;
@@ -3098,6 +3122,10 @@ DDS::ReturnCode_t DataWriterImpl::get_or_create_instance_handle(
   const Sample& sample,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
 
   handle = lookup_instance(sample);
@@ -3192,6 +3220,10 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
   DDS::InstanceHandle_t handle,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   // This operation assumes the provided handle is valid. The handle provided
   // will not be verified.
 

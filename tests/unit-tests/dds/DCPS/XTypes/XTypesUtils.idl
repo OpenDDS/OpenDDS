@@ -94,6 +94,35 @@ struct LessThanStruct {
   sequence<uint32> uint_32_seq;
 };
 
+@nested
+struct KeyElem {
+  @key long id;
+  long other;
+};
+
+@nested
+union KeyUnionElem switch (long) {
+case 0:
+  long a;
+case 1:
+  short b;
+};
+
+@topic
+struct StructSeqKey {
+  @key sequence<KeyElem> elems;
+};
+
+@topic
+struct StructArrayKey {
+  @key KeyElem elems[2];
+};
+
+@topic
+struct UnionSeqKey {
+  @key sequence<KeyUnionElem> elems;
+};
+
 @topic
 struct MultidimArrayStruct {
   long arr[2][3];

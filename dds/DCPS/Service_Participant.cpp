@@ -17,6 +17,7 @@
 #include "Qos_Helper.h"
 #include "RecorderImpl.h"
 #include "ReplayerImpl.h"
+#include "Serializer.h"
 #include "ServiceEventDispatcher.h"
 #include "StaticDiscovery.h"
 #include "ThreadStatusManager.h"
@@ -822,6 +823,49 @@ int Service_Participant::parse_args(int& argc, ACE_TCHAR* argv[])
       return -1;
     }
   }
+
+  const String global_security_config = config_store_->get(COMMON_DCPS_GLOBAL_SECURITY_CONFIG,
+                                                           COMMON_DCPS_GLOBAL_SECURITY_CONFIG_default);
+#if OPENDDS_CONFIG_SECURITY
+  if (get_security()) {
+    status = TheSecurityRegistry->load_security_configuration();
+    if (status != 0) {
+      if (log_level >= LogLevel::Error) {
+        ACE_ERROR((LM_ERROR,
+                   "(%P|%t) ERROR: Service_Participant::parse_args: "
+                   "load_security_configuration() returned %d\n",
+                   status));
+      }
+      return -1;
+    }
+  }
+
+  if (!global_security_config.empty() && !get_security()) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Service_Participant::parse_args: "
+                 "ignoring DCPSGlobalSecurityConfig=%C because DCPSSecurity is disabled.\n",
+                 global_security_config.c_str()));
+    }
+  } else if (!global_security_config.empty()) {
+    Security::SecurityConfig_rch config = TheSecurityRegistry->create_config(global_security_config);
+    if (!config) {
+      if (log_level >= LogLevel::Error) {
+        ACE_ERROR((LM_ERROR,
+                   "(%P|%t) ERROR: Service_Participant::parse_args: "
+                   "Unable to create global security config: %C\n",
+                   global_security_config.c_str()));
+      }
+      return -1;
+    }
+    TheSecurityRegistry->default_config(config);
+  }
+#else
+  if (!global_security_config.empty() && log_level >= LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Service_Participant::parse_args: "
+               "ignoring DCPSGlobalSecurityConfig=%C in a build without security.\n",
+               global_security_config.c_str()));
+  }
+#endif
 
   // Needs to be loaded after the [rtps_discovery/*] and [repository/*]
   // sections to allow error reporting on bad discovery config names.
@@ -2424,6 +2468,7 @@ Service_Participant::get_type_object(DDS::DomainParticipant_ptr participant,
   if (participant_servant) {
     XTypes::TypeLookupService_rch tls = participant_servant->get_type_lookup_service();
     if (tls) {
+      const XTypes::TypeLookupService::Pin pin(tls.in());
       return tls->get_type_object(ti);
     }
   }
@@ -2455,6 +2500,32 @@ void
 Service_Participant::type_object_encoding(const char* encoding)
 {
   config_store_->set(COMMON_DCPS_TYPE_OBJECT_ENCODING, encoding, type_object_encoding_kinds);
+}
+
+bool
+Service_Participant::validate_type_objects() const
+{
+  return config_store_->get_boolean(COMMON_DCPS_VALIDATE_TYPE_OBJECTS,
+                                    COMMON_DCPS_VALIDATE_TYPE_OBJECTS_default);
+}
+
+void
+Service_Participant::validate_type_objects(bool flag)
+{
+  config_store_->set_boolean(COMMON_DCPS_VALIDATE_TYPE_OBJECTS, flag);
+}
+
+DDS::UInt32
+Service_Participant::max_type_objects_per_participant() const
+{
+  return config_store_->get_uint32(COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT,
+                                   COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT_default);
+}
+
+void
+Service_Participant::max_type_objects_per_participant(DDS::UInt32 count)
+{
+  config_store_->set_uint32(COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT, count);
 }
 
 unsigned int
@@ -2538,6 +2609,21 @@ Service_Participant::ConfigReaderListener::on_data_available(InternalDataReader_
 #endif
       } else if (p.key() == COMMON_DCPS_LOG_LEVEL) {
         log_level.set_from_string(p.value().c_str());
+      } else if (p.key() == COMMON_DCPS_MAX_NESTING_DEPTH) {
+        DDS::Int64 value = 0;
+        if (convertToInteger(p.value(), value) && value > 0
+            && value <= static_cast<DDS::Int64>(std::numeric_limits<DDS::UInt32>::max())) {
+          Serializer::max_nesting_depth(static_cast<unsigned>(value));
+        } else {
+          if (log_level >= LogLevel::Warning) {
+            ACE_ERROR((LM_WARNING,
+                       "(%P|%t) WARNING: ConfigReaderListener::on_data_available: "
+                       "configured value %C for %C is invalid, using %u\n",
+                       p.value().c_str(), COMMON_DCPS_MAX_NESTING_DEPTH,
+                       Serializer::DEFAULT_MAX_NESTING_DEPTH));
+          }
+          Serializer::max_nesting_depth(Serializer::DEFAULT_MAX_NESTING_DEPTH);
+        }
       } else if (p.key() == COMMON_DCPS_PENDING_TIMEOUT) {
         ACE_GUARD(ACE_Thread_Mutex, guard, service_participant_.cached_config_mutex_);
         service_participant_.pending_timeout_ =

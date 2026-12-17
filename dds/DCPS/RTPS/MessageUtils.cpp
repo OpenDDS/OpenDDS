@@ -12,6 +12,9 @@
 
 #include <dds/OpenddsDcpsExtTypeSupportImpl.h>
 
+#include <cctype>
+#include <cstring>
+
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -152,6 +155,35 @@ bool bitmapNonEmpty(const SequenceNumberSet& snSet)
   const CORBA::ULong mod = snSet.numBits % 32;
   const CORBA::ULong mask = mod ? (1 + ~(1u << (32 - mod))) : 0xFFFFFFFF;
   return static_cast<CORBA::ULong>(snSet.bitmap[last_index]) & mask;
+}
+
+TypeLookupInstanceMatch match_type_lookup_instance_name(const char* instance_name,
+                                                        const DCPS::GuidPrefix_t& prefix)
+{
+  const size_t name_prefix_len = sizeof(TYPE_LOOKUP_INSTANCE_NAME_PREFIX) - 1;
+  if (!instance_name ||
+      std::strncmp(instance_name, TYPE_LOOKUP_INSTANCE_NAME_PREFIX, name_prefix_len) != 0) {
+    return TYPE_LOOKUP_INSTANCE_OTHER;
+  }
+  const char* const id = instance_name + name_prefix_len;
+  const size_t id_len = std::strlen(id);
+
+  static const char hex[] = "0123456789abcdef";
+  if (id_len >= 2 * sizeof(DCPS::GuidPrefix_t)) {
+    bool match = true;
+    for (size_t i = 0; match && i < sizeof(DCPS::GuidPrefix_t); ++i) {
+      match = std::tolower(static_cast<unsigned char>(id[2 * i])) == hex[prefix[i] >> 4] &&
+        std::tolower(static_cast<unsigned char>(id[2 * i + 1])) == hex[prefix[i] & 0xf];
+    }
+    if (match) {
+      return TYPE_LOOKUP_INSTANCE_THIS;
+    }
+  }
+
+  if (id_len == 2 * sizeof(DCPS::GUID_t) && std::strspn(id, "0") == id_len) {
+    return TYPE_LOOKUP_INSTANCE_ANY;
+  }
+  return TYPE_LOOKUP_INSTANCE_OTHER;
 }
 
 bool get_rtps_port(DDS::UInt16& port_result, const char* what,

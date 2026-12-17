@@ -11,11 +11,17 @@ project(DDS*idl): dcps_test_idl_only_lib, msvc_bigobj {
     BoundTest2.idl
   }
 
+  TypeSupport_Files {
+    dcps_ts_flags += --default-extensibility final
+    BoundTestFinalDefault.idl
+  }
+
   Idl_Files {
     KeyTest.idl
     KeyTest2.idl
     BoundTest.idl
     BoundTest2.idl
+    BoundTestFinalDefault.idl
   }
 }
 

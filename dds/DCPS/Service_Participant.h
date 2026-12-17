@@ -105,12 +105,17 @@ const size_t COMMON_DCPS_EVENT_DISPATCHER_THREADS_default = 1u;
 const char COMMON_DCPS_GLOBAL_TRANSPORT_CONFIG[] = "COMMON_DCPS_GLOBAL_TRANSPORT_CONFIG";
 const String COMMON_DCPS_GLOBAL_TRANSPORT_CONFIG_default = "";
 
+const char COMMON_DCPS_GLOBAL_SECURITY_CONFIG[] = "COMMON_DCPS_GLOBAL_SECURITY_CONFIG";
+const String COMMON_DCPS_GLOBAL_SECURITY_CONFIG_default = "";
+
 const char COMMON_DCPS_INFO_REPO[] = "COMMON_DCPS_INFO_REPO";
 
 const char COMMON_DCPS_LIVELINESS_FACTOR[] = "COMMON_DCPS_LIVELINESS_FACTOR";
 const int COMMON_DCPS_LIVELINESS_FACTOR_default = 80;
 
 const char COMMON_DCPS_LOG_LEVEL[] = "COMMON_DCPS_LOG_LEVEL";
+
+const char COMMON_DCPS_MAX_NESTING_DEPTH[] = "COMMON_DCPS_MAX_NESTING_DEPTH";
 
 const char COMMON_DCPS_MONITOR[] = "COMMON_DCPS_MONITOR";
 const bool COMMON_DCPS_MONITOR_default = false;
@@ -133,6 +138,12 @@ const char COMMON_DCPS_TRANSPORT_DEBUG_LEVEL[] = "COMMON_DCPS_TRANSPORT_DEBUG_LE
 
 const char COMMON_DCPS_TYPE_OBJECT_ENCODING[] = "COMMON_DCPS_TYPE_OBJECT_ENCODING";
 const String COMMON_DCPS_TYPE_OBJECT_ENCODING_default = "Normal";
+
+const char COMMON_DCPS_VALIDATE_TYPE_OBJECTS[] = "COMMON_DCPS_VALIDATE_TYPE_OBJECTS";
+const bool COMMON_DCPS_VALIDATE_TYPE_OBJECTS_default = true;
+
+const char COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT[] = "COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT";
+const DDS::UInt32 COMMON_DCPS_MAX_TYPE_OBJECTS_PER_PARTICIPANT_default = 10000;
 
 const char COMMON_FEDERATION_BACKOFF_MULTIPLIER[] = "COMMON_FEDERATION_BACKOFF_MULTIPLIER";
 const int COMMON_FEDERATION_BACKOFF_MULTIPLIER_default = 2;
@@ -593,6 +604,14 @@ public:
   TypeObjectEncoding type_object_encoding() const;
   void type_object_encoding(TypeObjectEncoding encoding);
   void type_object_encoding(const char* encoding);
+
+  /// Whether TypeObjects received from peers must match their TypeIdentifiers
+  bool validate_type_objects() const;
+  void validate_type_objects(bool flag);
+
+  /// Maximum number of TypeObjects cached from each remote participant
+  DDS::UInt32 max_type_objects_per_participant() const;
+  void max_type_objects_per_participant(DDS::UInt32 count);
 
   unsigned int printer_value_writer_indent() const;
   void printer_value_writer_indent(unsigned int value);

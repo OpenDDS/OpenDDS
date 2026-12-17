@@ -40,8 +40,21 @@
 #include <ace/CDR_Base.h>
 #include <ace/CDR_Stream.h>
 
+#include <cfloat>
 #include <limits>
 #include <string>
+
+// OPENDDS_X87_LONG_DOUBLE: ACE_CDR::LongDouble is x87 extended precision, converted to and from binary128 (CDR float128)
+// OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE: ACE_CDR::LongDouble is IBM double-double, which is sent unconverted
+#if LDBL_MANT_DIG == 64 && !defined ACE_BIG_ENDIAN
+#  if !defined NONNATIVE_LONGDOUBLE || !defined ACE_CDR_IMPLEMENT_WITH_NATIVE_DOUBLE
+#    define OPENDDS_X87_LONG_DOUBLE
+#  elif ACE_CDR_IMPLEMENT_WITH_NATIVE_DOUBLE != 1
+#    define OPENDDS_X87_LONG_DOUBLE
+#  endif
+#elif LDBL_MANT_DIG == 106 && ACE_SIZEOF_LONG_DOUBLE == 16
+#  define OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+#endif
 
 ACE_BEGIN_VERSIONED_NAMESPACE_DECL
 class ACE_Message_Block;
@@ -103,10 +116,18 @@ const size_t float128_cdr_size = 16;
 const size_t char8_cdr_size = 1;
 const size_t char16_cdr_size = 2;
 const size_t xcdr1_pid_alignment = 4;
+const size_t xcdr1_max_align = 8;
 
 /// Align "value" by "by" if it's not already
 OpenDDS_Dcps_Export
 void align(size_t& value, size_t by);
+
+/// Convert to and from IEEE 754 binary128 (the CDR float128 format) in host byte order
+OpenDDS_Dcps_Export
+void longdouble_to_binary128(const ACE_CDR::LongDouble& value, char* bytes);
+
+OpenDDS_Dcps_Export
+void binary128_to_longdouble(const char* bytes, ACE_CDR::LongDouble& value);
 
 /**
  * Represents the serialization rules. Used to construct a
@@ -292,8 +313,11 @@ public:
   static const ACE_CDR::UShort pid_must_understand = 0x4000;
   ///@}
 
-  // EMHEADER must understand flag
-  static const ACE_CDR::ULong emheader_must_understand = 1U << 31U;
+  // XCDR1 extended member header must understand flag
+  static const ACE_CDR::ULong xcdr1_emheader_must_understand = 1U << 30U;
+
+  // XCDR2 EMHEADER must understand flag
+  static const ACE_CDR::ULong xcdr2_emheader_must_understand = 1U << 31U;
 
   /// Maximum value for member id.
   static const ACE_CDR::ULong MEMBER_ID_MAX = 0x0FFFFFFF;
@@ -345,6 +369,23 @@ public:
 
   /// Number of bytes left to read in message block chain
   size_t length() const;
+
+  /**
+   * Verify that an array-like value fits in the remaining input before its
+   * destination container is allocated.  This accounts for the alignment of
+   * the first element and rejects size_t multiplication overflow.
+   */
+  bool check_size(size_t count, size_t element_size, size_t element_alignment = 1);
+
+  /**
+   * Narrow the active read region to @a size bytes starting at the current
+   * position.  Unlike ScopedReadLimit this is not restored automatically: the
+   * limit stays in effect until it is widened by a later rdstate() restore or
+   * the Serializer is re-initialized.  Callers that narrow the limit for a
+   * self-contained read and then continue reading the enclosing object are
+   * responsible for saving and restoring rdstate() themselves.
+   */
+  bool set_read_limit(size_t size);
 
   typedef ACE_CDR::Char* (*StrAllocate)(ACE_CDR::ULong);
   typedef void (*StrFree)(ACE_CDR::Char*);
@@ -621,12 +662,39 @@ public:
    */
   bool write_parameter_id(const unsigned id, size_t size, bool must_understand = false);
 
+  /// Where an XCDR1 parameter length was written, so it can be set later
+  struct ParameterLength {
+    ParameterLength() : count(0), start(0)
+    {
+      for (size_t i = 0; i < uint32_cdr_size; ++i) {
+        bytes[i] = 0;
+      }
+    }
+    char* bytes[uint32_cdr_size];
+    unsigned char count;
+    size_t start;
+  };
+
+  /**
+   * Like write_parameter_id, but for XCDR1 size only has to be an upper bound
+   * and write_parameter_length must be called after writing the value.
+   */
+  bool write_parameter_id(unsigned id, size_t size, bool must_understand,
+    ParameterLength& length);
+
+  /// Set an XCDR1 parameter length to the size of what was written since
+  bool write_parameter_length(const ParameterLength& length);
+
   /**
    * Write the parameter ID that marks the end of XCDR1 parameter lists.
    *
    * Returns true if successful.
    */
   bool write_list_end_parameter_id();
+
+  /// Read and validate the XCDR1 parameter-list sentinel.  XCDR2 parameter
+  /// lists are delimited by a DHEADER, so this is a no-op for XCDR2.
+  bool read_list_end_parameter_id();
 
   /**
    * Skip a delimiter used for XCDR2 delimited data.
@@ -676,6 +744,99 @@ public:
     const size_t wblock_;
   };
 
+  /**
+   * Restrict reads to a nested region of the input stream.  The limit starts
+   * at the current read position and is restored when this object is
+   * destroyed.  Reads, skips, and alignment cannot cross the active limit.
+   *
+   * With @c skip_remainder, any bytes left in the region are consumed when the
+   * object is destroyed (or by an explicit finish()), leaving the stream
+   * positioned just past the region; this is how appendable/mutable trailing
+   * data is tolerated.  With @c enabled false the object is an inert pass-
+   * through, for call sites that only sometimes have a delimited region.
+   * finish() applies the skip and restores the limit early, before the caller
+   * reads whatever follows the region (such as a parameter-list sentinel).
+   */
+  class OpenDDS_Dcps_Export ScopedReadLimit {
+  public:
+    ScopedReadLimit(Serializer& ser, size_t size, bool enabled = true,
+                    bool skip_remainder = false);
+
+    /**
+     * Read an XCDR2 delimiter (DHEADER) from @a ser and restrict subsequent
+     * reads to the region it describes.  Equivalent to reading the delimiter
+     * and then constructing with skip_remainder enabled: any bytes left in the
+     * region when this object is destroyed are skipped, leaving the stream
+     * positioned after the delimited object.  valid() is false if the delimiter
+     * could not be read or its size exceeds the remaining input.
+     */
+    explicit ScopedReadLimit(Serializer& ser);
+
+    ~ScopedReadLimit();
+
+    bool valid() const { return valid_; }
+    size_t remaining() const;
+    bool skip_to_end();
+    bool finish();
+
+    /**
+     * (Re)arm the limit to @a size bytes starting at the current position,
+     * discarding any narrowing this object had already applied.  Intended for
+     * "construct inert, then bound once the member size is known" flows: build
+     * with enabled == false, read the parameter-id/length, then call reset().
+     * Returns valid().
+     */
+    bool reset(size_t size);
+
+  private:
+    ScopedReadLimit(const ScopedReadLimit&);
+    ScopedReadLimit& operator=(const ScopedReadLimit&);
+
+    /// Bound reads to @a size bytes starting at the current position, or clear
+    /// the stream's good bit if that does not fit in the remaining input.
+    void install(size_t size);
+
+    Serializer& ser_;
+    const size_t previous_limit_;
+    size_t end_;
+    bool enabled_;
+    const bool skip_remainder_;
+    bool valid_;
+    bool finished_;
+  };
+
+  /// Default for max_nesting_depth(), see DCPSMaxNestingDepth
+  static const unsigned DEFAULT_MAX_NESTING_DEPTH = 256;
+
+  /// Process-wide limit on nested reads, enforced by ScopedNesting
+  static unsigned max_nesting_depth();
+  static void max_nesting_depth(unsigned depth);
+
+  /// Number of ScopedNesting objects currently active on this stream
+  unsigned nesting_depth() const { return nesting_depth_; }
+
+  /// Start counting from @a depth, for a stream that continues a nested read
+  void nesting_depth(unsigned depth) { nesting_depth_ = depth; }
+
+  /**
+   * Count one level of a nested (possibly recursive) read.  If that exceeds
+   * max_nesting_depth(), the stream's good bit is cleared and valid() is false.
+   */
+  class OpenDDS_Dcps_Export ScopedNesting {
+  public:
+    explicit ScopedNesting(Serializer& ser);
+    ~ScopedNesting() { --ser_.nesting_depth_; }
+
+    bool valid() const { return valid_; }
+
+  private:
+    ScopedNesting(const ScopedNesting&);
+    ScopedNesting& operator=(const ScopedNesting&);
+
+    Serializer& ser_;
+    bool valid_;
+  };
+
   template <typename T>
   bool peek_helper(ACE_Message_Block* const block, size_t bytes, T& t)
   {
@@ -720,10 +881,12 @@ public:
   // This is used by DynamicData and must have all reading-related members of
   // of Serializer for DynamicData to work correctly.
   struct RdState {
-    explicit RdState(unsigned char shift = 0, size_t pos = 0)
-      : align_rshift(shift), rpos(pos) {}
+    explicit RdState(unsigned char shift = 0, size_t pos = 0,
+                     size_t limit = (std::numeric_limits<size_t>::max)())
+      : align_rshift(shift), rpos(pos), read_limit(limit) {}
     unsigned char align_rshift;
     size_t rpos;
+    size_t read_limit;
   };
 
   RdState rdstate() const;
@@ -753,6 +916,11 @@ private:
   void write_array(const char* x, size_t size, ACE_CDR::ULong length);
   void write_array(const char* x, size_t size, ACE_CDR::ULong length, bool swap);
   ///@}
+
+  bool write_parameter_id_i(unsigned id, size_t size, bool must_understand,
+    ParameterLength* length);
+  bool write_length_bytes(ACE_CDR::ULong value, unsigned char count,
+    ParameterLength& length);
 
   /// Efficient straight copy for quad words and shorter.  This is
   /// an instance method to match the swapcpy semantics.
@@ -806,8 +974,16 @@ private:
   /// Logical reading position of the stream.
   size_t rpos_;
 
+  /// Absolute logical position beyond which reads are not permitted.
+  size_t read_limit_;
+
   /// Logical writing position of the stream.
   size_t wpos_;
+
+  /// Current depth of nested reads, see ScopedNesting.
+  unsigned nesting_depth_;
+
+  static unsigned max_nesting_depth_;
 
   /// Buffer that is copied for zero padding
   static const char ALIGN_PAD[Encoding::ALIGN_MAX];
@@ -966,11 +1142,19 @@ void serialized_size_delimiter(const Encoding& encoding, size_t& size);
 
 OpenDDS_Dcps_Export
 void serialized_size_parameter_id(
-  const Encoding& encoding, size_t& size, size_t& running_size);
+  const Encoding& encoding, size_t& size, size_t& running_size,
+  unsigned id, bool& previous_header_extended);
 
 OpenDDS_Dcps_Export
 void serialized_size_list_end_parameter_id(
-  const Encoding& encoding, size_t& size, size_t& running_size);
+  const Encoding& encoding, size_t& size, size_t& running_size,
+  bool previous_header_extended);
+
+/// An XCDR1 optional member of a final or appendable type: its header, then
+/// value_size bytes measured from after the header (0 if absent)
+OpenDDS_Dcps_Export
+void serialized_size_xcdr1_optional_member(
+  const Encoding& encoding, size_t& size, unsigned id, size_t value_size);
 
 } // namespace DCPS
 } // namespace OpenDDS
