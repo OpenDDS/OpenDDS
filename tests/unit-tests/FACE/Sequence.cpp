@@ -1,7 +1,6 @@
 #include "dds/DCPS/Definitions.h"
 
-#ifndef DDS_HAS_WCHAR
-#ifndef DDS_HAS_MINIMUM_BIT
+#if !defined ACE_USES_WCHAR && !defined DDS_HAS_MINIMUM_BIT
 
 #include "FACE/Sequence.h"
 #include "FACE/SequenceVar.h"
@@ -291,7 +290,7 @@ TEST(FACE_Sequence, maintest)
   EXPECT_TRUE(s1vc[1] == 1);
 
 #if (!defined _MSC_VER || _MSC_VER >= 1500) && \
-   (!defined __GNUC__ || __GNUC__ > 4 || (__GNUC__ == 4 && __GNUC__MINOR__ > 1))
+   (!defined __GNUC__ || __GNUC__ > 4 || (__GNUC__ == 4 && __GNUC_MINOR__ > 1))
   S4_var s4v = new S4;
   s4v->length(2);
   s4v[0].i1_ = 3;
@@ -302,5 +301,4 @@ TEST(FACE_Sequence, maintest)
 #endif
 }
 
-#endif
 #endif
