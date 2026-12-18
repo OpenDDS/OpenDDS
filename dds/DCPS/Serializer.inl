@@ -1115,6 +1115,16 @@ operator<<(Serializer& s, ACE_CDR::LongDouble x)
 }
 
 ACE_INLINE bool
+operator<<(Serializer& s, const Binary128& x)
+{
+  if (!s.align_w(float128_cdr_size)) {
+    return false;
+  }
+  s.buffer_write(x.bytes, float128_cdr_size, s.swap_bytes());
+  return s.good_bit();
+}
+
+ACE_INLINE bool
 operator<<(Serializer& s, const ACE_CDR::Char* x)
 {
   if (x != 0) {
@@ -1395,6 +1405,16 @@ operator>>(Serializer& s, ACE_CDR::LongDouble& x)
 }
 
 ACE_INLINE bool
+operator>>(Serializer& s, Binary128& x)
+{
+  if (!s.align_r(float128_cdr_size)) {
+    return false;
+  }
+  s.buffer_read(x.bytes, float128_cdr_size, s.swap_bytes());
+  return s.good_bit();
+}
+
+ACE_INLINE bool
 operator>>(Serializer& s, ACE_CDR::Char*& x)
 {
   s.read_string(x);
@@ -1647,6 +1667,16 @@ ACE_INLINE
 bool primitive_serialized_size(
   const Encoding& encoding, size_t& size,
   const ACE_CDR::LongDouble& /*value*/, size_t count)
+{
+  encoding.align(size, float128_cdr_size);
+  size += float128_cdr_size * count;
+  return true;
+}
+
+ACE_INLINE
+bool primitive_serialized_size(
+  const Encoding& encoding, size_t& size,
+  const Binary128& /*value*/, size_t count)
 {
   encoding.align(size, float128_cdr_size);
   size += float128_cdr_size * count;
