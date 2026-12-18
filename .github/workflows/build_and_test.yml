@@ -1143,29 +1143,18 @@ jobs:
       with:
         ace-tao-path: OpenDDS/ACE_TAO
         mpc: false
-    - name: get ACE_TAO commit
-      shell: bash
-      run: |
-        cd OpenDDS/ACE_TAO
-        export ACE_COMMIT=$(git rev-parse HEAD)
-        echo "ACE_COMMIT=$ACE_COMMIT" >> $GITHUB_ENV
     - name: add LLVM apt repo llvm-toolchain-noble-20
       run: |
         wget -O - https://apt.llvm.org/llvm-snapshot.gpg.key | sudo apt-key add -
         sudo apt-add-repository "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-20 main"
     - name: install clang-20
       run: sudo apt-get -y install clang-20
-    - name: get compiler version
-      shell: bash
-      run: |
-        export COMPILER_VERSION=$(clang++-20 --version 2>&1 | head -n 1)
-        echo "COMPILER_VERSION=$COMPILER_VERSION" >> $GITHUB_ENV
-    - name: Cache Artifact
+    - name: cache ACE_TAO artifact
       id: cache-artifact
-      uses: actions/cache@v6
+      uses: ./OpenDDS/.github/actions/ace-tao-cache
       with:
-        path: ${{ github.job }}.tar.xz
-        key: c03_${{ github.job }}_ace6tao2_${{ env.ACE_COMMIT }}_${{ env.COMPILER_VERSION }}
+        key-version: c00
+        compiler: clang++-20
     - name: install xerces
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: sudo apt-get -y install libxerces-c-dev
@@ -2702,15 +2691,12 @@ jobs:
       with:
         ace-tao-path: OpenDDS/ACE_TAO
         mpc: false
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
+    - name: download and extract openssl3_u24 artifact
+      uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: openssl3_u24_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_u24.tar.xz
-        rm -f openssl3_u24.tar.xz
+        job: openssl3_u24
+        path: .
+        remove-archive: true
     - name: cache ACE_TAO artifact
       id: cache-artifact
       uses: ./OpenDDS/.github/actions/ace-tao-cache
@@ -2768,15 +2754,12 @@ jobs:
       uses: ./OpenDDS/.github/actions/checkout-deps
       with:
         ace-tao-path: ACE_TAO
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
+    - name: download and extract openssl3_u24 artifact
+      uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: openssl3_u24_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_u24.tar.xz
-        rm -f openssl3_u24.tar.xz
+        job: openssl3_u24
+        path: .
+        remove-archive: true
     - name: Update apt indexes
       run: sudo apt-get -y update
     - name: install xerces
@@ -2837,15 +2820,12 @@ jobs:
       uses: ./OpenDDS/.github/actions/checkout-deps
       with:
         ace-tao-path: ACE_TAO
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
+    - name: download and extract openssl3_u24 artifact
+      uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: openssl3_u24_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_u24.tar.xz
-        rm -f openssl3_u24.tar.xz
+        job: openssl3_u24
+        path: .
+        remove-archive: true
     - name: Update apt indexes
       run: sudo apt-get -y update
     - name: install xerces
@@ -2892,15 +2872,12 @@ jobs:
       uses: ./OpenDDS/.github/actions/checkout-deps
       with:
         ace-tao-path: ACE_TAO
-    - name: download openssl artifact
-      uses: actions/download-artifact@v8
+    - name: download and extract openssl3_u24 artifact
+      uses: ./OpenDDS/.github/actions/extract-artifact
       with:
-        name: openssl3_u24_artifact
-    - name: extract openssl artifact
-      shell: bash
-      run: |
-        tar xvJf openssl3_u24.tar.xz
-        rm -f openssl3_u24.tar.xz
+        job: openssl3_u24
+        path: .
+        remove-archive: true
     - name: Update apt indexes
       run: sudo apt-get -y update
     - name: install xerces and valgrind
@@ -3330,11 +3307,8 @@ jobs:
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: sudo apt-get -y install libxerces-c-dev
     - name: checkout MPC
-      uses: actions/checkout@v7
       if: steps.cache-artifact.outputs.cache-hit != 'true'
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+      uses: ./OpenDDS/.github/actions/checkout-deps
     - name: configure OpenDDS
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: |
@@ -3804,11 +3778,8 @@ jobs:
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: sudo apt-get -y install libxerces-c-dev
     - name: checkout MPC
-      uses: actions/checkout@v7
       if: steps.cache-artifact.outputs.cache-hit != 'true'
-      with:
-        repository: DOCGroup/MPC
-        path: MPC
+      uses: ./OpenDDS/.github/actions/checkout-deps
     - name: configure OpenDDS
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: |
@@ -7529,7 +7500,7 @@ jobs:
       uses: actions/cache@v6
       with:
         path: ${{ github.job }}.tar.xz
-        key: c02_${{ github.job }}_${{ env.OPENSSL_COMMIT }}
+        key: c00_${{ github.job }}_${{ env.OPENSSL_COMMIT }}
     - name: Build openssl 3.0.2
       if: steps.cache-artifact.outputs.cache-hit != 'true'
       run: |
