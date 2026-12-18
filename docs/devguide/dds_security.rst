@@ -741,9 +741,32 @@ This will look something like:
 
   <subject_name>emailAddress=cto@acme.com, CN=DDS Shapes Demo, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US</subject_name>
 
-.. versionchanged:: 3.25.0
+Subject names are compared as described in the DDS Security 1.2 specification (10.4.1.5.3.1):
+two subject names match if they have the same attribute names and, for each attribute, identical values.
+Attribute names and values are case-sensitive.
+The order of the attributes doesn't matter, so ``CN=DDS Shapes Demo, C=US`` and ``C=US, CN=DDS Shapes Demo`` match.
+Whitespace, including line breaks, at the start and end of each attribute and around the ``=`` is ignored.
+
+The specification restricts attribute values to letters, digits, whitespace, and ``. / ; : + @ & |``.
+OpenDDS also accepts other characters, so that common names like ``ST=Some-State`` or ``CN=Example (Test CA)`` work:
+
+* The ``/C=US/CN=DDS Shapes Demo`` form, where each attribute starts with ``/``, is also accepted.
+* A ``,`` (or ``/`` in the ``/C=US`` form) or ``+`` only separates attributes when an attribute name and ``=`` follow it.
+  Otherwise it's part of the value, so ``O=R+D Labs`` is a single attribute.
+* RFC 4514 escapes like ``\,`` and ``\2C``, and values in double quotes, are accepted.
+  A ``\`` followed by two hexadecimal digits is a byte, so a value containing a literal ``\`` must write it as ``\\``.
+* Attribute names can be numeric OIDs like ``2.5.4.3``.
+
+An attribute with an empty value, a multi-valued RDN that repeats an attribute, or a subject name that can't be parsed, never matches.
+Grants whose subject names only differ in attribute order have the same subject, so only the first one is used.
+
+.. versionchanged:: 3.26.0
 
   The order of attributes in subject names is now significant.
+
+.. versionchanged:: 3.35.0
+
+  The order of attributes in subject names no longer matters, as specified by DDS Security 1.2.
 
 .. _dds_security--validity:
 

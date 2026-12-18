@@ -10,6 +10,7 @@
 #include "gtest/gtest.h"
 #include "dds/DCPS/security/OpenSSL_init.h"
 #include "dds/DCPS/security/SSL/Certificate.h"
+#include "dds/DCPS/security/SSL/SubjectName.h"
 #include <iostream>
 
 using namespace OpenDDS::Security::SSL;
@@ -148,6 +149,21 @@ TEST_F(dds_DCPS_security_SSL_Certificate, SubjectNameToString_Success)
   std::string name;
   ASSERT_EQ(signed_.subject_name_to_str(name), 0 /* success! */);
   ASSERT_EQ(name, expected);
+}
+
+TEST_F(dds_DCPS_security_SSL_Certificate, SubjectNameFormatsMatch)
+{
+  // The one-line format OpenDDS uses and RFC 4514 list the attributes in opposite orders
+  Certificate* const certs[] = {&ca_, &signed_, &signed_ec_};
+  for (size_t i = 0; i < sizeof certs / sizeof certs[0]; ++i) {
+    std::string one_line, rfc4514;
+    ASSERT_EQ(0, certs[i]->subject_name_to_str(one_line));
+    ASSERT_EQ(0, certs[i]->subject_name_to_str(rfc4514, XN_FLAG_RFC2253));
+    SubjectName from_one_line, from_rfc4514;
+    ASSERT_EQ(0, from_one_line.parse(one_line)) << one_line;
+    ASSERT_EQ(0, from_rfc4514.parse(rfc4514)) << rfc4514;
+    EXPECT_EQ(from_one_line, from_rfc4514) << one_line << " vs " << rfc4514;
+  }
 }
 
 TEST_F(dds_DCPS_security_SSL_Certificate, SerializeDeserialize_RSASSA_PSS_SHA256_Success)
