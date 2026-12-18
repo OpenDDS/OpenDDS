@@ -2,7 +2,7 @@
 
 .. news-start-section: Additions
 .. news-start-section: RtpsRelay
-- Added :option:`RtpsRelay -UtilizationLimitTolerance` to configure the number of consecutive times the utilization limit
-  of a thread can be exceeded before the RtpsRelay starts rejecting new client participants.
+- Added :option:`RtpsRelay -UtilizationLimitTolerance`, the number of consecutive times a thread can exceed :option:`RtpsRelay -UtilizationLimit` before the RtpsRelay rejects new client participants.
+  The default is 2; set it to 0 to reject new clients the first time a thread exceeds the limit, as before.
 .. news-end-section
 .. news-end-section
