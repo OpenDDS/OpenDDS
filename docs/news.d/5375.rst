@@ -3,5 +3,7 @@
 .. news-start-section: Fixes
 - ``DynamicData`` now keeps the full IEEE 754 binary128 precision of ``float128`` values that are read from samples or set from JSON, even where ``long double`` has less precision, such as on x86-64 Linux and Windows.
   Values passed through the ``long double`` APIs, such as ``get_float128_value``, ``set_float128_value``, and ``set_float128_values``, still have the precision of ``long double``.
+- The ``DynamicData`` JSON functions represent ``float128`` values as a hex string of the little-endian binary128 bytes, which is what the OMG dds-xtypes interoperability test data uses.
+  DDS-JSON 1.0 calls for a base64 string but doesn't say what it encodes, so this representation might change in a future release.
 
 .. news-end-section
