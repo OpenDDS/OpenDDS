@@ -1,5 +1,6 @@
 project: dcps_test, googletest {
   TypeSupport_Files {
+    all_but_one_u8.idl
     union_defaults.idl
   }
 }
