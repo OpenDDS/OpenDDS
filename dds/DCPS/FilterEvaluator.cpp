@@ -80,8 +80,8 @@ FilterEvaluator::DeserializedForEval::~DeserializedForEval()
 
 FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
   : extended_grammar_(false)
-  , filter_root_(0)
   , number_parameters_(0)
+  , filter_root_(0)
 {
   if (!within_nesting_limit(filter)) {
     throw std::runtime_error("Expression exceeds the maximum nesting depth");
@@ -108,8 +108,8 @@ FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
 
 FilterEvaluator::FilterEvaluator(const AstNodeWrapper& yardNode)
   : extended_grammar_(false)
-  , filter_root_(walkAst(yardNode))
   , number_parameters_(0)
+  , filter_root_(walkAst(yardNode))
 {
 }
 
@@ -162,8 +162,9 @@ FilterEvaluator::DeserializedForEval::lookup(const char* field) const
 FilterEvaluator::SerializedForEval::SerializedForEval(ACE_Message_Block* data,
                                                       TypeSupportImpl& type_support,
                                                       const DDS::StringSeq& params,
-                                                      Encoding encoding)
-  : DataForEval(type_support.getMetaStructForType(), params)
+                                                      Encoding encoding,
+                                                      bool like_char_classes)
+  : DataForEval(type_support.getMetaStructForType(), params, like_char_classes)
   , serialized_(data)
   , encoding_(encoding)
   , type_support_(type_support)
@@ -315,6 +316,26 @@ namespace {
     OPENDDS_STRING value_;
   };
 
+  // The ']' closing a LIKE character class (an OpenDDS extension) that starts at p, if any
+  const char* char_class_end(const char* p)
+  {
+    const char* q = p + 1;
+    if (*q == '!') {
+      ++q;
+    }
+    return *q ? std::strchr(q + 1, ']') : 0;
+  }
+
+  bool like_has_char_class(const char* p)
+  {
+    for (p = std::strchr(p, '['); p; p = std::strchr(p + 1, '[')) {
+      if (char_class_end(p)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   class Parameter : public FilterEvaluator::Operand {
   public:
     explicit Parameter(AstNode* fnNode)
@@ -365,7 +386,7 @@ namespace {
       case OPER_NEQ:
         return !(left == right);
       case OPER_LIKE:
-        return left.like(right);
+        return left.like(right, data.like_char_classes_);
       default:
         break;
       }
@@ -534,6 +555,14 @@ FilterEvaluator::walkAst(const FilterEvaluator::AstNodeWrapper& node)
     if (left->isParameter() && right->isParameter()) {
       extended_grammar_ = true;
     }
+    if (op->TypeMatches<OP_LIKE>()) {
+      const LiteralString* const literal = dynamic_cast<LiteralString*>(right);
+      if (literal && like_has_char_class(literal->value_.c_str())) {
+        extended_grammar_ = true;
+      } else if (right->isParameter()) {
+        like_params_.push_back(static_cast<Parameter*>(right)->param());
+      }
+    }
     return new Comparison(op, left, right);
   } else if (node->TypeMatches<BetweenPredDef>()) {
     Operand* field = walkOperand(child(node, 0));
@@ -604,6 +633,18 @@ OPENDDS_VECTOR(OPENDDS_STRING)
 FilterEvaluator::getOrderBys() const
 {
   return order_bys_;
+}
+
+bool
+FilterEvaluator::like_param_has_char_class(const DDS::StringSeq& params) const
+{
+  for (size_t i = 0; i < like_params_.size(); ++i) {
+    const CORBA::ULong param = static_cast<CORBA::ULong>(like_params_[i]);
+    if (param < params.length() && like_has_char_class(params[param])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool
@@ -916,23 +957,31 @@ Value::operator%(const Value& v) const
 }
 
 bool
-Value::like(const Value& v) const
+Value::like(const Value& v, bool char_classes) const
 {
   if (type_ != VAL_STRING || v.type_ != VAL_STRING) {
     throw std::runtime_error("'like' operator called on non-string arguments.");
   }
-  OPENDDS_STRING pattern(v.s_);
-  // escape ? or * in the pattern string so they are not wildcards
-  for (size_t i = pattern.find_first_of("?*"); i < pattern.length();
-      i = pattern.find_first_of("?*", i + 1)) {
-    pattern.insert(i++, 1, '\\');
+  // Translate to ACE::wild_match: % and _ become * and ?, its other special
+  // characters are escaped, and a character class is copied as is
+  OPENDDS_STRING pattern;
+  for (const char* p = v.s_; *p; ++p) {
+    const char* const class_end = char_classes && *p == '[' ? char_class_end(p) : 0;
+    if (class_end) {
+      pattern.append(p, class_end + 1);
+      p = class_end;
+    } else if (*p == '%') {
+      pattern += '*';
+    } else if (*p == '_') {
+      pattern += '?';
+    } else {
+      if (std::strchr("?*\\[", *p)) {
+        pattern += '\\';
+      }
+      pattern += *p;
+    }
   }
-  // translate _ and % wildcards into those used by ACE::wild_match() (?, *)
-  for (size_t i = pattern.find_first_of("_%"); i < pattern.length();
-      i = pattern.find_first_of("_%", i + 1)) {
-    pattern[i] = (pattern[i] == '_') ? '?' : '*';
-  }
-  return ACE::wild_match(s_, pattern.c_str(), true, true);
+  return ACE::wild_match(s_, pattern.c_str(), true, char_classes);
 }
 
 namespace {

@@ -1730,6 +1730,19 @@ Service_Participant::publisher_content_filter() const
                                     COMMON_DCPS_PUBLISHER_CONTENT_FILTER_default);
 }
 
+void
+Service_Participant::warn_like_character_classes(bool flag)
+{
+  config_store_->set_boolean(COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES, flag);
+}
+
+bool
+Service_Participant::warn_like_character_classes() const
+{
+  return config_store_->get_boolean(COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES,
+                                    COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES_default);
+}
+
 TimeDuration
 Service_Participant::pending_timeout() const
 {

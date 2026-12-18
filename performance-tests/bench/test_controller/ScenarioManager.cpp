@@ -315,7 +315,7 @@ bool ScenarioManager::is_matched(const std::string& str, const std::string& pat)
 {
   if (pat.empty() ||
       (!OpenDDS::DCPS::is_wildcard(pat.c_str()) && pat == str) ||
-      (OpenDDS::DCPS::is_wildcard(pat.c_str()) && ACE::wild_match(str.c_str(), pat.c_str(), true, true))) {
+      (OpenDDS::DCPS::is_wildcard(pat.c_str()) && OpenDDS::DCPS::wild_match(str.c_str(), pat.c_str()))) {
     return true;
   }
   return false;

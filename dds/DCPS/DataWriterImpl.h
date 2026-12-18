@@ -588,7 +588,7 @@ protected:
     SequenceNumber expected_sequence_;
     bool durable_;
     ReaderInfo(const char* filter_class_name, const char* filter, const DDS::StringSeq& params,
-               WeakRcHandle<DomainParticipantImpl> participant, bool durable);
+               WeakRcHandle<DomainParticipantImpl> participant, bool durable, bool opendds_reader);
     ~ReaderInfo();
   };
 

@@ -1,0 +1,13 @@
+.. news-prs: 5364
+
+.. news-start-section: Additions
+- Character classes in content filter ``LIKE`` patterns are now documented as an OpenDDS extension.
+  A filter expression with one in a literal pattern has the filter class name ``OPENDDSSQL``, and a warning is logged when an expression parameter has one, unless :cfg:prop:`DCPSWarnLikeCharacterClasses` is ``0``.
+.. news-end-section
+
+.. news-start-section: Fixes
+- Partition names, permissions patterns and governance topic expressions with a ``[`` that has no closing ``]`` now match that ``[`` as a plain character instead of reading past the end of the pattern.
+- Content filter ``LIKE`` patterns now treat ``\`` and a ``[`` with no closing ``]`` as plain characters, and ``%`` and ``_`` inside a character class match only themselves.
+- An OpenDDS data writer applying a ``DDSSQL`` filter for another vendor's data reader now treats ``[`` in a ``LIKE`` pattern as a plain character, as the specification requires.
+
+.. news-end-section
