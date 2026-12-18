@@ -431,7 +431,7 @@ TEST(dds_DCPS_ConfigStoreImpl, get_NetworkAddress)
     }
   }
 
-#if ACE_HAS_IPV6
+#ifdef ACE_HAS_IPV6
   {
     const NetworkAddress default_value("::");
     EXPECT_EQ(store.get("key6", default_value, ConfigStoreImpl::Format_No_Port, ConfigStoreImpl::Kind_IPV6), default_value);
@@ -521,7 +521,7 @@ TEST(dds_DCPS_ConfigStoreImpl, get_NetworkAddressSet)
     }
   }
 
-#if ACE_HAS_IPV6
+#ifdef ACE_HAS_IPV6
   {
     NetworkAddressSet default_value;
     default_value.insert(NetworkAddress("::"));
