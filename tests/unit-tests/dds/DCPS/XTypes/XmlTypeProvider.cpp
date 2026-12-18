@@ -441,4 +441,30 @@ TEST(dds_DCPS_XTypes_XmlTypeProvider, MinimalTypeObjectForCollectionsOfStructs)
   }
 }
 
+
+TEST(dds_DCPS_XTypes_XmlTypeProvider, TypeInformationDependencies)
+{
+  DDS::DynamicType_var type = load_type("XmlTypeProviderTest::Sample");
+  ASSERT_TRUE(type);
+
+  const OpenDDS::XTypes::TypeLookupService_rch tls =
+    OpenDDS::DCPS::make_rch<OpenDDS::XTypes::TypeLookupService>();
+  const OpenDDS::XTypes::TypeInformation info = type_information(type, tls);
+
+  // Sample depends on Inner and Kind
+  const OpenDDS::XTypes::TypeIdentifierWithDependencies* const tiwds[] = {&info.minimal, &info.complete};
+  for (size_t i = 0; i < 2; ++i) {
+    const OpenDDS::XTypes::TypeIdentifierWithDependencies& tiwd = *tiwds[i];
+    EXPECT_EQ(2, tiwd.dependent_typeid_count);
+    OpenDDS::XTypes::TypeIdentifierWithSizeSeq expected;
+    ASSERT_TRUE(tls->get_type_dependencies(tiwd.typeid_with_size.type_id, expected));
+    ASSERT_EQ(expected.length(), tiwd.dependent_typeids.length());
+    for (unsigned j = 0; j < expected.length(); ++j) {
+      EXPECT_TRUE(expected[j].type_id == tiwd.dependent_typeids[j].type_id);
+      EXPECT_EQ(expected[j].typeobject_serialized_size, tiwd.dependent_typeids[j].typeobject_serialized_size);
+      EXPECT_NE(0u, tiwd.dependent_typeids[j].typeobject_serialized_size);
+    }
+  }
+}
+
 #endif
