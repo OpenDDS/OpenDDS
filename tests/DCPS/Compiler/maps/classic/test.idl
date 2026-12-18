@@ -1,0 +1,11 @@
+module test {
+  // Work around tao_idl only emitting #include "tao/String_Manager_T.h"
+  // when a direct (w)string field is present, not when string only appears in a map.
+  struct StringIncludeWorkaround {
+    string value;
+  };
+
+  struct ClassicMapStringKey {
+    map<string<8>, long, 4> map_probe;
+  };
+};
