@@ -1,4 +1,4 @@
-.. news-prs: TBD
+.. news-prs: 5392
 
 .. news-start-section: Security
 - Subject names in permissions grants are now matched as specified by DDS Security 1.2: the order of the attributes doesn't matter. (:ref:`subject name <dds_security--subject-name>`)
