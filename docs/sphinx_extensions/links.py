@@ -1,8 +1,6 @@
 import subprocess
 import re
-import shutil
 from pathlib import Path
-from urllib.request import urlopen
 
 from docutils import nodes
 from docutils.parsers.rst import directives
@@ -13,13 +11,11 @@ from sphinx.util.docutils import SphinxDirective
 from sphinx.util.typing import OptionSpec
 from sphinx.util import logging
 
-import fitz # PyMuPDF
+from omg_spec_index import get_pdf_url, get_index_path, read_index, build_sections
 
 gh_url_base = 'https://github.com'
 omg_url_base = 'https://issues.omg.org'
-omg_spec_section_re = re.compile(r'^(\d(\.\d+)*) (.*)')
 logger = logging.getLogger(__name__)
-docs_path = Path(__file__).parent.parent
 
 
 def get_config(inliner):
@@ -223,77 +219,39 @@ def add_omg_spec(app, slug, version, our_name=None, display_name=None):
         raise KeyError('Already a spec named ' + our_name)
     display_name = slug.replace('-', ' ') if display_name is None else display_name
 
-    # Get the PDF if we don't have it
-    dir_path = docs_path / '.omg-specs'
-    dir_path.mkdir(parents=True, exist_ok=True)
-    pdf_path = dir_path / '{}-{}.pdf'.format(slug, version)
     url = 'https://www.omg.org/spec/{}/{}'.format(slug, version)
-    pdf_url = url + '/PDF'
+    pdf_url = get_pdf_url(slug, version)
     # Trying to check the PDF links results in UTF-8 decode errors (trying to
     # parse PDF as HTML?). We shouldn't check these anyways because we're
-    # parsing the PDF upfront and checking things in the role.
+    # using the table of contents index to check things in the role.
     ignore_url_in_linkcheck(config, pdf_url, full=False)
-    if not pdf_path.is_file():
-        logger.info('Downloading spec %s from %s', our_name, pdf_url)
-        try:
-            with urlopen(pdf_url) as res, pdf_path.open('wb') as pdf_file:
-                shutil.copyfileobj(res, pdf_file)
-        except Exception as e:
-            logger.warning("Couldn't download pdf %s: %s", pdf_url, repr(e))
-            pdf_path.unlink(missing_ok=True)
-            pdf_path = None
 
-    # Process PDF's Table of Contents
-    root = dict(subsections=None)
+    # Get sections from the table of contents index generated from the PDF
+    sections = None
     sections_by_number = {}
     sections_by_title = {}
-    if pdf_path:
-        doc = fitz.open(pdf_path)
-        root = dict(subsections=[])
-        section_stack = []
-        last_section = root
-        # See https://pymupdf.readthedocs.io/en/latest/document.html#Document.get_toc
-        for level, title, page, dest in doc.get_toc(simple=False):
-            assert page >= 1
-
-            # We only have level numbers, so we have to recreate the structure
-            # of the sections by using last_section and section_stack to keep
-            # track what the different levels mean.
-            if level > len(section_stack):
-                section_stack.append(last_section)
-            elif level < len(section_stack):
-                del section_stack[level - len(section_stack):]
-
-            kind = dest['kind']
-            # PDFs have two kinds of internal links. One is named and the other
-            # is page and coordinate based.
-            # See https://pdfobject.com/pdf/pdf_open_parameters_acro8.pdf for URL syntax
-            if kind == fitz.LINK_GOTO:
-                loc = 'page={}&view=FitH,{}'.format(page, dest['to'].y)
-            elif kind == fitz.LINK_NAMED:
-                if 'name' in dest:
-                    loc = dest['name']
-                else:
-                    loc = dest['nameddest']
-            else:
-                continue
-
-            # Sections can be referenced by section number, which is preferred
-            # or by part of or the whole title. See omgspec_role for why.
-            section = dict(title=title, loc=loc, subsections=[], level=level)
-            section_stack[-1]['subsections'].append(section)
-            last_section = section
-            m = omg_spec_section_re.match(title)
-            if m:
-                sections_by_number[m.group(1)] = section
-            sections_by_title[title] = section
+    index_path = get_index_path(slug, version)
+    if index_path.is_file():
+        try:
+            sections, sections_by_number, sections_by_title = build_sections(
+                read_index(index_path)['toc'])
+        except (ValueError, KeyError, TypeError) as e:
+            logger.warning('Invalid OMG spec index %s, so %s links will not have sections: %r',
+                index_path, our_name, e)
+            sections = None
+            sections_by_number = {}
+            sections_by_title = {}
+    else:
+        logger.warning('Missing OMG spec index %s, so %s links will not have sections. '
+            'Download %s and run docs/sphinx_extensions/omg_spec_index.py %s %s PDF_PATH '
+            'to generate it.', index_path, our_name, pdf_url, slug, version)
 
     omg_specs[our_name] = dict(
         display_name=display_name,
         url=url,
         pdf_url=pdf_url,
         version=version,
-        sections=root['subsections'],
+        sections=sections,
         sections_by_number=sections_by_number,
         sections_by_title=sections_by_title,
     )
@@ -325,8 +283,7 @@ def omgspec_role(name, rawtext, text, lineno, inliner, options={}, content=[]):
 
     section = None
     if section_key is None or spec['sections'] is None:
-        # Either no section was specified or we couldn't download the PDF for
-        # some reason.
+        # Either no section was specified or the spec index is missing.
         url = spec['url']
     else:
         # Here we check it as a section number first, then as a partial or
@@ -348,8 +305,8 @@ def omgspec_role(name, rawtext, text, lineno, inliner, options={}, content=[]):
         title = '{display_name} v{version}'.format(**spec)
         if section_key is not None:
             if section is None:
-                # If we got here then we couldn't download the PDF for some
-                # reason, so just use the target/section_key in the title.
+                # If we got here then the spec index is missing, so just use
+                # the target/section_key in the title.
                 title += ' ' + section_key
             else:
                 title += ' ' + section['title']
@@ -364,7 +321,7 @@ class OmgSpecsDirective(SphinxDirective):
 
     def spec_sections(self, spec, node, sections):
         if sections is None:
-            node += nodes.inline('', '(No section info, PDF download failed)')
+            node += nodes.inline('', '(No section info, spec index is missing)')
         else:
             section_list = nodes.bullet_list()
             for section in sections:
