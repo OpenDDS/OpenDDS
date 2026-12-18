@@ -50,6 +50,22 @@ TEST(dds_DCPS_security_SSL_SubjectName_Parser, InvalidAttributeType)
   ASSERT_FALSE(parser.parse(store));
 }
 
+TEST(dds_DCPS_security_SSL_SubjectName_Parser, EmptyAttributeValue)
+{
+  Parser parser("CN=");
+  Parser::RDNVec store;
+  ASSERT_FALSE(parser.parse(store));
+
+  parser.reset("CN=  ");
+  ASSERT_FALSE(parser.parse(store));
+
+  parser.reset("C=US,O=");
+  ASSERT_FALSE(parser.parse(store));
+
+  parser.reset("C=,O=Acme");
+  ASSERT_FALSE(parser.parse(store));
+}
+
 TEST(dds_DCPS_security_SSL_SubjectName_Parser, ExtraSpacesAllowed)
 {
   Parser parser(" CN = David Luis   , ST =  \\ Missouri  +  L = Ladue");

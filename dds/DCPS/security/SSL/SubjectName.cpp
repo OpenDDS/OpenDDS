@@ -312,6 +312,9 @@ namespace SSL {
     // Note that the value itself can contain leading and trailing whitespaces.
     // In that case, the leftmost whitespace and the rightmost whitespace are escaped.
     const std::string::size_type start = av.find_first_not_of(" ");
+    if (start == std::string::npos) {
+      return false;
+    }
     std::string::size_type end = av.find_last_not_of(" ");
     if (end != std::string::npos && end < av.size() - 1 && av[end] == '\\') {
       end += 1;
