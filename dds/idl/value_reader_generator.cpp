@@ -315,7 +315,7 @@ namespace {
   void gen_default_union(const std::string& value, AST_Union* u,
                          const std::vector<AST_UnionBranch*>& branches, AST_Type* discriminator)
   {
-    // _d() can't switch members, so release any active member first.
+    // _d() can't switch members in the classic mapping, so release any active member first.
     if (unionHasDefaultModifier(u, branches, discriminator)) {
       be_global->impl_ <<
         "  " << value << "._default();\n";
