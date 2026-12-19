@@ -67,24 +67,25 @@ ShmemTransport::make_datalink(const std::string& remote_address)
 ShmemDataLink_rch ShmemTransport::get_or_make_datalink(
   const char* caller, const RemoteTransport& remote)
 {
-  const std::pair<std::string, std::string> key = blob_to_key(remote.blob_);
+  std::string host, pool;
+  const bool have_key = blob_to_key(remote.blob_, host, pool);
   ShmemInst_rch cfg = config();
-  if (!cfg || key.first != cfg->hostname()) {
+  if (!have_key || !cfg || host != cfg->hostname()) {
     if (log_level >= LogLevel::Error) {
       ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: ShmemTransport::get_or_make_datalink: "
                  "%C link %C:%C not found, hostname %C.\n",
-                 caller, key.first.c_str(), key.second.c_str(),
+                 caller, host.c_str(), pool.c_str(),
                  cfg ? cfg->hostname().c_str() : "(no config)"));
     }
     return ShmemDataLink_rch();
   }
 
   GuardType guard(links_lock_);
-  ShmemDataLinkMap::iterator iter = links_.find(key.second);
+  ShmemDataLinkMap::iterator iter = links_.find(pool);
   const bool make = iter == links_.end();
   VDBG_LVL((LM_DEBUG, "(%P|%t) ShmemTransport::get_or_make_datalink: %C using %C link %C:%C\n",
-            caller, make ? "new" : "existing", key.first.c_str(), key.second.c_str()), 2);
-  return make ? make_datalink(key.second) : iter->second;
+            caller, make ? "new" : "existing", host.c_str(), pool.c_str()), 2);
+  return make ? make_datalink(pool) : iter->second;
 }
 
 TransportImpl::AcceptConnectResult
@@ -261,15 +262,25 @@ ShmemTransport::connection_info_i(TransportLocator& info, ConnectionInfoFlags fl
   return false;
 }
 
-std::pair<std::string, std::string>
-ShmemTransport::blob_to_key(const TransportBLOB& blob)
+bool
+ShmemTransport::blob_to_key(const TransportBLOB& blob, std::string& host,
+                            std::string& pool)
 {
+  // populate_locator writes <host> NUL <pool>, but this blob is whatever the
+  // peer put in its locator, so look for the terminator inside the sequence
+  // and take both lengths from where it is.
   const char* const c_str = reinterpret_cast<const char*>(blob.get_buffer());
-  const std::string host(c_str);
-  const size_t host_len = host.size();
+  const CORBA::ULong len = blob.length();
+  const char* const nul = c_str
+    ? static_cast<const char*>(std::memchr(c_str, '\0', len)) : 0;
+  if (!nul) {
+    return false;
+  }
 
-  const std::string pool(c_str + host_len + 1, blob.length() - host_len - 1);
-  return make_pair(host, pool);
+  const size_t host_len = static_cast<size_t>(nul - c_str);
+  host.assign(c_str, host_len);
+  pool.assign(nul + 1, len - host_len - 1);
+  return true;
 }
 
 void
