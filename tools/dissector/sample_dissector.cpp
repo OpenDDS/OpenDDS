@@ -45,6 +45,7 @@ namespace OpenDDS
     ) {
 
       const gchar* from_;
+      gssize from_size;
 #if ACE_SIZEOF_WCHAR == 4
       /*
        * We have to trim the extra 16 bits of zeros between the characters
@@ -56,13 +57,15 @@ namespace OpenDDS
         trimmed[i] = from[i];
       }
       from_ = reinterpret_cast<gchar*>(&trimmed[0]);
+      from_size = static_cast<gssize>(length * sizeof(guint16));
 #else
       from_ = reinterpret_cast<gchar*>(const_cast<ACE_CDR::WChar*>(from));
+      from_size = static_cast<gssize>(length * sizeof(ACE_CDR::WChar));
 #endif
 
       GError* error = NULL;
       char* utf8 = g_convert(
-        from_, length* sizeof(ACE_CDR::WChar),
+        from_, from_size,
         "UTF-8", "UTF-16LE", NULL, NULL, &error
       );
 
