@@ -1,17 +1,41 @@
 #include "Name.h"
 
+#include <cstring>
 #include <ostream>
 
 namespace RtpsRelay {
 
-static void output_character(std::ostream& out, char c) {
-  switch (c) {
-  case '[':
-  case ']':
-  case '!':
-  case '\\':
-  case '?':
-  case '*':
+static bool may_be_pattern(const std::string& name)
+{
+  // Only '*', '?' and '[' can make a name a pattern
+  for (const char c : name) {
+    if (c == '*' || c == '?' || c == '[') {
+      return true;
+    }
+  }
+  return false;
+}
+
+Name::Name(const std::string& name)
+{
+  if (may_be_pattern(name)) {
+    OpenDDS::DCPS::WildcardPattern pattern(name.c_str());
+    if (pattern.is_pattern()) {
+      pattern.swap_atoms(atoms_);
+      is_pattern_ = true;
+      return;
+    }
+  }
+  // Like DCPS::PartitionName, a name that isn't a pattern is used as is
+  atoms_.reserve(name.size());
+  for (const char* p = name.c_str(); *p; ++p) {
+    atoms_.push_back(Atom(*p));
+  }
+}
+
+static void output_character(std::ostream& out, char c, const char* special)
+{
+  if (std::strchr(special, c)) {
     out << '\\';
   }
   out << c;
@@ -21,147 +45,30 @@ std::ostream& operator<<(std::ostream& out, const Atom& atom)
 {
   switch (atom.kind()) {
   case Atom::CHARACTER:
-    output_character(out, atom.character());
+    output_character(out, atom.character(), "[]!\\?*");
     break;
   case Atom::CHARACTER_CLASS:
-    out << '[';
-    for (char c : atom.characters()) {
-      output_character(out, c);
+    {
+      // Write a class with more than half of the characters negated
+      const bool negated = atom.class_size() > 128;
+      out << (negated ? "[!" : "[");
+      for (unsigned c = 1; c < 256; ++c) {
+        if (atom.in_class(static_cast<unsigned char>(c)) != negated) {
+          output_character(out, static_cast<char>(c), "[]!^-\\");
+        }
+      }
+      out << ']';
     }
-    out << ']';
     break;
-  case Atom::NEGATED_CHARACTER_CLASS:
-    out << "[!";
-    for (char c : atom.characters()) {
-      output_character(out, c);
-    }
-    out << ']';
-    break;
-  case Atom::WILDCARD:
+  case Atom::ANY_CHARACTER:
     out << '?';
     break;
-  case Atom::GLOB:
+  case Atom::ANY_SEQUENCE:
     out << '*';
     break;
   }
 
   return out;
-}
-
-void Name::parse(Name& name, const std::string& buffer, size_t& idx)
-{
-  if (!name.is_valid_ || idx == buffer.size()) {
-    return;
-  }
-
-  char c = buffer[idx];
-  if (c == '?') {
-    name.push_back(Atom(Atom::WILDCARD));
-    ++idx;
-  } else if (c == '*') {
-    name.push_back(Atom(Atom::GLOB));
-    ++idx;
-  } else if (c == '[') {
-    name.push_back(parse_character_class(name, buffer, idx));
-  } else {
-    name.push_back(Atom(parse_character(name, buffer, idx)));
-  }
-
-  parse(name, buffer, idx);
-}
-
-char Name::parse_character(Name& name, const std::string& buffer, size_t& idx)
-{
-  const auto c = buffer[idx++];
-  if (c == '\\') {
-    if (idx == buffer.size()) {
-      name.is_valid_ = false;
-      return 0;
-    }
-    return buffer[idx++];
-  } else {
-    return c;
-  }
-}
-
-Atom Name::parse_character_class(Name& name, const std::string& buffer, size_t& idx)
-{
-  name.is_pattern_ = true;
-
-  // Skip '[']
-  ++idx;
-
-  bool negated = false;
-
-  if (idx == buffer.size()) {
-    name.is_valid_ = false;
-    return Atom(0);
-  }
-
-  if (buffer[idx] == '!') {
-    negated = true;
-    ++idx;
-  }
-
-  // One character is required.
-  if (idx == buffer.size()) {
-    name.is_valid_ = false;
-    return Atom(0);
-  }
-
-  std::set<char> characters;
-  parse_character_or_range(name, buffer, idx, characters);
-  parse_character_class_tail(name, buffer, idx, characters);
-
-  return Atom(negated, characters);
-}
-
-void Name::parse_character_class_tail(Name& name, const std::string& buffer, size_t& idx, std::set<char>& characters)
-{
-  if (idx == buffer.size()) {
-    name.is_valid_ = false;
-    return;
-  }
-
-  if (buffer[idx] == ']') {
-    ++idx;
-    return;
-  }
-
-  parse_character_or_range(name, buffer, idx, characters);
-  parse_character_class_tail(name, buffer, idx, characters);
-}
-
-void Name::parse_character_or_range(Name& name, const std::string& buffer, size_t& idx, std::set<char>& characters)
-{
-  char first = parse_character(name, buffer, idx);
-
-  if (idx == buffer.size()) {
-    name.is_valid_ = false;
-    return;
-  }
-
-  if (buffer[idx] != '-') {
-    characters.insert(first);
-    return;
-  }
-
-  ++idx;
-
-  if (idx == buffer.size()) {
-    name.is_valid_ = false;
-    return;
-  }
-
-  const auto last = parse_character(name, buffer, idx);
-  if (first > last) {
-    name.is_valid_ = false;
-    return;
-  }
-
-  for (; first <= last; ++first) {
-    characters.insert(first);
-  }
 }
 
 std::ostream& operator<<(std::ostream& out, const Name& name) {

@@ -11,8 +11,8 @@
 #include "Qos_Helper.h"
 #include "Definitions.h"
 #include "SafetyProfileStreams.h"
+#include "WildcardPattern.h"
 
-#include <ace/ACE.h>
 #include <ace/OS_NS_string.h>
 
 #if OPENDDS_CONFIG_SECURITY
@@ -99,67 +99,13 @@ const char* topicstatus_to_string(TopicStatus value)
 bool
 is_wildcard(const char *str)
 {
-  static const char wild[] = "?*[";
-
-  while (*str) {
-    size_t i = ACE_OS::strcspn(str, wild);
-
-    if (!str[i]) return false; // no wildcard
-
-    if (i > 0 && str[i-1] == '\\') str += i + 1; // escaped wildcard
-
-    else return true;
-  }
-
-  return false;
-}
-
-namespace {
-  // Follows ACE::wild_match: a class starts at an unescaped '[', its first
-  // character (after an optional '!') is literal, and it ends at the next ']'.
-  const char* find_unclosed_class(const char* p)
-  {
-    while (*p) {
-      if (*p == '\\') {
-        if (!*++p) {
-          return 0;
-        }
-      } else if (*p == '[') {
-        const char* const open = p;
-        if (*++p == '!') {
-          ++p;
-        }
-        if (!*p) {
-          return open;
-        }
-        p = std::strchr(p + 1, ']');
-        if (!p) {
-          return open;
-        }
-      }
-      ++p;
-    }
-    return 0;
-  }
+  return WildcardPattern(str).is_pattern();
 }
 
 bool
 wild_match(const char* str, const char* pattern)
 {
-  const char* open = pattern ? find_unclosed_class(pattern) : 0;
-  if (!open) {
-    return ACE::wild_match(str, pattern, true, true);
-  }
-  // ACE reads past the end of an unclosed class, so escape its '['
-  OPENDDS_STRING escaped;
-  while (open) {
-    escaped.append(pattern, open);
-    escaped += "\\[";
-    pattern = open + 1;
-    open = find_unclosed_class(pattern);
-  }
-  escaped += pattern;
-  return ACE::wild_match(str, escaped.c_str(), true, true);
+  return WildcardPattern(pattern).matches(str);
 }
 
 class PartitionName {

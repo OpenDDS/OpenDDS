@@ -16,8 +16,7 @@
 #include "TypeSupportImpl.h"
 #include "GuidConverter.h"
 #include "EncapsulationHeader.h"
-
-#include <ace/ACE.h>
+#include "WildcardPattern.h"
 
 #include <stdexcept>
 #include <cctype>
@@ -316,24 +315,9 @@ namespace {
     OPENDDS_STRING value_;
   };
 
-  // The ']' closing a LIKE character class (an OpenDDS extension) that starts at p, if any
-  const char* char_class_end(const char* p)
+  bool like_has_char_class(const char* pattern)
   {
-    const char* q = p + 1;
-    if (*q == '!') {
-      ++q;
-    }
-    return *q ? std::strchr(q + 1, ']') : 0;
-  }
-
-  bool like_has_char_class(const char* p)
-  {
-    for (p = std::strchr(p, '['); p; p = std::strchr(p + 1, '[')) {
-      if (char_class_end(p)) {
-        return true;
-      }
-    }
-    return false;
+    return WildcardPattern(pattern, WildcardPattern::LIKE).has_char_class();
   }
 
   class Parameter : public FilterEvaluator::Operand {
@@ -962,26 +946,7 @@ Value::like(const Value& v, bool char_classes) const
   if (type_ != VAL_STRING || v.type_ != VAL_STRING) {
     throw std::runtime_error("'like' operator called on non-string arguments.");
   }
-  // Translate to ACE::wild_match: % and _ become * and ?, its other special
-  // characters are escaped, and a character class is copied as is
-  OPENDDS_STRING pattern;
-  for (const char* p = v.s_; *p; ++p) {
-    const char* const class_end = char_classes && *p == '[' ? char_class_end(p) : 0;
-    if (class_end) {
-      pattern.append(p, class_end + 1);
-      p = class_end;
-    } else if (*p == '%') {
-      pattern += '*';
-    } else if (*p == '_') {
-      pattern += '?';
-    } else {
-      if (std::strchr("?*\\[", *p)) {
-        pattern += '\\';
-      }
-      pattern += *p;
-    }
-  }
-  return ACE::wild_match(s_, pattern.c_str(), true, char_classes);
+  return WildcardPattern(v.s_, WildcardPattern::LIKE, char_classes).matches(s_);
 }
 
 namespace {
