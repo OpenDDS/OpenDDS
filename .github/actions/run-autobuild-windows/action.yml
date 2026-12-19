@@ -1,0 +1,76 @@
+name: run OpenDDS tests with autobuild on Windows
+description: Run auto_run_tests through autobuild on Windows and upload the autobuild workspace. Requires the msvc environment to be set up.
+
+inputs:
+  setenv-dir:
+    description: Directory, relative to the workspace, containing setenv.cmd
+    default: OpenDDS
+  test-options:
+    description: Options for auto_run_tests after "script_path=tests dir=<OpenDDS root>"
+    required: true
+  print-cmake-version:
+    description: Add the print_cmake_version autobuild command if 'true'
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: checkout autobuild
+      uses: actions/checkout@v7
+      with:
+        repository: DOCGroup/autobuild
+        path: autobuild
+    - name: create autobuild config
+      shell: bash
+      env:
+        SETENV_DIR: ${{ inputs.setenv-dir }}
+        TEST_OPTIONS: ${{ inputs.test-options }}
+        PRINT_CMAKE_VERSION: ${{ inputs.print-cmake-version }}
+      run: |
+        cd "$SETENV_DIR"
+        mkdir ${{ github.job }}_autobuild_workspace
+        cd ${{ github.job }}_autobuild_workspace
+        export FS_GHW=$(echo $GITHUB_WORKSPACE | sed 's/\\/\//g')
+        echo using commit $TRIGGERING_COMMIT for SHA
+        echo $TRIGGERING_COMMIT >> ./SHA
+        CMAKE_VERSION_COMMAND=
+        if [ "$PRINT_CMAKE_VERSION" = true ]; then
+          CMAKE_VERSION_COMMAND='<command name="print_cmake_version"/>'
+        fi
+        cat > config.xml <<EOF
+        <autobuild>
+        <configuration>
+        <variable name="log_file" value="output"/>
+        <variable name="log_root" value="$FS_GHW/$SETENV_DIR/${{ github.job }}_autobuild_workspace/logs"/>
+        <variable name="project_root" value="$FS_GHW/$SETENV_DIR"/>
+        <variable name="root" value="$FS_GHW/$SETENV_DIR/${{ github.job }}_autobuild_workspace"/>
+        <variable name="junit_xml_output" value="Tests"/>
+        </configuration>
+        <command name="log" options="on"/>
+        <command name="print_os_version"/>
+        <command name="print_ace_config"/>
+        $CMAKE_VERSION_COMMAND
+        <command name="print_make_version"/>
+        <command name="check_compiler" options="msvc"/>
+        <command name="print_perl_version"/>
+        <command name="print_autobuild_config"/>
+        <command name="auto_run_tests" options="script_path=tests dir=$FS_GHW/$SETENV_DIR $TEST_OPTIONS"/>
+        <command name="log" options="off"/>
+        <command name="process_logs" options="move prettify index"/>
+        </autobuild>
+        EOF
+        cat config.xml
+    - name: run OpenDDS tests
+      shell: cmd
+      env:
+        SETENV_DIR: ${{ inputs.setenv-dir }}
+      run: |
+        cd /d "%SETENV_DIR%"
+        call setenv.cmd
+        cd ${{ github.job }}_autobuild_workspace
+        perl "%GITHUB_WORKSPACE%\autobuild\autobuild.pl" "%CD%\config.xml"
+    - name: upload autobuild output
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ github.job }}_autobuild_output
+        path: ${{ inputs.setenv-dir }}/${{ github.job }}_autobuild_workspace
