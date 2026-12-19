@@ -344,6 +344,10 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
     {CA_SN_LOC_COMMA ", O = " CA_SN_OTHER_CA ", CN = " CA_SN_OTHER_CA, true},
     // RFC 2253 order
     {"emailAddress=" CA_SN_EMAIL ",CN=" CA_SN_TEST_CA ",O=" CA_SN_TEST_CA ",L=Saint Louis,ST=MO,C=US", false},
+    // Attribute order and spacing don't matter
+    {"emailAddress=" CA_SN_EMAIL ", CN=" CA_SN_TEST_CA ", O=" CA_SN_TEST_CA ", L=Saint Louis, ST=MO, C=US", false},
+    {"CN=" CA_SN_TEST_CA ",C=US,O=" CA_SN_TEST_CA ",ST=MO,emailAddress=" CA_SN_EMAIL ",L=Saint Louis", false},
+    {"CN=" CA_SN_OTHER_CA ", O=" CA_SN_OTHER_CA ", L=Saint Louis, ST=MO, C=US", true},
     {"", true},
     // Unparsable names are left to the handshake
     {"not a subject name", false},

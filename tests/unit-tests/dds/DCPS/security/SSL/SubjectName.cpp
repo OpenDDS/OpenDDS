@@ -208,12 +208,80 @@ TEST_F(dds_DCPS_security_SSL_SubjectName, LDAP_DCE_CMP)
   SubjectName sn_ldap_cmp_backwards("C=US,ST=MO,L=Ladue,O=Daytime Productions,OU=Messy Art Gallery,CN=Everything Goes,emailAddress=joe@shmoe.com");
   SubjectName sn_dce_cmp_backwards("/emailAddress=joe@shmoe.com/CN=Everything Goes/OU=Messy Art Gallery/O=Daytime Productions/L=Ladue/ST=MO/C=US");
 
-  // The importance of this test is that attribute order matters (so we shouldn't ignore it), but that DCE format intentionally lists attributes backwards
+  // DDS Security 1.2 10.4.1.5.3.1.1: the order of the attributes doesn't affect matching
   ASSERT_EQ(sn_ldap_cmp_, sn_dce_cmp_backwards);
-  ASSERT_NE(sn_ldap_cmp_, sn_ldap_cmp_backwards);
-  ASSERT_NE(sn_ldap_cmp_, sn_dce_cmp_);
+  ASSERT_EQ(sn_ldap_cmp_, sn_ldap_cmp_backwards);
+  ASSERT_EQ(sn_ldap_cmp_, sn_dce_cmp_);
   ASSERT_EQ(sn_dce_cmp_, sn_ldap_cmp_backwards);
-  ASSERT_NE(sn_dce_cmp_, sn_dce_cmp_backwards);
+  ASSERT_EQ(sn_dce_cmp_, sn_dce_cmp_backwards);
+  ASSERT_NE(sn_ldap_cmp_, sn_ldap_nom_);
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, SpecExample)
+{
+  EXPECT_EQ(SubjectName("emailAddress=cto@acme.com, CN=AGV/agv1, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US"),
+            SubjectName("C=US,ST=CA,L=Sunnyvale,O=ACME Inc.,OU=CTO Office,CN=AGV/agv1,emailAddress=cto@acme.com"));
+  EXPECT_EQ(SubjectName("/C=US/ST=CA/L=Sunnyvale/O=ACME Inc./OU=CTO Office/CN=AGV/agv1/emailAddress=cto@acme.com"),
+            SubjectName("CN=AGV/agv1,emailAddress=cto@acme.com,OU=CTO Office,O=ACME Inc.,L=Sunnyvale,ST=CA,C=US"));
+  EXPECT_NE(SubjectName("CN=AGV/agv1,C=US"), SubjectName("CN=AGV/agv2,C=US"));
+  EXPECT_NE(SubjectName("CN=AGV,C=US"), SubjectName("CN=agv,C=US"));
+  EXPECT_NE(SubjectName("CN=AGV,C=US"), SubjectName("cn=AGV,C=US"));
+  EXPECT_NE(SubjectName("CN=AGV,C=US"), SubjectName("CN=AGV,C=US,O=ACME"));
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, RepeatedAttributes)
+{
+  EXPECT_EQ(SubjectName("OU=a,OU=b,CN=x"), SubjectName("CN=x,OU=b,OU=a"));
+  EXPECT_NE(SubjectName("OU=a,OU=b,CN=x"), SubjectName("CN=x,OU=a"));
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, SeparatorsInValues)
+{
+  // A separator only ends a value when an attribute name and '=' follow it
+  EXPECT_EQ(SubjectName("O=R+D Labs,CN=Carol"), SubjectName("CN=Carol,O=R\\+D Labs"));
+  EXPECT_EQ(SubjectName("O=Acme, Inc.,CN=Bob"), SubjectName("CN=Bob,O=Acme\\, Inc."));
+  EXPECT_EQ(SubjectName("/C=US/CN=AGV/agv1"), SubjectName("CN=AGV/agv1,C=US"));
+  EXPECT_EQ(SubjectName("CN=a=b,C=US"), SubjectName("C=US,CN=a\\=b"));
+  EXPECT_EQ(SubjectName("CN=A+UID=1"), SubjectName("UID=1,CN=A"));
+
+  // Numeric OIDs are attribute names, so they end the previous value
+  EXPECT_EQ(SubjectName("CN = admin, 2.3.4.5 = x"), SubjectName("2.3.4.5=x,CN=admin"));
+  EXPECT_NE(SubjectName("CN = admin, 2.3.4.5 = x"), SubjectName("CN=admin\\, 2.3.4.5 = x"));
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, Newlines)
+{
+  // A subject_name element in a permissions document can wrap
+  EXPECT_EQ(SubjectName("\n  emailAddress=cto@acme.com, CN=AGV/agv1, OU=CTO Office, O=ACME\n  Inc., L=Sunnyvale,\n  ST=CA, C=US\n"),
+            SubjectName("emailAddress=cto@acme.com,CN=AGV/agv1,OU=CTO Office,O=ACME\n  Inc.,L=Sunnyvale,ST=CA,C=US"));
+  EXPECT_EQ(SubjectName("CN=a,\n  O=b"), SubjectName("O=b,CN=a"));
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, OpenSslOneLine)
+{
+  // OpenSSL's XN_FLAG_ONELINE format, which OpenDDS uses for certificate subject names
+  EXPECT_EQ(SubjectName("C = US, O = \"R+D Labs\", CN = Carol"), SubjectName("CN=Carol,O=R+D Labs,C=US"));
+  EXPECT_EQ(SubjectName("C = US, O = \"Acme, Inc.\", CN = Bob"), SubjectName("CN=Bob,O=Acme\\, Inc.,C=US"));
+  EXPECT_EQ(SubjectName("CN = Jos\\C3\\A9"), SubjectName("CN=Jos\xC3\xA9"));
+  EXPECT_EQ(SubjectName("CN = Carol + UID = 7, C = US"), SubjectName("C=US,UID=7,CN=Carol"));
+}
+
+TEST(dds_DCPS_security_SSL_SubjectName_Match, Invalid)
+{
+  SubjectName sn;
+  EXPECT_EQ(1, sn.parse("CN=,C=US"));
+  EXPECT_EQ(1, sn.parse("CN= ,C=US"));
+  EXPECT_EQ(1, sn.parse("CN="));
+  EXPECT_EQ(1, sn.parse("CN=x\\"));
+  EXPECT_EQ(1, sn.parse("CN=\"x"));
+  EXPECT_EQ(1, sn.parse("CN=\"x\" y"));
+  EXPECT_EQ(1, sn.parse(""));
+  EXPECT_EQ(1, sn.parse("/"));
+  EXPECT_EQ(1, sn.parse("no attributes"));
+  // A repeated attribute in one multi-valued RDN
+  EXPECT_EQ(1, sn.parse("CN = admin + CN = intern, O = Acme"));
+  EXPECT_EQ(1, sn.parse("CN=a+CN=b"));
+  EXPECT_EQ(1, sn.parse("1.=x"));
 }
 
 #endif
