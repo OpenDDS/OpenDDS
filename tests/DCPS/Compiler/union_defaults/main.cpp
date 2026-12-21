@@ -1,3 +1,4 @@
+#include "all_but_one_u8TypeSupportImpl.h"
 #include "union_defaultsTypeSupportImpl.h"
 
 #include <dds/DCPS/JsonValueReader.h>
@@ -127,6 +128,14 @@ TEST(UnionDefault, deserialize_mutable_implicit_default_into_other_member)
 TEST(UnionDefault, deserialize_mutable_boolean_implicit_default_into_other_member)
 {
   check_implicit_default_read<Unions::MBN>(false);
+}
+
+TEST(UnionDefault, u8_implicit_default_for_only_value_without_label)
+{
+  Unions::U8AllButOne u;
+  u._default();
+  EXPECT_EQ(100, u._d());
+  check_implicit_default_read<Unions::U8AllButOne>(100);
 }
 
 TEST(UnionDefault, key_only_read_into_other_member)

@@ -760,7 +760,7 @@ void generateBranchLabels(AST_UnionBranch* branch, AST_Type* discriminator,
 }
 
 // see TAO_IDL_BE be_union::gen_empty_default_label()
-inline bool needSyntheticDefault(AST_Type* disc, size_t n_labels)
+inline bool needSyntheticDefault(AST_Type* disc, ACE_UINT64 n_labels)
 {
   AST_Decl::NodeType nt = disc->node_type();
   if (nt == AST_Decl::NT_enum) return true;
@@ -775,14 +775,14 @@ inline bool needSyntheticDefault(AST_Type* disc, size_t n_labels)
 #endif
   case AST_PredefinedType::PT_char:
   case AST_PredefinedType::PT_octet:
-    return n_labels < ACE_OCTET_MAX;
+    return n_labels <= ACE_OCTET_MAX;
   case AST_PredefinedType::PT_short:
   case AST_PredefinedType::PT_ushort:
   case AST_PredefinedType::PT_wchar:
-    return n_labels < ACE_UINT16_MAX;
+    return n_labels <= ACE_UINT16_MAX;
   case AST_PredefinedType::PT_long:
   case AST_PredefinedType::PT_ulong:
-    return n_labels < ACE_UINT32_MAX;
+    return n_labels <= ACE_UINT32_MAX;
   default:
     return true;
   }
