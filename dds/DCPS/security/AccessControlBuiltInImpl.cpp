@@ -8,7 +8,9 @@
 #include "AuthenticationBuiltInImpl.h"
 #include "CommonUtilities.h"
 #include "TokenWriter.h"
+#include "SSL/Certificate.h"
 #include "SSL/SubjectName.h"
+#include "framework/Properties.h"
 
 #include <dds/DCPS/Service_Participant.h>
 
@@ -69,6 +71,20 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
   }
 }
 
+// The local identity's subject name, read from its certificate if the identity token's
+// dds.cert.sn came from it, since the printed form can lose information.
+static bool local_subject_name(const DDS::PropertySeq& props, const char* id_sn, SSL::SubjectName& sn)
+{
+  for (unsigned int i = 0; i < props.length(); ++i) {
+    if (std::strcmp(props[i].name.in(), DDS::Security::Properties::AuthIdentityCertificate) == 0) {
+      const SSL::Certificate cert(props[i].value.in());
+      std::string printed;
+      return cert.subject_name_to_str(printed) == 0 && printed == id_sn && cert.subject_name(sn) == 0;
+    }
+  }
+  return sn.parse(id_sn) == 0;
+}
+
 ::DDS::Security::PermissionsHandle AccessControlBuiltInImpl::validate_local_permissions(
   ::DDS::Security::Authentication_ptr auth_plugin,
   ::DDS::Security::IdentityHandle identity,
@@ -123,7 +139,7 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
 
   OpenDDS::Security::SSL::SubjectName sn_id;
 
-  if (!id_sn || sn_id.parse(id_sn) != 0 || !permissions->has_grant(sn_id)) {
+  if (!id_sn || !local_subject_name(participant_qos.property.value, id_sn, sn_id) || !permissions->has_grant(sn_id)) {
     CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::validate_local_permissions: No permissions subject name matches identity subject name");
     return DDS::HANDLE_NIL;
   }

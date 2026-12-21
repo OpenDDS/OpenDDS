@@ -101,8 +101,11 @@ struct OpenDDS_Security_Export Permissions : DCPS::RcObject {
 
   bool has_grant(const SSL::SubjectName& name) const;
   Grant_rch find_grant(const SSL::SubjectName& name) const;
+  Grant_rch find_grant_i(const SSL::SubjectName& name) const;
 
   Grants grants_;
+  // Subject names that grants have in both orders, which don't get any grant
+  std::vector<SSL::SubjectName> ambiguous_subjects_;
   DDS::Security::PermissionsToken perm_token_;
   DDS::Security::PermissionsCredentialToken perm_cred_token_;
 };

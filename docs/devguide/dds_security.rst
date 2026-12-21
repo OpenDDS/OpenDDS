@@ -758,7 +758,7 @@ So OpenDDS requires the same RDNs in the same order or in exactly the reverse or
 
 In a certificate's subject, each attribute name is OpenSSL's short name for it, like ``CN``, ``O``, ``OU``, ``C``, ``ST``, ``L``, ``street``, ``UID``, ``DC``, or ``emailAddress``, or the numeric OID, like ``1.3.6.1.4.1.99999.1``, for attributes OpenSSL has no name for.
 A grant must use the same names: ``E=`` or ``STREET=`` don't match.
-To see the names and values to use, run ``openssl x509 -noout -subject -nameopt RFC2253 -in cert.pem``.
+To see the names and values to use, run ``openssl x509 -noout -subject -nameopt RFC2253,-dump_unknown -in cert.pem``.
 Non-ASCII values are compared as UTF-8.
 A certificate with a value that isn't a string never matches.
 
@@ -776,7 +776,7 @@ It also accepts some syntax the specification doesn't describe:
 
 A subject name never matches if it can't be parsed, or if it has an attribute with an empty value, a value that starts with an unescaped ``#`` (an RFC 4514 hex-encoded value), or a multi-valued RDN that repeats an attribute.
 If two grants have the same subject name, only the first one is used.
-If two grants have subject names that are the same RDNs in reverse order, the permissions document is rejected, since they could be for two different certificates.
+If two grants have subject names that are the same RDNs in reverse order, they could be for two different certificates, so neither is used and a warning is logged.
 
 .. versionchanged:: 3.26.0
 
@@ -784,7 +784,7 @@ If two grants have subject names that are the same RDNs in reverse order, the pe
 
 .. versionchanged:: 3.35.0
 
-  Subject names also match when their RDNs are in the reverse order, and a remote participant's certificate subject is read from the certificate rather than from OpenSSL's printed form of it.
+  Subject names also match when their RDNs are in the reverse order, and the certificate's subject is read from the certificate rather than from OpenSSL's printed form of it.
 
 .. _dds_security--validity:
 

@@ -100,13 +100,12 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load)
 
 namespace {
 
-std::string two_grants(const char* subject1, const char* subject2)
+std::string grants(const std::vector<std::string>& subjects)
 {
   std::string doc =
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
     "<dds><permissions>";
-  const char* const subjects[] = {subject1, subject2};
-  for (int i = 0; i < 2; ++i) {
+  for (size_t i = 0; i < subjects.size(); ++i) {
     doc += std::string("<grant name=\"G") + char('1' + i) + "\">"
       "<subject_name>" + subjects[i] + "</subject_name>"
       "<validity><not_before>2015-09-15T01:00:00</not_before><not_after>2035-09-15T01:00:00</not_after></validity>"
@@ -116,33 +115,50 @@ std::string two_grants(const char* subject1, const char* subject2)
   return doc + "</permissions></dds>";
 }
 
+Permissions::Grant_rch load_and_find(const char* s1, const char* s2, const char* s3, const char* find)
+{
+  std::vector<std::string> subjects;
+  subjects.push_back(s1);
+  subjects.push_back(s2);
+  if (s3) {
+    subjects.push_back(s3);
+  }
+  Permissions p;
+  OpenDDS::Security::SSL::SignedDocument sd;
+  sd.content(grants(subjects));
+  EXPECT_EQ(p.load(sd), 0);
+  return p.find_grant(OpenDDS::Security::SSL::SubjectName(find));
+}
+
 }
 
 TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_DuplicateSubjects)
 {
-  {
-    // The same name twice: the second grant is ignored
-    Permissions p;
-    OpenDDS::Security::SSL::SignedDocument sd;
-    sd.content(two_grants("CN=Alice,O=Acme,C=US", "CN=Alice, O=Acme, C=US"));
-    EXPECT_EQ(p.load(sd), 0);
-    EXPECT_EQ(p.grants_.size(), 1U);
-  }
-  {
-    // A name and its reverse could be two certificates
-    Permissions p;
-    OpenDDS::Security::SSL::SignedDocument sd;
-    sd.content(two_grants("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice"));
-    EXPECT_NE(p.load(sd), 0);
-  }
-  {
-    // Other orders are different names
-    Permissions p;
-    OpenDDS::Security::SSL::SignedDocument sd;
-    sd.content(two_grants("CN=Alice,O=Acme,C=US", "O=Acme,CN=Alice,C=US"));
-    EXPECT_EQ(p.load(sd), 0);
-    EXPECT_EQ(p.grants_.size(), 2U);
-  }
+  // The same name twice: the first grant is used
+  Permissions::Grant_rch g = load_and_find("CN=Alice,O=Acme,C=US", "CN=Alice, O=Acme, C=US", 0, "C=US,O=Acme,CN=Alice");
+  ASSERT_TRUE(g);
+  EXPECT_EQ(g->name, "G1");
+
+  // A name equal to its own reverse is just a duplicate
+  g = load_and_find("CN=a,O=b,CN=a", "CN=a,O=b,CN=a", 0, "CN=a,O=b,CN=a");
+  ASSERT_TRUE(g);
+  EXPECT_EQ(g->name, "G1");
+
+  // Other orders are different names
+  g = load_and_find("CN=Alice,O=Acme,C=US", "O=Acme,CN=Alice,C=US", 0, "O=Acme,CN=Alice,C=US");
+  ASSERT_TRUE(g);
+  EXPECT_EQ(g->name, "G2");
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_ReversedSubjects)
+{
+  // A name and its reverse could be two certificates, so neither grant is used
+  EXPECT_FALSE(load_and_find("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice", 0, "CN=Alice,O=Acme,C=US"));
+  EXPECT_FALSE(load_and_find("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice", "CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice"));
+  EXPECT_FALSE(load_and_find("CN=", "CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice", "CN=Alice,O=Acme,C=US"));
+  EXPECT_FALSE(load_and_find("/O=b/CN=a", "CN=a,O=b", 0, "CN=a,O=b"));
+  // Other grants are still used
+  EXPECT_TRUE(load_and_find("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice", "CN=Bob,O=Acme,C=US", "CN=Bob,O=Acme,C=US"));
 }
 
 #endif

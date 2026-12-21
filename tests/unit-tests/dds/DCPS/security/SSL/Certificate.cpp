@@ -14,6 +14,7 @@
 #include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/rsa.h>
 #include <openssl/x509.h>
 #include <iostream>
 
@@ -186,15 +187,24 @@ struct TestName {
   }
 };
 
+EVP_PKEY* test_key()
+{
+  static EVP_PKEY* key = 0;
+  if (!key) {
+    EVP_PKEY_CTX* const kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, 0);
+    if (!kctx || EVP_PKEY_keygen_init(kctx) <= 0 || EVP_PKEY_CTX_set_rsa_keygen_bits(kctx, 2048) <= 0 ||
+        EVP_PKEY_keygen(kctx, &key) <= 0) {
+      ADD_FAILURE() << "key generation failed";
+    }
+    EVP_PKEY_CTX_free(kctx);
+  }
+  return key;
+}
+
 // A self-signed certificate with the given subject
 Certificate make_cert(const TestName& subject)
 {
-  EVP_PKEY* key = 0;
-  EVP_PKEY_CTX* const kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, 0);
-  EVP_PKEY_keygen_init(kctx);
-  EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1);
-  EVP_PKEY_keygen(kctx, &key);
-  EVP_PKEY_CTX_free(kctx);
+  EVP_PKEY* const key = test_key();
 
   X509* const x = X509_new();
   X509_set_version(x, 2);
@@ -204,7 +214,9 @@ Certificate make_cert(const TestName& subject)
   X509_set_subject_name(x, subject.name);
   X509_set_issuer_name(x, subject.name);
   X509_set_pubkey(x, key);
-  X509_sign(x, key, EVP_sha256());
+  if (!X509_sign(x, key, EVP_sha256())) {
+    ADD_FAILURE() << "signing failed";
+  }
 
   BIO* const bio = BIO_new(BIO_s_mem());
   PEM_write_bio_X509(bio, x);
@@ -213,7 +225,6 @@ Certificate make_cert(const TestName& subject)
   const std::string pem(data, static_cast<size_t>(len));
   BIO_free(bio);
   X509_free(x);
-  EVP_PKEY_free(key);
   return Certificate("data:," + pem);
 }
 
@@ -238,6 +249,32 @@ TEST(dds_DCPS_security_SSL_Certificate_SubjectName, MatchesPrintedForm)
     ASSERT_EQ(0, rfc4514.parse(printed)) << printed;
     EXPECT_EQ(from_cert, rfc4514) << printed;
     EXPECT_FALSE(from_cert.same_order(rfc4514)) << printed;
+  }
+}
+
+TEST(dds_DCPS_security_SSL_Certificate_SubjectName, StringTypes)
+{
+  // "Jos\u00e9" in each string type
+  const struct {
+    int type;
+    std::string bytes;
+  } values[] = {
+    {V_ASN1_UTF8STRING, "Jos\xC3\xA9"},
+    {V_ASN1_T61STRING, "Jos\xE9"},
+    {V_ASN1_BMPSTRING, std::string("\0J\0o\0s\0\xE9", 8)},
+    {V_ASN1_UNIVERSALSTRING, std::string("\0\0\0J\0\0\0o\0\0\0s\0\0\0\xE9", 16)},
+  };
+  for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) {
+    TestName subject;
+    subject.add("C", "US").add("CN", values[i].bytes, 0, values[i].type);
+    const Certificate cert = make_cert(subject);
+    SubjectName from_cert, one_line;
+    ASSERT_EQ(0, cert.subject_name(from_cert)) << values[i].type;
+    EXPECT_EQ(from_cert, SubjectName("CN=Jos\xC3\xA9,C=US")) << values[i].type;
+    std::string printed;
+    ASSERT_EQ(0, cert.subject_name_to_str(printed));
+    ASSERT_EQ(0, one_line.parse(printed)) << printed;
+    EXPECT_TRUE(from_cert.same_order(one_line)) << printed;
   }
 }
 
@@ -286,6 +323,14 @@ TEST(dds_DCPS_security_SSL_Certificate_SubjectName, LongOid)
   ASSERT_EQ(0, make_cert(b).subject_name_to_str(printed_b));
   EXPECT_EQ(printed_a, printed_b);
   EXPECT_EQ(1, sb.parse(printed_b)) << printed_b;
+
+  // Here the printed OID ends in '.', which must not make it part of the previous value
+  TestName c;
+  c.add("C", "US").add("CN", "Alice").add(
+    "1.3.6.1.4.1.99999.111111111.222222222.333333333.444444444.555555555.13203.8861.75030", "admin");
+  std::string printed_c;
+  ASSERT_EQ(0, make_cert(c).subject_name_to_str(printed_c));
+  EXPECT_EQ(1, sb.parse(printed_c)) << printed_c;
 }
 
 TEST_F(dds_DCPS_security_SSL_Certificate, SerializeDeserialize_RSASSA_PSS_SHA256_Success)

@@ -349,6 +349,7 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
     {"CN=" CA_SN_TEST_CA ",C=US,O=" CA_SN_TEST_CA ",ST=MO,emailAddress=" CA_SN_EMAIL ",L=Saint Louis", true},
     {"CN=" CA_SN_OTHER_CA ", O=" CA_SN_OTHER_CA ", L=Saint Louis, ST=MO, C=US", true},
     {"", true},
+    {" \t ", true},
     // Unparsable names are left to the handshake
     {"not a subject name", false},
     {"CN=", false},

@@ -25,11 +25,11 @@ namespace SSL {
 
   int SubjectName::parse(const char* in, bool /*permissive*/)
   {
+    attr_vec_.clear();
     if (!in) {
       return 1;
     }
 
-    attr_vec_.clear();
     Parser parser(in);
     if (!parser.parse(attr_vec_)) {
       attr_vec_.clear();
@@ -194,8 +194,10 @@ namespace SSL {
     while (pos < in_.size() && is_space(in_[pos])) {
       ++pos;
     }
+    // An empty or OID-like name also counts, so that a truncated OID makes the parse fail
     return pos < in_.size() && in_[pos] == '=' &&
-      valid_attribute_type(in_.substr(name_start, name_end - name_start));
+      (name_end == name_start || is_digit(in_[name_start]) ||
+       valid_attribute_type(in_.substr(name_start, name_end - name_start)));
   }
 
   bool Parser::attribute_type(std::string& at)
