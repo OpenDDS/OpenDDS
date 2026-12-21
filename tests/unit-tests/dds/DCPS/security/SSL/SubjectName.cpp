@@ -320,6 +320,9 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, Escapes)
   EXPECT_TRUE(match("/C=US/CN=a+UID=1", "UID=1+CN=a,C=US"));
   EXPECT_TRUE(match("x_y=1", "x_y = 1"));
   EXPECT_TRUE(match("CN=x+", "CN=x\\+"));
+  // Only text that could be an OID counts as an attribute name
+  EXPECT_TRUE(match("CN=Alice, 1abc=x", "CN=Alice\\, 1abc\\=x"));
+  EXPECT_TRUE(match("CN=a+1st=gold", "CN=a\\+1st\\=gold"));
 }
 
 TEST(dds_DCPS_security_SSL_SubjectName_Match, Invalid)
@@ -338,6 +341,8 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, Invalid)
   EXPECT_EQ(1, sn.parse("CN = admin + CN = intern, O = Acme"));
   EXPECT_EQ(1, sn.parse("CN=a+CN=b"));
   EXPECT_EQ(1, sn.parse("1.=x"));
+  EXPECT_EQ(1, sn.parse("CN=a, 1.=b"));
+  EXPECT_EQ(1, sn.parse("CN=a, =b"));
   EXPECT_EQ(1, sn.parse(static_cast<const char*>(0)));
   // Escaping a letter or digit is ambiguous with hex escapes
   EXPECT_EQ(1, sn.parse("CN=a\\Gb"));

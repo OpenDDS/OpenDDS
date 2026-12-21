@@ -194,10 +194,12 @@ namespace SSL {
     while (pos < in_.size() && is_space(in_[pos])) {
       ++pos;
     }
-    // An empty or OID-like name also counts, so that a truncated OID makes the parse fail
-    return pos < in_.size() && in_[pos] == '=' &&
-      (name_end == name_start || is_digit(in_[name_start]) ||
-       valid_attribute_type(in_.substr(name_start, name_end - name_start)));
+    if (pos >= in_.size() || in_[pos] != '=') {
+      return false;
+    }
+    // An empty name or one made of digits and dots also counts, so a truncated OID makes the parse fail
+    const std::string name = in_.substr(name_start, name_end - name_start);
+    return name.find_first_not_of("0123456789.") == std::string::npos || valid_attribute_type(name);
   }
 
   bool Parser::attribute_type(std::string& at)

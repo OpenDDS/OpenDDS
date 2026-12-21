@@ -207,9 +207,12 @@ int Permissions::load(const SSL::SignedDocument& doc)
         ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: {access_warn} Permissions::load: ")
           ACE_TEXT("Unable to parse subject name, ignoring grant.\n")));
       }
-    } else if (const Grant_rch dup = find_grant_i(grant->subject)) {
+    } else if (const Grant_rch dup = find_grant_unfiltered(grant->subject)) {
       // A subject name and its reverse could be two certificates, so neither gets a grant
       if (!dup->subject.same_order(grant->subject)) {
+        if (find_grant(grant->subject).is_nil()) {
+          continue;
+        }
         if (DCPS::log_level >= DCPS::LogLevel::Warning || security_debug.access_warn) {
           ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: Permissions::load: ")
             ACE_TEXT("grants %C and %C have the same subject name in reverse order, so neither is used\n"),
@@ -241,10 +244,10 @@ Permissions::Grant_rch Permissions::find_grant(const SSL::SubjectName& name) con
       return Grant_rch();
     }
   }
-  return find_grant_i(name);
+  return find_grant_unfiltered(name);
 }
 
-Permissions::Grant_rch Permissions::find_grant_i(const SSL::SubjectName& name) const
+Permissions::Grant_rch Permissions::find_grant_unfiltered(const SSL::SubjectName& name) const
 {
   for (Grants::const_iterator it = grants_.begin(); it != grants_.end(); ++it) {
     if (name == (*it)->subject) {

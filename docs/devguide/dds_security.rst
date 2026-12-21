@@ -769,6 +769,7 @@ It also accepts some syntax the specification doesn't describe:
 * The ``/C=US/CN=DDS Shapes Demo`` form, where each attribute starts with ``/``.
 * A ``,`` (or ``/`` in the ``/C=US`` form) or ``+`` only separates attributes when an attribute name and ``=`` follow it.
   Otherwise it's part of the value, so ``O=R+D Labs`` is a single attribute.
+  Text made only of digits and dots, or nothing, before an ``=`` also counts as an attribute name, so ``CN=a, 1.=b`` is invalid rather than a single attribute.
 * RFC 4514 escapes like ``\,`` and ``\2C``, and values in double quotes.
   A ``\`` followed by two hexadecimal digits is a byte, so a value containing a literal ``\`` must write it as ``\\``.
   A ``\`` followed by any other letter or digit is invalid.

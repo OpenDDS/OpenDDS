@@ -350,6 +350,8 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, ValidateRemoteIdentity_CaSub
     {"CN=" CA_SN_OTHER_CA ", O=" CA_SN_OTHER_CA ", L=Saint Louis, ST=MO, C=US", true},
     {"", true},
     {" \t ", true},
+    // A hex-encoded value can't be compared
+    {"CN=#0303014142,C=US", false},
     // Unparsable names are left to the handshake
     {"not a subject name", false},
     {"CN=", false},
