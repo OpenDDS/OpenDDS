@@ -5,6 +5,8 @@
 
   - Values can contain ``+`` and ``,`` when no attribute name and ``=`` follow them, for example ``O=R+D Labs``.
   - A ``\`` followed by two hexadecimal digits in a ``subject_name`` is now an RFC 4514 hex escape.
-  - Grants whose subject names are the same RDNs in reverse order are now duplicates, so only the first one is used.
-  - Certificate subjects with values that OpenSSL writes in quotes or with hex escapes now parse.
+    A ``\`` followed by any other letter or digit, or a value that starts with an unescaped ``#``, is now invalid.
+  - A permissions document with two grants whose subject names are the same RDNs in reverse order is now rejected.
+  - A remote participant's certificate subject is now read from the certificate rather than from OpenSSL's printed form of it.
+    Values with special characters now match, and a certificate with a subject value that isn't a string never matches.
 .. news-end-section

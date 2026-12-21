@@ -238,11 +238,11 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
 static const size_t MAX_PARSED_CA_SUBJECT_NAME = 4096;
 
 // Implementations format dds.ca.sn differently, so accept any common rendering of the CA's name,
-// then compare parsed names, which also match in reverse order. An empty name doesn't match.
+// then compare parsed names, which also match in reverse order. A blank name doesn't match.
 // Other unparsable names are left to the handshake.
 static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* remote)
 {
-  if (!*remote) {
+  if (!remote[std::strspn(remote, " \t\r\n")]) {
     return true;
   }
   std::string local;
@@ -266,7 +266,7 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
     return false;
   }
   SSL::SubjectName remote_sn, local_sn;
-  return local_sn.parse(local) == 0 && remote_sn.parse(remote) == 0 && remote_sn != local_sn;
+  return ca.subject_name(local_sn) == 0 && remote_sn.parse(remote) == 0 && remote_sn != local_sn;
 }
 
 ::DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::validate_remote_identity(

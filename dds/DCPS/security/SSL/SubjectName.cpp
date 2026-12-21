@@ -26,7 +26,7 @@ namespace SSL {
   int SubjectName::parse(const char* in, bool /*permissive*/)
   {
     if (!in) {
-      return -1;
+      return 1;
     }
 
     attr_vec_.clear();
@@ -94,8 +94,11 @@ namespace SSL {
 
     bool is_name_char(char c)
     {
-      return is_alpha(c) || is_digit(c) || c == '.' || c == '-';
+      return is_alpha(c) || is_digit(c) || c == '.' || c == '-' || c == '_';
     }
+
+    // OpenSSL truncates longer numeric OIDs when it prints a name
+    const std::string::size_type max_oid_length = 78;
 
     std::string trim(const std::string& s)
     {
@@ -153,7 +156,7 @@ namespace SSL {
   bool Parser::valid_attribute_type(const std::string& at)
   {
     // DDS Security 1.2 allows letters, digits and '.', starting with a letter.
-    // '-' is also accepted, as OpenDDS did before, and so are numeric OIDs like 2.5.4.3,
+    // '-' and '_' are also accepted, and so are numeric OIDs like 2.5.4.3,
     // which OpenSSL uses for attributes it has no name for.
     if (at.empty()) {
       return false;
@@ -203,7 +206,7 @@ namespace SSL {
     }
     at = trim(in_.substr(pos_, equal_pos - pos_));
     pos_ = equal_pos + 1;
-    return valid_attribute_type(at);
+    return valid_attribute_type(at) && (!is_digit(at[0]) || at.size() <= max_oid_length);
   }
 
   bool Parser::attribute_value(std::string& av, char& separator)
@@ -266,6 +269,10 @@ namespace SSL {
         }
       }
       raw = raw.substr(first, last - first + 1);
+      // An unescaped leading '#' is a hex-encoded value, which OpenSSL also prints for non-string values
+      if (raw[0] == '#') {
+        return false;
+      }
     }
 
     return unescape(raw, av) && !av.empty();
@@ -287,6 +294,8 @@ namespace SSL {
       if (high >= 0 && low >= 0) {
         out += static_cast<char>(high * 16 + low);
         ++i;
+      } else if (is_alpha(in[i]) || is_digit(in[i])) {
+        return false;
       } else {
         out += in[i];
       }

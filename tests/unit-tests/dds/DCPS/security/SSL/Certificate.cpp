@@ -11,6 +11,10 @@
 #include "dds/DCPS/security/OpenSSL_init.h"
 #include "dds/DCPS/security/SSL/Certificate.h"
 #include "dds/DCPS/security/SSL/SubjectName.h"
+#include <openssl/ec.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 #include <iostream>
 
 using namespace OpenDDS::Security::SSL;
@@ -164,6 +168,124 @@ TEST_F(dds_DCPS_security_SSL_Certificate, SubjectNameFormatsMatch)
     ASSERT_EQ(0, from_rfc4514.parse(rfc4514)) << rfc4514;
     EXPECT_EQ(from_one_line, from_rfc4514) << one_line << " vs " << rfc4514;
   }
+}
+
+namespace {
+
+struct TestName {
+  X509_NAME* name;
+  TestName() : name(X509_NAME_new()) {}
+  ~TestName() { X509_NAME_free(name); }
+
+  // set 0 starts a new RDN, -1 adds to the previous one
+  TestName& add(const char* field, const std::string& value, int set = 0, int type = MBSTRING_UTF8)
+  {
+    X509_NAME_add_entry_by_txt(name, field, type, reinterpret_cast<const unsigned char*>(value.data()),
+                               static_cast<int>(value.size()), -1, set);
+    return *this;
+  }
+};
+
+// A self-signed certificate with the given subject
+Certificate make_cert(const TestName& subject)
+{
+  EVP_PKEY* key = 0;
+  EVP_PKEY_CTX* const kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, 0);
+  EVP_PKEY_keygen_init(kctx);
+  EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1);
+  EVP_PKEY_keygen(kctx, &key);
+  EVP_PKEY_CTX_free(kctx);
+
+  X509* const x = X509_new();
+  X509_set_version(x, 2);
+  ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
+  X509_gmtime_adj(X509_get_notBefore(x), 0);
+  X509_gmtime_adj(X509_get_notAfter(x), 3600);
+  X509_set_subject_name(x, subject.name);
+  X509_set_issuer_name(x, subject.name);
+  X509_set_pubkey(x, key);
+  X509_sign(x, key, EVP_sha256());
+
+  BIO* const bio = BIO_new(BIO_s_mem());
+  PEM_write_bio_X509(bio, x);
+  char* data = 0;
+  const long len = BIO_get_mem_data(bio, &data);
+  const std::string pem(data, static_cast<size_t>(len));
+  BIO_free(bio);
+  X509_free(x);
+  EVP_PKEY_free(key);
+  return Certificate("data:," + pem);
+}
+
+}
+
+TEST(dds_DCPS_security_SSL_Certificate_SubjectName, MatchesPrintedForm)
+{
+  const char* const values[] = {
+    "a, b+c=d", " lead", "trail ", "say \"hi\"", "back\\slash", "a/b; <c> #d", "#1", "Jos\xC3\xA9", "ctl\x01" "x",
+  };
+  for (size_t i = 0; i < sizeof values / sizeof values[0]; ++i) {
+    TestName subject;
+    subject.add("C", "US").add("O", values[i]).add("CN", "x").add("UID", "7", -1);
+    const Certificate cert = make_cert(subject);
+    SubjectName from_cert, one_line, rfc4514;
+    ASSERT_EQ(0, cert.subject_name(from_cert)) << values[i];
+    std::string printed;
+    ASSERT_EQ(0, cert.subject_name_to_str(printed));
+    ASSERT_EQ(0, one_line.parse(printed)) << printed;
+    EXPECT_TRUE(from_cert.same_order(one_line)) << printed;
+    ASSERT_EQ(0, cert.subject_name_to_str(printed, XN_FLAG_RFC2253));
+    ASSERT_EQ(0, rfc4514.parse(printed)) << printed;
+    EXPECT_EQ(from_cert, rfc4514) << printed;
+    EXPECT_FALSE(from_cert.same_order(rfc4514)) << printed;
+  }
+}
+
+TEST(dds_DCPS_security_SSL_Certificate_SubjectName, MultiValuedRdn)
+{
+  TestName grouped, separate;
+  grouped.add("C", "US").add("CN", "x").add("UID", "7", -1);
+  separate.add("C", "US").add("CN", "x").add("UID", "7");
+  SubjectName a, b;
+  ASSERT_EQ(0, make_cert(grouped).subject_name(a));
+  ASSERT_EQ(0, make_cert(separate).subject_name(b));
+  EXPECT_NE(a, b);
+  EXPECT_EQ(a, SubjectName("UID=7+CN=x,C=US"));
+  EXPECT_EQ(b, SubjectName("UID=7,CN=x,C=US"));
+}
+
+TEST(dds_DCPS_security_SSL_Certificate_SubjectName, NonStringValue)
+{
+  // OpenSSL prints this as CN = #0303014142, and the string "#0303014142" as CN = "#0303014142"
+  TestName bits, text;
+  bits.add("C", "US").add("CN", std::string("\x01" "AB"), 0, V_ASN1_BIT_STRING);
+  text.add("C", "US").add("CN", "#0303014142");
+  SubjectName sn;
+  EXPECT_EQ(1, make_cert(bits).subject_name(sn));
+  std::string printed;
+  ASSERT_EQ(0, make_cert(bits).subject_name_to_str(printed));
+  EXPECT_EQ(1, sn.parse(printed)) << printed;
+  ASSERT_EQ(0, make_cert(text).subject_name(sn));
+  EXPECT_EQ(sn, SubjectName("CN=\\#0303014142,C=US"));
+}
+
+TEST(dds_DCPS_security_SSL_Certificate_SubjectName, LongOid)
+{
+  // OpenSSL prints both OIDs the same way, since it truncates them to 79 characters
+  const std::string oid79 = "1.3.6.1.4.1.99999.111111111.222222222.333333333.444444444.555555555.666666666.7";
+  ASSERT_EQ(79u, oid79.size());
+  TestName a, b;
+  a.add("CN", "x").add(oid79.c_str(), "admin");
+  b.add("CN", "x").add((oid79 + ".1").c_str(), "admin");
+  SubjectName sa, sb;
+  ASSERT_EQ(0, make_cert(a).subject_name(sa));
+  ASSERT_EQ(0, make_cert(b).subject_name(sb));
+  EXPECT_NE(sa, sb);
+  std::string printed_a, printed_b;
+  ASSERT_EQ(0, make_cert(a).subject_name_to_str(printed_a));
+  ASSERT_EQ(0, make_cert(b).subject_name_to_str(printed_b));
+  EXPECT_EQ(printed_a, printed_b);
+  EXPECT_EQ(1, sb.parse(printed_b)) << printed_b;
 }
 
 TEST_F(dds_DCPS_security_SSL_Certificate, SerializeDeserialize_RSASSA_PSS_SHA256_Success)

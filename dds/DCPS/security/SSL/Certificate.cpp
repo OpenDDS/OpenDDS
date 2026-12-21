@@ -4,6 +4,7 @@
  */
 
 #include "Certificate.h"
+#include "SubjectName.h"
 #include "dds/DCPS/security/CommonUtilities.h"
 #include "Err.h"
 #include <algorithm>
@@ -309,6 +310,85 @@ int Certificate::subject_name_to_str(std::string& dst,
   }
 
   return result;
+}
+
+namespace {
+  bool entry_type(ASN1_OBJECT* obj, std::string& type)
+  {
+    const int nid = OBJ_obj2nid(obj);
+    const char* const sn = nid == NID_undef ? 0 : OBJ_nid2sn(nid);
+    if (sn) {
+      type = sn;
+      return true;
+    }
+    const int len = OBJ_obj2txt(0, 0, obj, 1);
+    if (len <= 0) {
+      return false;
+    }
+    std::vector<char> buf(static_cast<size_t>(len) + 1);
+    if (OBJ_obj2txt(&buf[0], len + 1, obj, 1) != len) {
+      return false;
+    }
+    type.assign(&buf[0], static_cast<size_t>(len));
+    return true;
+  }
+
+  bool entry_value(ASN1_STRING* data, std::string& value)
+  {
+    switch (ASN1_STRING_type(data)) {
+    case V_ASN1_UTF8STRING:
+    case V_ASN1_PRINTABLESTRING:
+    case V_ASN1_IA5STRING:
+    case V_ASN1_T61STRING:
+    case V_ASN1_NUMERICSTRING:
+    case V_ASN1_VISIBLESTRING:
+    case V_ASN1_BMPSTRING:
+    case V_ASN1_UNIVERSALSTRING:
+      break;
+    default:
+      return false;
+    }
+    unsigned char* utf8 = 0;
+    const int len = ASN1_STRING_to_UTF8(&utf8, data);
+    if (len <= 0) {
+      OPENSSL_free(utf8);
+      return false;
+    }
+    value.assign(reinterpret_cast<const char*>(utf8), static_cast<size_t>(len));
+    OPENSSL_free(utf8);
+    return true;
+  }
+}
+
+int Certificate::subject_name(SubjectName& dst) const
+{
+  dst = SubjectName();
+  /* Do not free name! */
+  X509_NAME* const name = x_ ? X509_get_subject_name(x_) : 0;
+  if (!name) {
+    return 1;
+  }
+
+  SubjectName result;
+  int set = -1;
+  for (int i = 0, count = X509_NAME_entry_count(name); i < count; ++i) {
+    X509_NAME_ENTRY* const entry = X509_NAME_get_entry(name, i);
+    if (X509_NAME_ENTRY_set(entry) != set) {
+      set = X509_NAME_ENTRY_set(entry);
+      result.attr_vec_.push_back(SubjectName::AttrInRDN());
+    }
+    std::string type, value;
+    if (!entry_type(X509_NAME_ENTRY_get_object(entry), type) ||
+        !entry_value(X509_NAME_ENTRY_get_data(entry), value) ||
+        !result.attr_vec_.back().insert(std::make_pair(type, value)).second) {
+      return 1;
+    }
+  }
+  if (result.attr_vec_.empty()) {
+    return 1;
+  }
+  dst = result;
+  return 0;
 }
 
 int Certificate::subject_name_digest(std::vector<CORBA::Octet>& dst) const

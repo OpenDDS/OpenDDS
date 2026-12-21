@@ -55,8 +55,12 @@ private:
   char separator_;
 };
 
+class Certificate;
+
 class OpenDDS_Security_Export SubjectName {
 private:
+  friend class Certificate;
+
   typedef std::map<std::string, std::string> AttrInRDN;
   typedef std::vector<AttrInRDN> AttrVec;
 
@@ -66,7 +70,7 @@ public:
   explicit SubjectName(const std::string&, bool permissive = false);
 
   /**
-    * @return int 0 on success; 1 on failure.
+    * @return int 0 on success; 1 on failure. permissive is ignored.
     */
   int parse(const char*, bool permissive = false);
 
@@ -79,6 +83,9 @@ public:
   /// The attributes within an RDN can be in any order.
   bool operator==(const SubjectName&) const;
   bool operator!=(const SubjectName&) const;
+
+  /// Whether the RDNs are in the same order, not just the same or reversed order.
+  bool same_order(const SubjectName& rhs) const { return attr_vec_ == rhs.attr_vec_; }
 
   typedef AttrVec::const_iterator const_iterator;
   const_iterator begin() const { return attr_vec_.begin(); }

@@ -245,12 +245,9 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
   SSL::Certificate::unique_ptr remote_cert(new SSL::Certificate);
   remote_cert->deserialize(cid);
 
-  std::string remote_identity_sn;
-  remote_cert->subject_name_to_str(remote_identity_sn);
-
   SSL::SubjectName sn_id_remote;
 
-  if (remote_identity_sn.empty() || sn_id_remote.parse(remote_identity_sn) != 0 || !remote_permissions->has_grant(sn_id_remote)) {
+  if (remote_cert->subject_name(sn_id_remote) != 0 || !remote_permissions->has_grant(sn_id_remote)) {
     CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::validate_remote_permissions: "
                                         "Remote identity subject name does not match any subject name in remote permissions grants");
     return DDS::HANDLE_NIL;

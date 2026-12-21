@@ -756,18 +756,27 @@ So OpenDDS requires the same RDNs in the same order or in exactly the reverse or
 * A multi-valued RDN, written with ``+`` as in ``CN=Alice+UID=1234``, is a single RDN.
   Its attributes can be in any order, but it doesn't match separate RDNs like ``CN=Alice, UID=1234``.
 
-The specification restricts attribute values to letters, digits, whitespace, and ``. / ; : + @ & |``.
-OpenDDS also accepts other characters, so that common names like ``ST=Some-State`` or ``CN=Example (Test CA)`` work:
+In a certificate's subject, each attribute name is OpenSSL's short name for it, like ``CN``, ``O``, ``OU``, ``C``, ``ST``, ``L``, ``street``, ``UID``, ``DC``, or ``emailAddress``, or the numeric OID, like ``1.3.6.1.4.1.99999.1``, for attributes OpenSSL has no name for.
+A grant must use the same names: ``E=`` or ``STREET=`` don't match.
+To see the names and values to use, run ``openssl x509 -noout -subject -nameopt RFC2253 -in cert.pem``.
+Non-ASCII values are compared as UTF-8.
+A certificate with a value that isn't a string never matches.
 
-* The ``/C=US/CN=DDS Shapes Demo`` form, where each attribute starts with ``/``, is also accepted.
+The specification restricts attribute values to letters, digits, whitespace, and ``. / ; : + @ & |``.
+OpenDDS doesn't, so that common names like ``ST=Some-State`` or ``CN=Example (Test CA)`` work.
+It also accepts some syntax the specification doesn't describe:
+
+* The ``/C=US/CN=DDS Shapes Demo`` form, where each attribute starts with ``/``.
 * A ``,`` (or ``/`` in the ``/C=US`` form) or ``+`` only separates attributes when an attribute name and ``=`` follow it.
   Otherwise it's part of the value, so ``O=R+D Labs`` is a single attribute.
-* RFC 4514 escapes like ``\,`` and ``\2C``, and values in double quotes, are accepted.
+* RFC 4514 escapes like ``\,`` and ``\2C``, and values in double quotes.
   A ``\`` followed by two hexadecimal digits is a byte, so a value containing a literal ``\`` must write it as ``\\``.
-* Attribute names can be numeric OIDs like ``2.5.4.3``.
+  A ``\`` followed by any other letter or digit is invalid.
+* Attribute names with ``-`` or ``_``, and numeric OIDs up to 78 characters long.
 
-An attribute with an empty value, a multi-valued RDN that repeats an attribute, or a subject name that can't be parsed, never matches.
-Grants whose subject names are the same RDNs in reverse order have the same subject, so only the first one is used.
+A subject name never matches if it can't be parsed, or if it has an attribute with an empty value, a value that starts with an unescaped ``#`` (an RFC 4514 hex-encoded value), or a multi-valued RDN that repeats an attribute.
+If two grants have the same subject name, only the first one is used.
+If two grants have subject names that are the same RDNs in reverse order, the permissions document is rejected, since they could be for two different certificates.
 
 .. versionchanged:: 3.26.0
 
@@ -775,7 +784,7 @@ Grants whose subject names are the same RDNs in reverse order have the same subj
 
 .. versionchanged:: 3.35.0
 
-  Subject names also match when their RDNs are in the reverse order.
+  Subject names also match when their RDNs are in the reverse order, and a remote participant's certificate subject is read from the certificate rather than from OpenSSL's printed form of it.
 
 .. _dds_security--validity:
 

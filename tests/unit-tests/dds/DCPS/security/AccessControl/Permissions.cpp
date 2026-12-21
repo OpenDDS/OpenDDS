@@ -98,4 +98,51 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load)
   EXPECT_EQ(action.validity, Permissions::Validity_t(1444870800, 1760490000));
 }
 
+namespace {
+
+std::string two_grants(const char* subject1, const char* subject2)
+{
+  std::string doc =
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+    "<dds><permissions>";
+  const char* const subjects[] = {subject1, subject2};
+  for (int i = 0; i < 2; ++i) {
+    doc += std::string("<grant name=\"G") + char('1' + i) + "\">"
+      "<subject_name>" + subjects[i] + "</subject_name>"
+      "<validity><not_before>2015-09-15T01:00:00</not_before><not_after>2035-09-15T01:00:00</not_after></validity>"
+      "<default>DENY</default>"
+      "</grant>";
+  }
+  return doc + "</permissions></dds>";
+}
+
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_DuplicateSubjects)
+{
+  {
+    // The same name twice: the second grant is ignored
+    Permissions p;
+    OpenDDS::Security::SSL::SignedDocument sd;
+    sd.content(two_grants("CN=Alice,O=Acme,C=US", "CN=Alice, O=Acme, C=US"));
+    EXPECT_EQ(p.load(sd), 0);
+    EXPECT_EQ(p.grants_.size(), 1U);
+  }
+  {
+    // A name and its reverse could be two certificates
+    Permissions p;
+    OpenDDS::Security::SSL::SignedDocument sd;
+    sd.content(two_grants("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice"));
+    EXPECT_NE(p.load(sd), 0);
+  }
+  {
+    // Other orders are different names
+    Permissions p;
+    OpenDDS::Security::SSL::SignedDocument sd;
+    sd.content(two_grants("CN=Alice,O=Acme,C=US", "O=Acme,CN=Alice,C=US"));
+    EXPECT_EQ(p.load(sd), 0);
+    EXPECT_EQ(p.grants_.size(), 2U);
+  }
+}
+
 #endif

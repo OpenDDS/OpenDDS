@@ -205,7 +205,16 @@ int Permissions::load(const SSL::SignedDocument& doc)
         ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: {access_warn} Permissions::load: ")
           ACE_TEXT("Unable to parse subject name, ignoring grant.\n")));
       }
-    } else if (find_grant(grant->subject)) {
+    } else if (const Grant_rch dup = find_grant(grant->subject)) {
+      // A subject name and its reverse could be two certificates, so don't pick one.
+      if (!dup->subject.same_order(grant->subject)) {
+        if (security_debug.access_error) {
+          ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: {access_error} Permissions::load: ")
+            ACE_TEXT("grants %C and %C have the same subject name in reverse order\n"),
+            dup->name.c_str(), grant->name.c_str()));
+        }
+        return -1;
+      }
       if (security_debug.access_warn) {
         ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: {access_warn} Permissions::load: ")
           ACE_TEXT("Ignoring grant with duplicate subject name.\n")));
