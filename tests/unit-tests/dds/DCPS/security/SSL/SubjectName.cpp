@@ -208,13 +208,14 @@ TEST_F(dds_DCPS_security_SSL_SubjectName, LDAP_DCE_CMP)
   SubjectName sn_ldap_cmp_backwards("C=US,ST=MO,L=Ladue,O=Daytime Productions,OU=Messy Art Gallery,CN=Everything Goes,emailAddress=joe@shmoe.com");
   SubjectName sn_dce_cmp_backwards("/emailAddress=joe@shmoe.com/CN=Everything Goes/OU=Messy Art Gallery/O=Daytime Productions/L=Ladue/ST=MO/C=US");
 
-  // DDS Security 1.2 10.4.1.5.3.1.1: the order of the attributes doesn't affect matching
+  // The RDNs must be in the same or reversed order
   ASSERT_EQ(sn_ldap_cmp_, sn_dce_cmp_backwards);
   ASSERT_EQ(sn_ldap_cmp_, sn_ldap_cmp_backwards);
   ASSERT_EQ(sn_ldap_cmp_, sn_dce_cmp_);
   ASSERT_EQ(sn_dce_cmp_, sn_ldap_cmp_backwards);
   ASSERT_EQ(sn_dce_cmp_, sn_dce_cmp_backwards);
   ASSERT_NE(sn_ldap_cmp_, sn_ldap_nom_);
+  ASSERT_NE(sn_ldap_cmp_, SubjectName("CN=Everything Goes,emailAddress=joe@shmoe.com,OU=Messy Art Gallery,O=Daytime Productions,L=Ladue,ST=MO,C=US"));
 }
 
 TEST(dds_DCPS_security_SSL_SubjectName_Match, SpecExample)
@@ -222,6 +223,9 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, SpecExample)
   EXPECT_EQ(SubjectName("emailAddress=cto@acme.com, CN=AGV/agv1, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US"),
             SubjectName("C=US,ST=CA,L=Sunnyvale,O=ACME Inc.,OU=CTO Office,CN=AGV/agv1,emailAddress=cto@acme.com"));
   EXPECT_EQ(SubjectName("/C=US/ST=CA/L=Sunnyvale/O=ACME Inc./OU=CTO Office/CN=AGV/agv1/emailAddress=cto@acme.com"),
+            SubjectName("emailAddress=cto@acme.com,CN=AGV/agv1,OU=CTO Office,O=ACME Inc.,L=Sunnyvale,ST=CA,C=US"));
+  // Other orders are different names
+  EXPECT_NE(SubjectName("emailAddress=cto@acme.com, CN=AGV/agv1, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US"),
             SubjectName("CN=AGV/agv1,emailAddress=cto@acme.com,OU=CTO Office,O=ACME Inc.,L=Sunnyvale,ST=CA,C=US"));
   EXPECT_NE(SubjectName("CN=AGV/agv1,C=US"), SubjectName("CN=AGV/agv2,C=US"));
   EXPECT_NE(SubjectName("CN=AGV,C=US"), SubjectName("CN=agv,C=US"));
@@ -232,6 +236,7 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, SpecExample)
 TEST(dds_DCPS_security_SSL_SubjectName_Match, RepeatedAttributes)
 {
   EXPECT_EQ(SubjectName("OU=a,OU=b,CN=x"), SubjectName("CN=x,OU=b,OU=a"));
+  EXPECT_NE(SubjectName("OU=a,OU=b,CN=x"), SubjectName("OU=b,OU=a,CN=x"));
   EXPECT_NE(SubjectName("OU=a,OU=b,CN=x"), SubjectName("CN=x,OU=a"));
 }
 
@@ -242,7 +247,9 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, SeparatorsInValues)
   EXPECT_EQ(SubjectName("O=Acme, Inc.,CN=Bob"), SubjectName("CN=Bob,O=Acme\\, Inc."));
   EXPECT_EQ(SubjectName("/C=US/CN=AGV/agv1"), SubjectName("CN=AGV/agv1,C=US"));
   EXPECT_EQ(SubjectName("CN=a=b,C=US"), SubjectName("C=US,CN=a\\=b"));
-  EXPECT_EQ(SubjectName("CN=A+UID=1"), SubjectName("UID=1,CN=A"));
+  EXPECT_EQ(SubjectName("CN=A+UID=1,C=US"), SubjectName("C=US,UID=1+CN=A"));
+  // A multi-valued RDN is different from separate RDNs
+  EXPECT_NE(SubjectName("CN=A+UID=1"), SubjectName("UID=1,CN=A"));
 
   // Numeric OIDs are attribute names, so they end the previous value
   EXPECT_EQ(SubjectName("CN = admin, 2.3.4.5 = x"), SubjectName("2.3.4.5=x,CN=admin"));
@@ -263,7 +270,7 @@ TEST(dds_DCPS_security_SSL_SubjectName_Match, OpenSslOneLine)
   EXPECT_EQ(SubjectName("C = US, O = \"R+D Labs\", CN = Carol"), SubjectName("CN=Carol,O=R+D Labs,C=US"));
   EXPECT_EQ(SubjectName("C = US, O = \"Acme, Inc.\", CN = Bob"), SubjectName("CN=Bob,O=Acme\\, Inc.,C=US"));
   EXPECT_EQ(SubjectName("CN = Jos\\C3\\A9"), SubjectName("CN=Jos\xC3\xA9"));
-  EXPECT_EQ(SubjectName("CN = Carol + UID = 7, C = US"), SubjectName("C=US,UID=7,CN=Carol"));
+  EXPECT_EQ(SubjectName("CN = Carol + UID = 7, C = US"), SubjectName("C=US,UID=7+CN=Carol"));
 }
 
 TEST(dds_DCPS_security_SSL_SubjectName_Match, Invalid)

@@ -38,19 +38,11 @@ namespace SSL {
     return attr_vec_.empty() ? 1 : 0;
   }
 
-  SubjectName::Attributes SubjectName::sorted_attributes() const
-  {
-    Attributes attributes;
-    for (const_iterator rdn = begin(); rdn != end(); ++rdn) {
-      attributes.insert(attributes.end(), rdn->begin(), rdn->end());
-    }
-    std::sort(attributes.begin(), attributes.end());
-    return attributes;
-  }
-
   bool SubjectName::operator==(const SubjectName& rhs) const
   {
-    return sorted_attributes() == rhs.sorted_attributes();
+    return attr_vec_ == rhs.attr_vec_
+      || (attr_vec_.size() == rhs.attr_vec_.size()
+          && std::equal(attr_vec_.begin(), attr_vec_.end(), rhs.attr_vec_.rbegin()));
   }
 
   bool SubjectName::operator!=(const SubjectName& rhs) const

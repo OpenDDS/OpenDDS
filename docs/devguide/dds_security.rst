@@ -741,11 +741,20 @@ This will look something like:
 
   <subject_name>emailAddress=cto@acme.com, CN=DDS Shapes Demo, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US</subject_name>
 
-Subject names are compared as described in the DDS Security 1.2 specification (10.4.1.5.3.1):
+Subject names are compared as described in the DDS Security 1.2 specification (10.4.1.5.3.1), except for attribute order:
 two subject names match if they have the same attribute names and, for each attribute, identical values.
 Attribute names and values are case-sensitive.
-The order of the attributes doesn't matter, so ``CN=DDS Shapes Demo, C=US`` and ``C=US, CN=DDS Shapes Demo`` match.
 Whitespace, including line breaks, at the start and end of each attribute and around the ``=`` is ignored.
+
+The specification says the order of the attributes doesn't affect matching.
+In X.509, though, a subject name is an ordered sequence of relative distinguished names (RDNs), each a set of one or more attributes, and a different order names a different entity.
+So OpenDDS requires the same RDNs in the same order or in exactly the reverse order:
+
+* ``CN=DDS Shapes Demo, O=ACME Inc., C=US`` matches ``C=US, O=ACME Inc., CN=DDS Shapes Demo``.
+  This allows both the RFC 4514 order, most specific first as in the example above, and the order in the certificate, which OpenSSL shows most general first.
+* It doesn't match ``O=ACME Inc., CN=DDS Shapes Demo, C=US``.
+* A multi-valued RDN, written with ``+`` as in ``CN=Alice+UID=1234``, is a single RDN.
+  Its attributes can be in any order, but it doesn't match separate RDNs like ``CN=Alice, UID=1234``.
 
 The specification restricts attribute values to letters, digits, whitespace, and ``. / ; : + @ & |``.
 OpenDDS also accepts other characters, so that common names like ``ST=Some-State`` or ``CN=Example (Test CA)`` work:
@@ -758,7 +767,7 @@ OpenDDS also accepts other characters, so that common names like ``ST=Some-State
 * Attribute names can be numeric OIDs like ``2.5.4.3``.
 
 An attribute with an empty value, a multi-valued RDN that repeats an attribute, or a subject name that can't be parsed, never matches.
-Grants whose subject names only differ in attribute order have the same subject, so only the first one is used.
+Grants whose subject names are the same RDNs in reverse order have the same subject, so only the first one is used.
 
 .. versionchanged:: 3.26.0
 
@@ -766,7 +775,7 @@ Grants whose subject names only differ in attribute order have the same subject,
 
 .. versionchanged:: 3.35.0
 
-  The order of attributes in subject names no longer matters, as specified by DDS Security 1.2.
+  Subject names also match when their RDNs are in the reverse order.
 
 .. _dds_security--validity:
 

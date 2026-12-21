@@ -238,7 +238,7 @@ AuthenticationBuiltInImpl::~AuthenticationBuiltInImpl()
 static const size_t MAX_PARSED_CA_SUBJECT_NAME = 4096;
 
 // Implementations format dds.ca.sn differently, so accept any common rendering of the CA's name,
-// then compare parsed names, which ignores attribute order. An empty name doesn't match.
+// then compare parsed names, which also match in reverse order. An empty name doesn't match.
 // Other unparsable names are left to the handshake.
 static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* remote)
 {

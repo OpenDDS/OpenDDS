@@ -75,7 +75,8 @@ public:
     */
   int parse(const std::string&, bool permissive = false);
 
-  /// Subject names are equal if they have the same attributes and values, in any order.
+  /// Subject names are equal if they have the same RDNs in the same or reversed order.
+  /// The attributes within an RDN can be in any order.
   bool operator==(const SubjectName&) const;
   bool operator!=(const SubjectName&) const;
 
@@ -87,9 +88,6 @@ public:
   const_iterator find(const std::string& key) const;
 
 private:
-  typedef std::vector<std::pair<std::string, std::string> > Attributes;
-  Attributes sorted_attributes() const;
-
   AttrVec attr_vec_;
 };
 
