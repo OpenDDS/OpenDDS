@@ -68,9 +68,16 @@ ShmemDataLink_rch ShmemTransport::get_or_make_datalink(
   const char* caller, const RemoteTransport& remote)
 {
   std::string host, pool;
-  const bool have_key = blob_to_key(remote.blob_, host, pool);
+  if (!blob_to_key(remote.blob_, host, pool)) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: ShmemTransport::get_or_make_datalink: "
+                 "%C locator blob has no host name terminator.\n", caller));
+    }
+    return ShmemDataLink_rch();
+  }
+
   ShmemInst_rch cfg = config();
-  if (!have_key || !cfg || host != cfg->hostname()) {
+  if (!cfg || host != cfg->hostname()) {
     if (log_level >= LogLevel::Error) {
       ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: ShmemTransport::get_or_make_datalink: "
                  "%C link %C:%C not found, hostname %C.\n",

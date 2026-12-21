@@ -67,7 +67,7 @@ private:
   ShmemDataLink_rch get_or_make_datalink(const char* caller, const RemoteTransport& remote);
 
   /// Split a locator blob into its host name and pool name.  Returns false if
-  /// the blob isn't in the form written by ShmemInst::populate_locator.
+  /// the blob has no host name terminator.
   bool blob_to_key(const TransportBLOB& blob, std::string& host, std::string& pool);
 
   void read_from_links(); // callback from ReadTask
