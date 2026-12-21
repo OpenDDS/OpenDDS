@@ -5,7 +5,7 @@
 
   - A new option ``-Deny`` specifies a single denied partition.
     Multiple ``-Deny`` options can be used within a single invocation of ``RtpsRelayControl``.
-  - A new option ``-DenyReadersCount`` specifies the number of readers to wait for before sending
+  - A new option ``-DeniedPartitionsReadersCount`` specifies the number of readers to wait for before sending
     the denied partitions.
 
 .. news-end-section

@@ -176,7 +176,7 @@ int run(int argc, ACE_TCHAR* argv[])
       }
     } else if ((arg = args.get_the_parameter("-Deny"))) {
       denied_partitions.insert(arg);
-    } else if ((arg = args.get_the_parameter("-DenyReadersCount"))) {
+    } else if ((arg = args.get_the_parameter("-DeniedPartitionsReadersCount"))) {
       denied_partitions_readers_count = std::atoi(arg);
     } else if (args.cur_arg_strncasecmp("-ShowAll") == 0) {
       show_all = true;
