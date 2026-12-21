@@ -1,5 +1,5 @@
 project: dcps_test, googletest, opendds_cxx11 {
-  dcps_ts_flags += -I..
+  dcps_ts_flags += -I.. -Gequality
   idlflags += -I..
 
   TypeSupport_Files {

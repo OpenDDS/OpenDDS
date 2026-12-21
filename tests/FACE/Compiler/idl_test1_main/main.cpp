@@ -93,6 +93,47 @@ void test_seq_cmp(bool& failed)
   }
 }
 
+void test_union_cmp(bool& failed)
+{
+  Xyz::TestUnion3 tu1, tu2;
+  tu1._default();
+  tu2._default();
+  if (!(tu1 == tu1) || tu1 != tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 implicit default inequality failed\n"));
+  }
+  tu2.o(1);
+  if (tu1 == tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 equality failed\n"));
+  }
+  tu1.o(2);
+  if (tu1 == tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 member value equality failed\n"));
+  }
+  tu1.o(1);
+  if (tu1 != tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 member value inequality failed\n"));
+  }
+
+  B85 b1, b2;
+  b1._default();
+  b1._d(5);
+  b2._default();
+  b2._d(5);
+  if (!(b1 == b1) || b1 != b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 implicit default inequality failed\n"));
+  }
+  b2._d(6);
+  if (b1 == b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 equality failed\n"));
+  }
+}
+
 // this test tests the opendds_idl generated code for type XyZ::Foo from idl_test1_lib.
 int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
 {
@@ -505,6 +546,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
   }
 
   test_seq_cmp(failed);
+  test_union_cmp(failed);
 
   if (failed)
     ACE_ERROR((LM_ERROR, "%s FAILED!\n", argv[0]));
