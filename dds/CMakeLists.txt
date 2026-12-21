@@ -114,6 +114,7 @@ add_library(OpenDDS_Dcps
   DCPS/ValueReader.cpp
   DCPS/ValueWriter.cpp
   DCPS/WaitSet.cpp
+  DCPS/WildcardPattern.cpp
   DCPS/WriteDataContainer.cpp
   DCPS/WriterDataSampleList.cpp
   DCPS/WriterInfo.cpp
@@ -401,6 +402,7 @@ target_sources(OpenDDS_Dcps
     DCPS/ValueReader.h
     DCPS/ValueWriter.h
     DCPS/WaitSet.h
+    DCPS/WildcardPattern.h
     DCPS/WriteDataContainer.h
     DCPS/WriterDataSampleList.h
     DCPS/WriterDataSampleList.inl
