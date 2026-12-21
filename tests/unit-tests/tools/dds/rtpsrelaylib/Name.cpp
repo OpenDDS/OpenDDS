@@ -4,115 +4,106 @@
 
 #include <gtest/gtest.h>
 
+#include <sstream>
+
 using namespace RtpsRelay;
 
-TEST(tools_dds_rtpsrelaylib_Name, Atom_ctor_character)
-{
-  Atom atom('z');
-  EXPECT_EQ(atom.kind(), Atom::CHARACTER);
-  EXPECT_EQ(atom.character(), 'z');
-  EXPECT_FALSE(atom.is_pattern());
-}
-
-TEST(tools_dds_rtpsrelaylib_Name, Atom_ctor_character_class)
-{
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
+namespace {
+  Atom make_class(const char* characters, bool negated = false)
+  {
+    Atom atom(Atom::CHARACTER_CLASS);
+    for (const char* p = characters; *p; ++p) {
+      atom.add_to_class(static_cast<unsigned char>(*p));
+    }
+    if (negated) {
+      atom.negate_class();
+    }
+    return atom;
   }
 
-  Atom atom(false, abc);
-  EXPECT_EQ(atom.kind(), Atom::CHARACTER_CLASS);
-  EXPECT_EQ(atom.characters(), abc);
-  EXPECT_TRUE(atom.is_pattern());
-}
-
-TEST(tools_dds_rtpsrelaylib_Name, Atom_ctor_negated_character_class)
-{
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
+  std::string stringify(const Atom& atom)
+  {
+    std::stringstream ss;
+    ss << atom;
+    return ss.str();
   }
 
-  Atom atom(true, abc);
-  EXPECT_EQ(atom.kind(), Atom::NEGATED_CHARACTER_CLASS);
-  EXPECT_EQ(atom.characters(), abc);
-  EXPECT_TRUE(atom.is_pattern());
+  std::string stringify(const Name& name)
+  {
+    std::stringstream ss;
+    ss << name;
+    return ss.str();
+  }
+
+  void test_parse(const std::string& s, const Name& expected, bool pattern)
+  {
+    const Name actual(s);
+    EXPECT_EQ(actual, expected) << s;
+    EXPECT_EQ(actual.is_pattern(), pattern) << s;
+    EXPECT_NE(actual.is_literal(), pattern) << s;
+  }
+
+  Name literal(const std::string& s)
+  {
+    Name name;
+    for (const char c : s) {
+      name.push_back(Atom(c));
+    }
+    return name;
+  }
 }
 
-TEST(tools_dds_rtpsrelaylib_Name, Atom_ctor_wildcard)
+TEST(tools_dds_rtpsrelaylib_Name, Atom_kinds)
 {
-  Atom atom(Atom::WILDCARD);
-  EXPECT_EQ(atom.kind(), Atom::WILDCARD);
-  EXPECT_TRUE(atom.is_pattern());
+  EXPECT_EQ(Atom('z').kind(), Atom::CHARACTER);
+  EXPECT_EQ(Atom('z').character(), 'z');
+  EXPECT_FALSE(Atom('z').is_pattern());
+  EXPECT_TRUE(make_class("abc").is_pattern());
+  EXPECT_TRUE(Atom(Atom::ANY_CHARACTER).is_pattern());
+  EXPECT_TRUE(Atom(Atom::ANY_SEQUENCE).is_pattern());
 }
 
-TEST(tools_dds_rtpsrelaylib_Name, Atom_ctor_glob)
+TEST(tools_dds_rtpsrelaylib_Name, Atom_matches)
 {
-  Atom atom(Atom::GLOB);
-  EXPECT_EQ(atom.kind(), Atom::GLOB);
-  EXPECT_TRUE(atom.is_pattern());
+  EXPECT_TRUE(Atom('a').matches('a'));
+  EXPECT_FALSE(Atom('a').matches('b'));
+  EXPECT_TRUE(make_class("abc").matches('b'));
+  EXPECT_FALSE(make_class("abc").matches('d'));
+  EXPECT_FALSE(make_class("abc", true).matches('b'));
+  EXPECT_TRUE(make_class("abc", true).matches('\xff'));
+  EXPECT_TRUE(Atom(Atom::ANY_CHARACTER).matches('x'));
 }
 
 TEST(tools_dds_rtpsrelaylib_Name, Atom_equal)
 {
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
-  }
+  EXPECT_EQ(Atom('z'), Atom('z'));
+  EXPECT_EQ(make_class("abc"), make_class("cba"));
+  EXPECT_EQ(make_class("abc", true), make_class("abc", true));
+  EXPECT_EQ(Atom(Atom::ANY_CHARACTER), Atom(Atom::ANY_CHARACTER));
+  EXPECT_EQ(Atom(Atom::ANY_SEQUENCE), Atom(Atom::ANY_SEQUENCE));
 
-  Atom character('z');
-  Atom character_class(false, abc);
-  Atom negated_character_class(true, abc);
-  Atom wildcard(Atom::WILDCARD);
-  Atom glob(Atom::GLOB);
-
-  EXPECT_EQ(character, character);
-  EXPECT_EQ(character_class, character_class);
-  EXPECT_EQ(negated_character_class, negated_character_class);
-  EXPECT_EQ(wildcard, wildcard);
-  EXPECT_EQ(glob, glob);
+  EXPECT_NE(Atom('z'), make_class("z"));
+  EXPECT_NE(make_class("abc"), make_class("abc", true));
+  EXPECT_NE(make_class("abc"), make_class("ab"));
+  EXPECT_NE(Atom(Atom::ANY_CHARACTER), Atom(Atom::ANY_SEQUENCE));
+  EXPECT_NE(Atom(Atom::ANY_SEQUENCE), Atom('z'));
 }
 
-TEST(tools_dds_rtpsrelaylib_Name, Atom_not_equal)
+TEST(tools_dds_rtpsrelaylib_Name, AtomHash)
 {
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
-  }
-
-  Atom character('z');
-  Atom character_class(false, abc);
-  Atom negated_character_class(true, abc);
-  Atom wildcard(Atom::WILDCARD);
-  Atom glob(Atom::GLOB);
-
-  EXPECT_NE(character, character_class);
-  EXPECT_NE(character_class, negated_character_class);
-  EXPECT_NE(negated_character_class, wildcard);
-  EXPECT_NE(wildcard, glob);
-  EXPECT_NE(glob, character);
-}
-
-std::string stringify(const Atom& atom)
-{
-  std::stringstream ss;
-  ss << atom;
-  return ss.str();
+  EXPECT_EQ(AtomHash()(make_class("abc")), AtomHash()(make_class("cba")));
+  EXPECT_NE(AtomHash()(make_class("abc")), AtomHash()(make_class("abc", true)));
+  EXPECT_NE(AtomHash()(Atom('a')), AtomHash()(Atom('b')));
 }
 
 TEST(tools_dds_rtpsrelaylib_Name, Atom_stringify)
 {
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
-  }
-
   EXPECT_EQ(stringify(Atom('a')), "a");
-  EXPECT_EQ(stringify(Atom(false, abc)), "[abc]");
-  EXPECT_EQ(stringify(Atom(true, abc)), "[!abc]");
-  EXPECT_EQ(stringify(Atom(Atom::WILDCARD)), "?");
-  EXPECT_EQ(stringify(Atom(Atom::GLOB)), "*");
+  EXPECT_EQ(stringify(make_class("abc")), "[abc]");
+  EXPECT_EQ(stringify(make_class("abc", true)), "[!abc]");
+  EXPECT_EQ(stringify(make_class("]-^")), "[\\-\\]\\^]");
+  EXPECT_EQ(stringify(Atom(Atom::ANY_CHARACTER)), "?");
+  EXPECT_EQ(stringify(Atom(Atom::ANY_SEQUENCE)), "*");
   EXPECT_EQ(stringify(Atom('[')), "\\[");
   EXPECT_EQ(stringify(Atom(']')), "\\]");
   EXPECT_EQ(stringify(Atom('!')), "\\!");
@@ -121,153 +112,89 @@ TEST(tools_dds_rtpsrelaylib_Name, Atom_stringify)
   EXPECT_EQ(stringify(Atom('*')), "\\*");
 }
 
-TEST(tools_dds_rtpsrelaylib_Name, AtomHash)
+TEST(tools_dds_rtpsrelaylib_Name, parse)
 {
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
-  }
+  test_parse("", Name(), false);
+  test_parse("abc", literal("abc"), false);
+  test_parse("]", literal("]"), false);
 
-  Atom character_class(false, abc);
-  size_t h = AtomHash()(character_class);
-  EXPECT_EQ(h, 6291457u);
-}
+  // A name that isn't a pattern is used as is, like DCPS::PartitionName does
+  test_parse("\\?", literal("\\?"), false);
+  test_parse("\\\\", literal("\\\\"), false);
+  test_parse("a\\", literal("a\\"), false);
 
-void test_valid(const std::string& s, const Name& expected, bool pattern)
-{
-  Name actual(s);
-  EXPECT_TRUE(actual.is_valid());
-  EXPECT_EQ(actual, expected);
-  if (pattern) {
-    EXPECT_FALSE(actual.is_literal());
-    EXPECT_TRUE(actual.is_pattern());
-  } else {
-    EXPECT_TRUE(actual.is_literal());
-    EXPECT_FALSE(actual.is_pattern());
-  }
-}
-
-TEST(tools_dds_rtpsrelaylib_Name, valid)
-{
-  std::set<char> digits;
-  for (char c = '0'; c <= '9'; ++c) {
-    digits.insert(c);
-  }
-
-  std::set<char> abc;
-  for (char c = 'a'; c <= 'c'; ++c) {
-    abc.insert(c);
-  }
+  // Without a closing ']', '[' is a plain character
+  test_parse("[", literal("["), false);
+  test_parse("[!", literal("[!"), false);
+  test_parse("[]", literal("[]"), false);
+  test_parse("[a-", literal("[a-"), false);
 
   {
     Name expected;
-    test_valid("", expected, false);
+    expected.push_back(Atom(Atom::ANY_CHARACTER));
+    test_parse("?", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom('a'));
-    test_valid("a", expected, false);
+    expected.push_back(Atom(Atom::ANY_SEQUENCE));
+    test_parse("**", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom(Atom::WILDCARD));
-    test_valid("?", expected, true);
-  }
-
-  {
-    Name expected;
-    expected.push_back(Atom('?'));
-    test_valid("\\?", expected, false);
-  }
-
-  {
-    Name expected;
-    expected.push_back(Atom(Atom::GLOB));
-    test_valid("*", expected, true);
-  }
-
-  {
-    Name expected;
+    expected.push_back(Atom(Atom::ANY_SEQUENCE));
     expected.push_back(Atom('*'));
-    test_valid("\\*", expected, false);
+    test_parse("*\\*", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom('\\'));
-    test_valid("\\\\", expected, false);
-  }
-
-  {
-    Name expected;
-    expected.push_back(Atom(']'));
-    test_valid("]", expected, false);
-  }
-
-  {
-    Name expected;
-    expected.push_back(Atom('a'));
-    expected.push_back(Atom('b'));
-    expected.push_back(Atom('c'));
-    test_valid("abc", expected, false);
-  }
-
-  {
-    Name expected;
-    expected.push_back(Atom(Atom::GLOB));
+    expected.push_back(Atom(Atom::ANY_SEQUENCE));
     expected.push_back(Atom('.'));
-    expected.push_back(Atom(Atom::WILDCARD));
-    test_valid("*.?", expected, true);
+    expected.push_back(Atom(Atom::ANY_CHARACTER));
+    test_parse("*.?", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom(false, abc));
-    test_valid("[abc]", expected, true);
+    expected.push_back(make_class("abc"));
+    test_parse("[abc]", expected, true);
+    test_parse("[a-c]", expected, true);
+    test_parse("[ca-b]", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom(false, digits));
-    test_valid("[0-9]", expected, true);
+    expected.push_back(make_class("0123456789"));
+    test_parse("[[:digit:]]", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom(false, digits));
-    test_valid("[091-8]", expected, true);
+    expected.push_back(make_class("0123456789", true));
+    test_parse("[!0-9]", expected, true);
+    test_parse("[^0-9]", expected, true);
   }
-
   {
     Name expected;
-    expected.push_back(Atom(true, digits));
-    test_valid("[!0-9]", expected, true);
+    expected.push_back(make_class("a-"));
+    test_parse("[a-]", expected, true);
   }
-
   {
+    // A reversed range is empty
     Name expected;
-    expected.push_back(Atom(Atom::GLOB));
-    test_valid("**", expected, true);
+    expected.push_back(make_class(""));
+    test_parse("[b-a]", expected, true);
   }
 }
 
-void test_invalid(const std::string& s)
+TEST(tools_dds_rtpsrelaylib_Name, range_to_last_character)
 {
-  Name actual(s);
-  EXPECT_FALSE(actual.is_valid());
-}
+  // These used to loop forever
+  Name name(std::string("[a-\x7f]"));
+  ASSERT_NE(name.begin(), name.end());
+  EXPECT_TRUE(name.begin()->matches('\x7f'));
+  EXPECT_FALSE(name.begin()->matches('-'));
 
-TEST(tools_dds_rtpsrelaylib_Name, invalid)
-{
-  test_invalid("\\");
-  test_invalid("[");
-  test_invalid("[!");
-  test_invalid("[]");
-  test_invalid("[a-");
-  test_invalid("[a-]");
-  test_invalid("[b-a]");
+  Name high(std::string("[\x80-\xff]"));
+  ASSERT_NE(high.begin(), high.end());
+  EXPECT_TRUE(high.begin()->matches('\xff'));
+  EXPECT_FALSE(high.begin()->matches('a'));
 }
 
 TEST(tools_dds_rtpsrelaylib_Name, begin_end)
@@ -288,22 +215,15 @@ TEST(tools_dds_rtpsrelaylib_Name, equal_not_equal)
 {
   Name a("a");
   Name glob("*");
-  Name invalid("[]");
+  Name bracket("[]");
 
   EXPECT_EQ(a, a);
   EXPECT_EQ(glob, glob);
-  EXPECT_EQ(invalid, invalid);
+  EXPECT_EQ(bracket, bracket);
 
   EXPECT_NE(a, glob);
-  EXPECT_NE(glob, invalid);
-  EXPECT_NE(invalid, a);
-}
-
-std::string stringify(const Name& name)
-{
-  std::stringstream ss;
-  ss << name;
-  return ss.str();
+  EXPECT_NE(glob, bracket);
+  EXPECT_NE(bracket, a);
 }
 
 TEST(tools_dds_rtpsrelaylib_Name, Name_stringify)

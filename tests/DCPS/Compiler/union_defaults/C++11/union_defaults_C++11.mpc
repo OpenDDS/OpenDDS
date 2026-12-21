@@ -1,8 +1,10 @@
 project: dcps_test, googletest, opendds_cxx11 {
-  dcps_ts_flags += -I..
+  dcps_ts_flags += -I.. -Gequality
   idlflags += -I..
 
   TypeSupport_Files {
+    ../all_but_one_u8.idl
     ../union_defaults.idl
+    eight_bit_unions.idl
   }
 }

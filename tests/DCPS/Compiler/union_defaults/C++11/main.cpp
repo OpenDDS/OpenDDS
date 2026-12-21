@@ -1,3 +1,5 @@
+#include "all_but_one_u8TypeSupportImpl.h"
+#include "eight_bit_unionsTypeSupportImpl.h"
 #include "union_defaultsTypeSupportImpl.h"
 
 #include <dds/DCPS/JsonValueReader.h>
@@ -83,6 +85,39 @@ TEST(UnionDefault, implicit_default_from_other_member)
   EXPECT_TRUE(n._d() == 0);
 }
 
+TEST(UnionDefault, implicit_default_equality)
+{
+  Unions::N a;
+  a._default();
+  a._d(5);
+  EXPECT_TRUE(a == a);
+  Unions::N b;
+  b._default();
+  b._d(5);
+  EXPECT_TRUE(a == b);
+  EXPECT_FALSE(a != b);
+  b._d(6);
+  EXPECT_FALSE(a == b);
+  b.val("abc");
+  EXPECT_FALSE(a == b);
+  a.val("abd");
+  EXPECT_FALSE(a == b);
+  a.val("abc");
+  EXPECT_TRUE(a == b);
+}
+
+TEST(UnionDefault, boolean_implicit_default_equality)
+{
+  Unions::BN a;
+  a._default();
+  EXPECT_TRUE(a == a);
+  Unions::BN b;
+  b._default();
+  EXPECT_TRUE(a == b);
+  b.val("abc");
+  EXPECT_FALSE(a == b);
+}
+
 template <typename Union, typename Disc>
 void check_implicit_default_read(Disc disc)
 {
@@ -123,6 +158,60 @@ TEST(UnionDefault, deserialize_mutable_implicit_default_into_other_member)
 TEST(UnionDefault, deserialize_mutable_boolean_implicit_default_into_other_member)
 {
   check_implicit_default_read<Unions::MBN>(false);
+}
+
+TEST(UnionDefault, u8_implicit_default_for_only_value_without_label)
+{
+  Unions::U8AllButOne u;
+  u._default();
+  EXPECT_EQ(100, u._d());
+  check_implicit_default_read<Unions::U8AllButOne>(100);
+}
+
+TEST(UnionDefault, char_implicit_default_for_only_value_without_label)
+{
+  Unions::CharAllButOne u;
+  u._default();
+  EXPECT_EQ('\x80', u._d());
+  check_implicit_default_read<Unions::CharAllButOne>('\x80');
+}
+
+TEST(UnionDefault, i8_implicit_default_for_only_value_without_label)
+{
+  Unions::I8AllButNeg1 u;
+  u._default();
+  EXPECT_EQ(-1, u._d());
+  check_implicit_default_read<Unions::I8AllButNeg1>(-1);
+}
+
+TEST(UnionDefault, u8_implicit_default_over_127)
+{
+  Unions::U8AllBut200 u;
+  u._default();
+  EXPECT_EQ(200, u._d());
+  check_implicit_default_read<Unions::U8AllBut200>(200);
+}
+
+TEST(UnionDefault, i8_default_branch_with_over_127_labels)
+{
+  using namespace OpenDDS::DCPS;
+  Unions::I8Default sent;
+  sent.other("abc");
+  EXPECT_EQ(72, sent._d());
+  Message_Block_Ptr data(new ACE_Message_Block(serialized_size(xcdr2, sent)));
+  {
+    Serializer serializer(data.get(), xcdr2);
+    ASSERT_TRUE(serializer << sent);
+  }
+
+  Unions::I8Default received;
+  received.val("xyz");
+  {
+    Serializer serializer(data.get(), xcdr2);
+    ASSERT_TRUE(serializer >> received);
+  }
+  EXPECT_EQ(72, received._d());
+  EXPECT_EQ("abc", received.other());
 }
 
 TEST(UnionDefault, key_only_read_into_other_member)

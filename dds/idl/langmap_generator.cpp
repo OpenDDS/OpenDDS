@@ -204,11 +204,47 @@ struct GeneratorBase {
     }
   }
 
+  static bool firstUnusedOctetLabel(AST_Union* the_union, ACE_CDR::Octet& value)
+  {
+    bool used[256] = {};
+    const Fields fields(the_union);
+    for (Fields::Iterator i = fields.begin(); i != fields.end(); ++i) {
+      AST_UnionBranch* const branch = dynamic_cast<AST_UnionBranch*>(*i);
+      for (unsigned long j = 0; branch && j < branch->label_list_length(); ++j) {
+        AST_UnionLabel* const label = branch->label(j);
+        if (label->label_kind() == AST_UnionLabel::UL_label) {
+          used[static_cast<ACE_CDR::Octet>(label->label_val()->ev()->u.cval)] = true;
+        }
+      }
+    }
+    for (unsigned v = 0; v < 256; ++v) {
+      if (!used[v]) {
+        value = static_cast<ACE_CDR::Octet>(v);
+        return true;
+      }
+    }
+    return false;
+  }
+
   static std::string generateDefaultValue(AST_Union* the_union)
   {
     std::stringstream first_label;
     AST_Union::DefaultValue dv;
-    if (the_union->default_value(dv) == -1) {
+    const AST_Expression::ExprType disc_type = the_union->udisc_type();
+    if (disc_type == AST_Expression::EV_char
+#if OPENDDS_HAS_EXPLICIT_INTS
+        || disc_type == AST_Expression::EV_int8 || disc_type == AST_Expression::EV_uint8
+#endif
+        ) {
+      // TAO's default_value() treats char and int8 unions with over 127 labels as full.
+      ACE_CDR::Octet value = 0;
+      if (!firstUnusedOctetLabel(the_union, value) && the_union->default_index() != -1) {
+        be_util::misc_error_and_abort(
+          "default label is invalid because every discriminator value has a case label",
+          the_union);
+      }
+      dv.u.char_val = static_cast<ACE_CDR::Char>(value);
+    } else if (the_union->default_value(dv) == -1) {
       ACE_ERROR((LM_ERROR,
         ACE_TEXT("(%P|%t) ERROR: generateDefaultValue::")
         ACE_TEXT(" computing default value failed\n")));
@@ -218,10 +254,10 @@ struct GeneratorBase {
     switch (the_union->udisc_type()) {
 #if OPENDDS_HAS_EXPLICIT_INTS
     case AST_Expression::EV_int8:
-      first_label << signed(dv.u.char_val);
+      first_label << static_cast<short>(static_cast<ACE_CDR::Int8>(dv.u.char_val));
       break;
     case AST_Expression::EV_uint8:
-      first_label << unsigned(dv.u.char_val);
+      first_label << static_cast<unsigned short>(static_cast<ACE_CDR::UInt8>(dv.u.char_val));
       break;
 #endif
     case AST_Expression::EV_short:
@@ -237,7 +273,7 @@ struct GeneratorBase {
       first_label << dv.u.ulong_val;
       break;
     case AST_Expression::EV_char:
-      first_label << (int)dv.u.char_val;
+      OpenDDS::DCPS::char_helper<ACE_CDR::Char>(first_label << '\'', dv.u.char_val) << '\'';
       break;
     case AST_Expression::EV_bool:
       first_label << (dv.u.bool_val == 0 ? "false" : "true");
@@ -608,7 +644,7 @@ struct GeneratorBase {
       "  if (this->_discriminator != rhs._discriminator) return false;\n";
     if (generateSwitchForUnion(u, "this->_discriminator", generateEqual, branches, discriminator, "", "", "", false, false)) {
       be_global->impl_ <<
-        "  return false;\n";
+        "  return true;\n";
     }
     be_global->impl_ <<
       "}\n\n"
@@ -1770,7 +1806,7 @@ struct Cxx11Generator : GeneratorBase {
         "  if (this->_disc != rhs._disc) return false;\n";
       if (generateSwitchForUnion(u, "this->_disc", generateEqualCxx11, branches, discriminator, "", "", "", false, false)) {
         be_global->impl_ <<
-          "  return false;\n";
+          "  return true;\n";
       }
       be_global->impl_ <<
         "}\n\n";

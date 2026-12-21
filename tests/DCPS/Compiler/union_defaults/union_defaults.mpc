@@ -1,5 +1,16 @@
 project: dcps_test, googletest {
+  IDL_Files {
+    union_defaults.idl
+  }
+
+  // TAO's typecode for a uint8 discriminator doesn't compile
+  IDL_Files {
+    idlflags += -Sa -St
+    all_but_one_u8.idl
+  }
+
   TypeSupport_Files {
+    all_but_one_u8.idl
     union_defaults.idl
   }
 }

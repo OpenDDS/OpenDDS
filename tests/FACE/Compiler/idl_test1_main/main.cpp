@@ -45,6 +45,17 @@ void test_seq_cmp(bool& failed)
     failed = true;
     ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq equality failed\n"));
   }
+  s1[0] = static_cast<char*>(0);
+  s2[0] = static_cast<char*>(0);
+  if (s1 != s2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq null inequality failed\n"));
+  }
+  s2[0] = "";
+  if (s1 == s2 || s2 == s1) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_seq_cmp: AStringSeq null equality failed\n"));
+  }
 
   Xyz::TwoDimArrayOfShorts2Seq tdas2s1;
   tdas2s1.length(1);
@@ -79,6 +90,47 @@ void test_seq_cmp(bool& failed)
   if (mdas1 == mdas2) {
     failed = true;
     ACE_ERROR((LM_ERROR, "test_seq_cmp: MultiDimArraySeq equality failed\n"));
+  }
+}
+
+void test_union_cmp(bool& failed)
+{
+  Xyz::TestUnion3 tu1, tu2;
+  tu1._default();
+  tu2._default();
+  if (!(tu1 == tu1) || tu1 != tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 implicit default inequality failed\n"));
+  }
+  tu2.o(1);
+  if (tu1 == tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 equality failed\n"));
+  }
+  tu1.o(2);
+  if (tu1 == tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 member value equality failed\n"));
+  }
+  tu1.o(1);
+  if (tu1 != tu2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: TestUnion3 member value inequality failed\n"));
+  }
+
+  B85 b1, b2;
+  b1._default();
+  b1._d(5);
+  b2._default();
+  b2._d(5);
+  if (!(b1 == b1) || b1 != b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 implicit default inequality failed\n"));
+  }
+  b2._d(6);
+  if (b1 == b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 equality failed\n"));
   }
 }
 
@@ -494,6 +546,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
   }
 
   test_seq_cmp(failed);
+  test_union_cmp(failed);
 
   if (failed)
     ACE_ERROR((LM_ERROR, "%s FAILED!\n", argv[0]));

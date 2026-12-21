@@ -66,3 +66,28 @@ TEST(dds_DCPS_DCPS_Utils, matching_partitions_unclosed_class)
   sub.name[0] = "secret";
   EXPECT_FALSE(matching_partitions(pub, sub));
 }
+
+TEST(dds_DCPS_DCPS_Utils, matching_partitions_fnmatch)
+{
+  DDS::PartitionQosPolicy pub;
+  DDS::PartitionQosPolicy sub;
+  pub.name.length(1);
+  sub.name.length(1);
+
+  pub.name[0] = "*ab";
+  sub.name[0] = "aab";
+  EXPECT_TRUE(matching_partitions(pub, sub));
+
+  // Names that aren't patterns are compared as is
+  pub.name[0] = "[s";
+  sub.name[0] = "[s";
+  EXPECT_TRUE(matching_partitions(pub, sub));
+  pub.name[0] = "a\\";
+  sub.name[0] = "a\\";
+  EXPECT_TRUE(matching_partitions(pub, sub));
+
+  // Two patterns never match
+  pub.name[0] = "a*";
+  sub.name[0] = "a*";
+  EXPECT_FALSE(matching_partitions(pub, sub));
+}
