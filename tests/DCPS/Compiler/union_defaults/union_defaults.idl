@@ -89,6 +89,57 @@ module Unions {
     case Mastiff: float mval;
     case St_Bernard: long long val;
   };
+
+  union SharedLabels switch(long) {
+    case 1:
+    case 2: string val;
+    case 3: dummy_sequence dsequence;
+    default: string fallback;
+  };
+
+  union BooleanSharedLabels switch(boolean) {
+    case TRUE:
+    case FALSE: string val;
+  };
+
+  union BooleanDefault switch(boolean) {
+    case TRUE: string val;
+    default: dummy_sequence dsequence;
+  };
+
+  union BooleanFalse switch(boolean) {
+    case FALSE: string val;
+  };
+
+  union EnumSharedLabels switch(Dog) {
+    case Mastiff:
+    case St_Bernard: string val;
+  };
+
+  union EnumDefault switch(long) {
+    case 1: string val;
+    default: Dog dval;
+  };
+
+  union LongDefault switch(long) {
+    case 1: string val;
+    default: long lval;
+  };
+
+  union BooleanMemberDefault switch(long) {
+    case 1: string val;
+    default: boolean bval;
+  };
+
+  enum Valued {
+    @value(99) NINETY_NINE,
+    @value(1) ONE
+  };
+
+  union ValuedDefault switch(long) {
+    case 1: string val;
+    default: Valued vval;
+  };
 };
 
 module DDS_Native {
