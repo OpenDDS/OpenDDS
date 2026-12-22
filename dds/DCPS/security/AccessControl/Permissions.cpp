@@ -7,6 +7,8 @@
 
 #include "XmlUtils.h"
 
+#include <dds/DCPS/debug.h>
+
 #include <dds/DCPS/security/AccessControlBuiltInImpl.h>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
@@ -205,8 +207,19 @@ int Permissions::load(const SSL::SignedDocument& doc)
         ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: {access_warn} Permissions::load: ")
           ACE_TEXT("Unable to parse subject name, ignoring grant.\n")));
       }
-    } else if (find_grant(grant->subject)) {
-      if (security_debug.access_warn) {
+    } else if (const Grant_rch dup = find_grant_unfiltered(grant->subject)) {
+      // A subject name and its reverse could be two certificates, so neither gets a grant
+      if (!dup->subject.same_order(grant->subject)) {
+        if (find_grant(grant->subject).is_nil()) {
+          continue;
+        }
+        if (DCPS::log_level >= DCPS::LogLevel::Warning || security_debug.access_warn) {
+          ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: Permissions::load: ")
+            ACE_TEXT("grants %C and %C have the same subject name in reverse order, so neither is used\n"),
+            dup->name.c_str(), grant->name.c_str()));
+        }
+        ambiguous_subjects_.push_back(grant->subject);
+      } else if (security_debug.access_warn) {
         ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: {access_warn} Permissions::load: ")
           ACE_TEXT("Ignoring grant with duplicate subject name.\n")));
       }
@@ -220,15 +233,21 @@ int Permissions::load(const SSL::SignedDocument& doc)
 
 bool Permissions::has_grant(const SSL::SubjectName& name) const
 {
-  for (Grants::const_iterator it = grants_.begin(); it != grants_.end(); ++it) {
-    if (name == (*it)->subject) {
-      return true;
-    }
-  }
-  return false;
+  return !find_grant(name).is_nil();
 }
 
 Permissions::Grant_rch Permissions::find_grant(const SSL::SubjectName& name) const
+{
+  for (std::vector<SSL::SubjectName>::const_iterator it = ambiguous_subjects_.begin();
+       it != ambiguous_subjects_.end(); ++it) {
+    if (name == *it) {
+      return Grant_rch();
+    }
+  }
+  return find_grant_unfiltered(name);
+}
+
+Permissions::Grant_rch Permissions::find_grant_unfiltered(const SSL::SubjectName& name) const
 {
   for (Grants::const_iterator it = grants_.begin(); it != grants_.end(); ++it) {
     if (name == (*it)->subject) {

@@ -20,40 +20,47 @@ namespace OpenDDS {
 namespace Security {
 namespace SSL {
 
-// A parser for subject names represented by the string format described in RFC 4514.
+/**
+ * A parser for subject names, as described in DDS Security 1.2 10.4.1.5.3.1.
+ *
+ * Accepts the comma-separated form ("CN=a, O=b") and the slash-separated form
+ * ("/O=b/CN=a"). A ',', '/' or '+' only separates attributes when the text after it,
+ * up to the next '=', is an attribute name, so values can contain these characters.
+ * RFC 4514 escapes ("\,", "\2C") and values in double quotes are also accepted.
+ */
 class OpenDDS_Security_Export Parser {
 public:
   typedef std::map<std::string, std::string> RelativeDistinguishedName;
   typedef std::vector<RelativeDistinguishedName> RDNVec;
 
-  Parser(std::string in) : in_(in), pos_(0) {}
+  Parser(std::string in) : in_(in), pos_(0), separator_(',') {}
 
   // Parse and store the result to the provided vector.
   bool parse(RDNVec& store);
   void reset(std::string in);
 
 private:
-  bool is_alpha(char c) const;
-  bool accept(char c);
-  bool distinguished_name(RDNVec&);
-  bool relative_distinguished_name(RelativeDistinguishedName&);
-  bool attribute_type_value(RelativeDistinguishedName&);
   bool attribute_type(std::string& at);
-  bool validate_attribute_type(const std::string& at) const;
-
-  bool attribute_value(std::string& av);
-  void unescape(std::string& av) const;
-  void replace_all(std::string& str, const std::string& s, const std::string& t) const;
-  bool validate_attribute_value(const std::string& av) const;
+  bool attribute_value(std::string& av, char& separator);
+  bool attribute_starts_at(std::string::size_type pos) const;
+  static bool valid_attribute_type(const std::string& at);
+  static bool unescape(const std::string& in, std::string& out);
 
   std::string in_;
 
   // Current position in the input string.
   std::string::size_type pos_;
+
+  // ',' or '/', the separator between relative distinguished names.
+  char separator_;
 };
+
+class Certificate;
 
 class OpenDDS_Security_Export SubjectName {
 private:
+  friend class Certificate;
+
   typedef std::map<std::string, std::string> AttrInRDN;
   typedef std::vector<AttrInRDN> AttrVec;
 
@@ -63,7 +70,7 @@ public:
   explicit SubjectName(const std::string&, bool permissive = false);
 
   /**
-    * @return int 0 on success; 1 on failure.
+    * @return int 0 on success; 1 on failure. permissive is ignored.
     */
   int parse(const char*, bool permissive = false);
 
@@ -72,8 +79,13 @@ public:
     */
   int parse(const std::string&, bool permissive = false);
 
+  /// Subject names are equal if they have the same RDNs in the same or reversed order.
+  /// The attributes within an RDN can be in any order.
   bool operator==(const SubjectName&) const;
   bool operator!=(const SubjectName&) const;
+
+  /// Whether the RDNs are in the same order, not just the same or reversed order.
+  bool same_order(const SubjectName& rhs) const { return attr_vec_ == rhs.attr_vec_; }
 
   typedef AttrVec::const_iterator const_iterator;
   const_iterator begin() const { return attr_vec_.begin(); }
@@ -83,25 +95,6 @@ public:
   const_iterator find(const std::string& key) const;
 
 private:
-  /**
-    * @return int 0 on success; 1 on failure.
-    */
-  int parse_permissive(const char*);
-
-  /**
-    * @return int 0 on success; 1 on failure.
-    */
-  int parse_dce(const char*);
-
-  /**
-    * @return int 0 on success; 1 on failure.
-    */
-  int parse_ldap_v3(const char*);
-
-  int simple_avp_seq_parse(const char* in, const char* s_del,
-                           const char* a_del, const char* s_trim,
-                           const char* a_trim, bool push_back);
-
   AttrVec attr_vec_;
 };
 

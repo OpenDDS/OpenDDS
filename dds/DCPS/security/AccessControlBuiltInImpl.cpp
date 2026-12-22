@@ -8,7 +8,9 @@
 #include "AuthenticationBuiltInImpl.h"
 #include "CommonUtilities.h"
 #include "TokenWriter.h"
+#include "SSL/Certificate.h"
 #include "SSL/SubjectName.h"
+#include "framework/Properties.h"
 
 #include <dds/DCPS/DCPS_Utils.h>
 #include <dds/DCPS/Service_Participant.h>
@@ -70,6 +72,26 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
   }
 }
 
+// The local identity's subject name, read from its certificate if the identity token's
+// dds.cert.sn came from it, since the printed form can lose information.
+static bool local_subject_name(const DDS::PropertySeq& props, const char* id_sn, SSL::SubjectName& sn)
+{
+  const char* uri = 0;
+  for (unsigned int i = 0; i < props.length(); ++i) {
+    if (std::strcmp(props[i].name.in(), DDS::Security::Properties::AuthIdentityCertificate) == 0) {
+      uri = props[i].value.in();
+    }
+  }
+  if (uri) {
+    const SSL::Certificate cert(uri);
+    std::string printed;
+    if (cert.subject_name_to_str(printed) == 0 && printed == id_sn) {
+      return cert.subject_name(sn) == 0;
+    }
+  }
+  return sn.parse(id_sn) == 0;
+}
+
 ::DDS::Security::PermissionsHandle AccessControlBuiltInImpl::validate_local_permissions(
   ::DDS::Security::Authentication_ptr auth_plugin,
   ::DDS::Security::IdentityHandle identity,
@@ -124,7 +146,12 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
 
   OpenDDS::Security::SSL::SubjectName sn_id;
 
-  if (!id_sn || sn_id.parse(id_sn) != 0 || !permissions->has_grant(sn_id)) {
+  if (!id_sn || !local_subject_name(participant_qos.property.value, id_sn, sn_id)) {
+    CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::validate_local_permissions: Invalid identity subject name");
+    return DDS::HANDLE_NIL;
+  }
+
+  if (!permissions->has_grant(sn_id)) {
     CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::validate_local_permissions: No permissions subject name matches identity subject name");
     return DDS::HANDLE_NIL;
   }
@@ -246,12 +273,9 @@ AccessControlBuiltInImpl::~AccessControlBuiltInImpl()
   SSL::Certificate::unique_ptr remote_cert(new SSL::Certificate);
   remote_cert->deserialize(cid);
 
-  std::string remote_identity_sn;
-  remote_cert->subject_name_to_str(remote_identity_sn);
-
   SSL::SubjectName sn_id_remote;
 
-  if (remote_identity_sn.empty() || sn_id_remote.parse(remote_identity_sn) != 0 || !remote_permissions->has_grant(sn_id_remote)) {
+  if (remote_cert->subject_name(sn_id_remote) != 0 || !remote_permissions->has_grant(sn_id_remote)) {
     CommonUtilities::set_security_error(ex, -1, 0, "AccessControlBuiltInImpl::validate_remote_permissions: "
                                         "Remote identity subject name does not match any subject name in remote permissions grants");
     return DDS::HANDLE_NIL;
