@@ -150,9 +150,10 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_
   EXPECT_FALSE(denies(deny, "s?cret\\*"));
   EXPECT_FALSE(denies(deny, "s*\\"));
   EXPECT_TRUE(denies(deny, "foo", "*"));
-  // Classes are assumed to match any character.
-  EXPECT_TRUE(denies(deny, "[x]ecret"));
-  EXPECT_TRUE(denies(deny, "[s"));
+  EXPECT_FALSE(denies(deny, "[x]ecret"));
+  // An unclosed '[' is a plain character.
+  EXPECT_FALSE(denies(deny, "[s"));
+  EXPECT_FALSE(denies(deny, "s*["));
 
   EXPECT_FALSE(denies(deny, "foo"));
   EXPECT_FALSE(denies(deny, "fo\\*"));
@@ -177,6 +178,38 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_
   EXPECT_TRUE(denies(deny_escape, "sec?"));
   EXPECT_FALSE(denies(deny_escape, "secr*"));
   EXPECT_FALSE(denies(deny_escape, "x?"));
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_match_WildcardBrackets)
+{
+  const Permissions::Action deny = partitions_action("secret");
+  EXPECT_TRUE(denies(deny, "[[:alpha:]]ecret"));
+  EXPECT_TRUE(denies(deny, "[^]]ecret"));
+  EXPECT_TRUE(denies(deny, "[[.s.]]ecret"));
+  EXPECT_TRUE(denies(deny, "[[=s=]]ecret"));
+  EXPECT_TRUE(denies(deny, "[r-t]ecret"));
+  EXPECT_TRUE(denies(deny, "*[[:alpha:]]"));
+  EXPECT_FALSE(denies(deny, "[[:digit:]]ecret"));
+  EXPECT_FALSE(denies(deny, "[^s]ecret"));
+  EXPECT_FALSE(denies(deny, "[[:foo:]]ecret"));
+  EXPECT_FALSE(denies(deny, "[[:alpha:]]ecret\\"));
+
+  const Permissions::Action deny_class = partitions_action("sec[[:alpha:]]et");
+  EXPECT_TRUE(denies(deny_class, "sec?et"));
+  EXPECT_TRUE(denies(deny_class, "sec[a-c]et"));
+  EXPECT_FALSE(denies(deny_class, "sec[0-9]et"));
+
+  EXPECT_TRUE(denies(partitions_action("sec[!a-z]et"), "sec[[:digit:]]et"));
+  EXPECT_FALSE(denies(partitions_action("sec[!a-z]et"), "sec[[:lower:]]et"));
+
+  // Characters above 127
+  EXPECT_TRUE(denies(partitions_action("\xe9"), "[\xe0-\xff]"));
+  EXPECT_FALSE(denies(partitions_action("\xe9"), "[\x80-\xdf]"));
+  EXPECT_TRUE(denies(partitions_action("[\xe0-\xff]"), "[^a]"));
+
+  // "[[:alpha:]]" matches "x", so a deny rule for "x" applies even if an allow rule for "*" also matches.
+  EXPECT_TRUE(denies(partitions_action("x"), "[[:alpha:]]"));
+  EXPECT_TRUE(allows(partitions_action("*"), "[[:alpha:]]"));
 }
 
 TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_Action_partitions_match_WildcardAllow)

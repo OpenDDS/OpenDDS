@@ -9,6 +9,7 @@
 
 #include <dds/DCPS/security/AccessControlBuiltInImpl.h>
 #include <dds/DCPS/DCPS_Utils.h>
+#include <dds/DCPS/WildcardPattern.h>
 
 #include <cstring>
 
@@ -244,44 +245,62 @@ Permissions::Grant_rch Permissions::find_grant(const SSL::SubjectName& name) con
 namespace {
   typedef std::vector<std::string>::const_iterator vsiter_t;
 
-  struct GlobToken {
-    bool literal;
-    char ch; // the literal character, or one of '*', '?', '['
+  using DCPS::WildcardAtom;
+  using DCPS::WildcardPattern;
+
+  // The characters other than '\0' that an atom can match
+  struct CharSet {
+    ACE_UINT64 bits[4];
   };
 
-  // Split a pattern into tokens as ACE::wild_match reads it, failing closed: an unclosed class becomes '*'.
-  void glob_tokens(const char* pattern, std::vector<GlobToken>& tokens)
+  CharSet char_set(const WildcardAtom& atom)
   {
-    for (const char* p = pattern; *p; ++p) {
-      GlobToken token = {true, *p};
-      if (*p == '\\' && p[1]) {
-        token.ch = *++p;
-      } else if (*p == '[') {
-        const char* end = p + 1;
-        if (*end == '!') {
-          ++end;
-        }
-        if (*end) {
-          ++end; // ']' is a member in the first position
-        }
-        end = std::strchr(end, ']');
-        token.literal = false;
-        if (!end) {
-          token.ch = '*';
-          tokens.push_back(token);
-          return;
-        }
-        p = end;
-      } else if (*p == '*' || *p == '?') {
-        token.literal = false;
-      }
-      tokens.push_back(token);
+    CharSet set = {{0, 0, 0, 0}};
+    switch (atom.kind()) {
+    case WildcardAtom::CHARACTER: {
+      const unsigned char c = static_cast<unsigned char>(atom.character());
+      set.bits[c >> 6] = ACE_UINT64(1) << (c & 63);
+      break;
     }
+    case WildcardAtom::CHARACTER_CLASS:
+      for (unsigned c = 1; c < 256; ++c) {
+        if (atom.in_class(static_cast<unsigned char>(c))) {
+          set.bits[c >> 6] |= ACE_UINT64(1) << (c & 63);
+        }
+      }
+      break;
+    default:
+      set.bits[0] = set.bits[1] = set.bits[2] = set.bits[3] = ~ACE_UINT64(0);
+      set.bits[0] &= ~ACE_UINT64(1);
+      break;
+    }
+    return set;
   }
 
-  bool is_star(const std::vector<GlobToken>& tokens, size_t i)
+  // A pattern parsed as DCPS partition matching parses it
+  struct Glob {
+    explicit Glob(const char* pattern)
+    {
+      WildcardPattern(pattern).swap_atoms(atoms);
+      sets.reserve(atoms.size());
+      for (size_t i = 0; i < atoms.size(); ++i) {
+        sets.push_back(char_set(atoms[i]));
+      }
+    }
+
+    WildcardPattern::Atoms atoms;
+    std::vector<CharSet> sets;
+  };
+
+  bool sets_overlap(const CharSet& a, const CharSet& b)
   {
-    return i < tokens.size() && !tokens[i].literal && tokens[i].ch == '*';
+    return (a.bits[0] & b.bits[0]) || (a.bits[1] & b.bits[1]) ||
+      (a.bits[2] & b.bits[2]) || (a.bits[3] & b.bits[3]);
+  }
+
+  bool is_star(const WildcardPattern::Atoms& atoms, size_t i)
+  {
+    return i < atoms.size() && atoms[i].kind() == WildcardAtom::ANY_SEQUENCE;
   }
 
   void visit_state(std::vector<bool>& seen, std::vector<size_t>& todo, size_t state)
@@ -292,13 +311,11 @@ namespace {
     }
   }
 
-  // True if some string could match both patterns. Exact for '*' and '?';
-  // a class is assumed to match any character, so this may report false overlaps.
-  bool globs_overlap(const char* a, const char* b)
+  // True if some string matches both patterns
+  bool globs_overlap(const Glob& a, const Glob& b)
   {
-    std::vector<GlobToken> x, y;
-    glob_tokens(a, x);
-    glob_tokens(b, y);
+    const WildcardPattern::Atoms& x = a.atoms;
+    const WildcardPattern::Atoms& y = b.atoms;
     const size_t width = y.size() + 1;
     std::vector<bool> seen((x.size() + 1) * width);
     std::vector<size_t> todo;
@@ -317,8 +334,7 @@ namespace {
         visit_state(seen, todo, i * width + j + 1);
       }
       // Both consume one character; '*' stays in place.
-      if (i < x.size() && j < y.size() &&
-          (!x[i].literal || !y[j].literal || x[i].ch == y[j].ch)) {
+      if (i < x.size() && j < y.size() && sets_overlap(a.sets[i], b.sets[j])) {
         visit_state(seen, todo, (x_star ? i : i + 1) * width + (y_star ? j : j + 1));
       }
     }
@@ -369,6 +385,7 @@ bool Permissions::Action::partitions_match(const DDS::StringSeq& entity_partitio
     // DCPS matching expands a wildcard name, so allow it only if one pattern covers it
     // and deny it if it could overlap any pattern.
     const bool wildcard = DCPS::is_wildcard(name);
+    const Glob name_glob(wildcard && allow_or_deny == DENY ? name : "");
     bool found = partitions.empty() && !*name;
     for (vsiter_t perm_it = partitions.begin(); !found && perm_it != partitions.end(); ++perm_it) {
       const char* const perm = perm_it->c_str();
@@ -377,7 +394,7 @@ bool Permissions::Action::partitions_match(const DDS::StringSeq& entity_partitio
       } else if (allow_or_deny == ALLOW) {
         found = glob_covers(*perm_it, name);
       } else {
-        found = AccessControlBuiltInImpl::pattern_match(name, perm) || globs_overlap(name, perm);
+        found = AccessControlBuiltInImpl::pattern_match(name, perm) || globs_overlap(name_glob, Glob(perm));
       }
     }
     if (allow_or_deny == ALLOW && !found) {
