@@ -279,7 +279,13 @@ void LinuxNetworkConfigMonitor::process_message(nlmsghdr* header)
             if (pos != network_interface_map_.end()) {
               const NetworkAddress na(addr);
               pos->second.addresses.insert(na);
-              set(NetworkInterfaceAddress(pos->second.name, pos->second.can_multicast, na));
+              // Only publish the address if the interface is up. If it is down (e.g. at startup, before
+              // the link is brought up), caching it is enough: the later RTM_NEWLINK that brings the
+              // interface up rejoins the cached addresses. Publishing it here while down would make the
+              // rejoin a no-op (set() deduplicates), so the transport would never bind once it came up.
+              if (pos->second.is_up) {
+                set(NetworkInterfaceAddress(pos->second.name, pos->second.can_multicast, na));
+              }
             } else if (log_level >= LogLevel::Warning) {
               ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: LinuxNetworkConfigMonitor::process_message: cannot find interface for address\n"));
             }

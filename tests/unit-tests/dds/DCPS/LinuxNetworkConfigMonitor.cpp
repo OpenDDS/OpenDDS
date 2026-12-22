@@ -283,4 +283,33 @@ TEST(dds_DCPS_LinuxNetworkConfigMonitor, dellink_unregisters_interface)
   EXPECT_EQ(infos[0].instance_state, DDS::NOT_ALIVE_DISPOSED_INSTANCE_STATE);
 }
 
+// At startup an interface can be administratively down while its address is
+// already configured (the link is brought up afterwards). The address must not
+// be published until the link comes up: publishing it while down would make the
+// later rejoin a no-op (set() deduplicates), so the transport would bind to an
+// address it cannot use and never retry once the interface became usable.
+TEST(dds_DCPS_LinuxNetworkConfigMonitor, addr_while_link_down_is_published_only_when_link_comes_up)
+{
+  Fixture f;
+  NetlinkMessage link_down = make_link_message(RTM_NEWLINK, 1, "eth0", DOWN_FLAGS);
+  f.process(link_down);
+  NetlinkMessage addr = make_addr_message(RTM_NEWADDR, 1, "192.168.1.5");
+  f.process(addr);
+
+  // Nothing is published while the interface is down.
+  ReaderType::SampleSequence samples;
+  InternalSampleInfoSequence infos;
+  f.take(samples, infos);
+  EXPECT_EQ(samples.size(), 0u);
+
+  // When the link comes up, the cached address is published for the first time.
+  NetlinkMessage link_up = make_link_message(RTM_NEWLINK, 1, "eth0", UP_FLAGS);
+  f.process(link_up);
+  f.take(samples, infos);
+  ASSERT_EQ(samples.size(), 1u);
+  EXPECT_EQ(infos[0].instance_state, DDS::ALIVE_INSTANCE_STATE);
+  EXPECT_EQ(samples[0].name, "eth0");
+  EXPECT_EQ(samples[0].address, expected_address("192.168.1.5"));
+}
+
 #endif // OPENDDS_LINUX_NETWORK_CONFIG_MONITOR
