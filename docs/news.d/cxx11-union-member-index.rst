@@ -1,7 +1,7 @@
 .. news-prs: 5303
 
 .. news-start-section: Fixes
-- C++11 generated unions now use a common discriminator-to-member index to manage member lifetimes.
-  Repeated member modifiers reuse the active member, and copy/move assignment releases an active member when the source selects an implicit default.
-  Discriminator modifiers and member accessors throw ``CORBA::BAD_PARAM`` when they would select or access an inactive member; discriminator values selecting the same member remain valid.
+- C++11 generated unions now throw ``CORBA::BAD_PARAM`` when ``_d()`` would
+  select a different member, or when code accesses an inactive member.
+  Alternative discriminator values that select the active member remain valid.
 .. news-end-section
