@@ -1645,7 +1645,7 @@ struct Cxx11Generator : GeneratorBase {
       << ";\n";
   }
 
-  static void union_accessors(AST_UnionBranch* branch)
+  static void union_accessors(AST_UnionBranch* branch, size_t member_index)
   {
     FieldInfo af(*branch);
     gen_anon_field_types(af, branch);
@@ -1680,10 +1680,15 @@ struct Cxx11Generator : GeneratorBase {
       disc_param = disc_param_no_default + " = " + dval;
     }
 
-    const std::string assign_pre = "{ _activate(" + disc_name + "); _" + std::string(nm) + " = ",
+    std::ostringstream index_stream;
+    index_stream << member_index << "u";
+    const std::string index = index_stream.str();
+    const std::string validate = disc_param.empty() ? "" :
+      "if (_member_index(disc) != " + index + ") throw ::CORBA::BAD_PARAM(); ";
+    const std::string assign_pre = "{ " + validate + "_activate(" + disc_name + "); _" + std::string(nm) + " = ",
       assign = assign_pre + "val; }\n",
       move = assign_pre + "std::move(val); }\n",
-      ret = "{ return _" + std::string(nm) + "; }\n";
+      ret = "{ _check_member(" + index + "); return _" + std::string(nm) + "; }\n";
     if (cls & (CL_PRIMITIVE | CL_ENUM)) {
       be_global->lang_header_ <<
         "  void " << nm << '(' << lang_field_type << " val" << disc_param
@@ -1758,13 +1763,15 @@ struct Cxx11Generator : GeneratorBase {
     return "";
   }
 
-  // Generates a local "member" set to the index of the branch that d selects.
+  // Generates a static function that maps a discriminator to its branch index.
   static void generate_member_index(const std::vector<AST_UnionBranch*>& branches,
-                                    AST_Type* discriminator)
+                                    AST_Type* discriminator, const std::string& d_type)
   {
+    be_global->lang_header_ <<
+      "  static unsigned _member_index(" << d_type << " d) {\n";
     AST_Type* const actual = resolveActualType(discriminator);
     AST_PredefinedType* const primitive = dynamic_cast<AST_PredefinedType*>(actual);
-    size_t default_member = branches.size(); // No member
+    size_t default_member = branches.size(); // No active member.
     if (primitive && primitive->pt() == AST_PredefinedType::PT_boolean) {
       size_t true_member = branches.size(), false_member = branches.size();
       for (size_t i = 0; i < branches.size(); ++i) {
@@ -1779,44 +1786,37 @@ struct Cxx11Generator : GeneratorBase {
           }
         }
       }
-      be_global->impl_ <<
-        "  const unsigned member = d ? " << (true_member == branches.size() ? default_member : true_member) << "u : " <<
+      be_global->lang_header_ <<
+        "    return d ? " << (true_member == branches.size() ? default_member : true_member) << "u : " <<
         (false_member == branches.size() ? default_member : false_member) << "u;\n";
-      return;
-    }
-
-    std::ostringstream cases;
-    for (size_t i = 0; i < branches.size(); ++i) {
-      bool has_label = false;
-      for (unsigned long j = 0; j < branches[i]->label_list_length(); ++j) {
-        AST_UnionLabel* const label = branches[i]->label(j);
-        if (label->label_kind() == AST_UnionLabel::UL_default) {
-          default_member = i;
-        } else {
-          cases << "  case ";
-          if (actual->node_type() == AST_Decl::NT_enum) {
-            cases << getEnumLabel(label->label_val(), actual);
+    } else {
+      be_global->lang_header_ << "    switch (d) {\n";
+      for (size_t i = 0; i < branches.size(); ++i) {
+        bool has_label = false;
+        for (unsigned long j = 0; j < branches[i]->label_list_length(); ++j) {
+          AST_UnionLabel* const label = branches[i]->label(j);
+          if (label->label_kind() == AST_UnionLabel::UL_default) {
+            default_member = i;
           } else {
-            cases << *label->label_val()->ev();
+            be_global->lang_header_ << "    case ";
+            if (actual->node_type() == AST_Decl::NT_enum) {
+              be_global->lang_header_ << getEnumLabel(label->label_val(), actual);
+            } else {
+              be_global->lang_header_ << *label->label_val()->ev();
+            }
+            be_global->lang_header_ << ":\n";
+            has_label = true;
           }
-          cases << ":\n";
-          has_label = true;
+        }
+        if (has_label) {
+          be_global->lang_header_ << "      return " << i << "u;\n";
         }
       }
-      if (has_label) {
-        cases << "    member = " << i << "u;\n    break;\n";
-      }
+      be_global->lang_header_ <<
+        "    default: return " << default_member << "u;\n"
+        "    }\n";
     }
-    if (cases.str().empty()) {
-      be_global->impl_ << "  const unsigned member = " << default_member << "u;\n";
-      return;
-    }
-    be_global->impl_ <<
-      "  unsigned member = " << default_member << "u;\n"
-      "  switch (d) {\n" << cases.str() <<
-      "  default:\n"
-      "    break;\n"
-      "  }\n";
+    be_global->lang_header_ << "  }\n";
   }
 
   static void generate_member_switch(const char* member, CommonFn fn,
@@ -1859,9 +1859,15 @@ struct Cxx11Generator : GeneratorBase {
       "  " << nm << "& operator=(" << nm << "&& rhs);\n"
       "  ~" << nm << "() { _reset(); }\n\n"
       "  " << d_type << " _d() const { return _disc; }\n"
-      "  void _d(" << d_type << " d) { _activate(d); }\n\n";
+      "  void _d(" << d_type << " d) {\n"
+      "    if (_member_index(d) != _set) throw ::CORBA::BAD_PARAM();\n"
+      "    _disc = d;\n"
+      "  }\n\n";
 
-    std::for_each(branches.begin(), branches.end(), union_accessors);
+    be_global->add_include("tao/SystemException.h", BE_GlobalData::STREAM_LANG_H);
+    for (size_t i = 0; i < branches.size(); ++i) {
+      union_accessors(branches[i], i);
+    }
     if (hasImplicitDefault(branches, discriminator)) {
       be_global->lang_header_ <<
         "  void _default() { _reset(); _activate(" << defVal << "); }\n\n";
@@ -1895,7 +1901,11 @@ struct Cxx11Generator : GeneratorBase {
     be_global->lang_header_ <<
       "  };\n\n"
       "  void _activate(" << d_type << " d);\n"
-      "  void _reset();\n";
+      "  void _reset();\n"
+      "  void _check_member(unsigned index) const {\n"
+      "    if (_set != index) throw ::CORBA::BAD_PARAM();\n"
+      "  }\n";
+    generate_member_index(branches, discriminator, d_type);
 
     gen_common_strunion_post(nm);
     gen_union_pragma_post();
@@ -1936,8 +1946,8 @@ struct Cxx11Generator : GeneratorBase {
       "}\n\n" <<
       "void " << nm << "::_activate(" << d_type << " d)\n"
       "{\n";
-    generate_member_index(branches, discriminator);
     be_global->impl_ <<
+      "  const unsigned member = _member_index(d);\n"
       "  _disc = d;\n"
       "  if (member == _set) {\n"
       "    return;\n"

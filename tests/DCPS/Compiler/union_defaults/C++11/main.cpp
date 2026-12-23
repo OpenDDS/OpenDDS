@@ -438,54 +438,61 @@ TEST(UnionLifetime, repeated_modifier_keeps_member)
   EXPECT_EQ(long_c, u.fallback());
 }
 
-TEST(UnionLifetime, discriminator_then_modifier)
+TEST(UnionMemberIndex, discriminator_and_access_checks)
 {
   Unions::SharedLabels u;
   u.val(long_a);
-  u._d(3);
-  u.dsequence(Unions::dummy_sequence(2));
-  EXPECT_EQ(3, u._d());
-  EXPECT_EQ(2u, u.dsequence().size());
-  u._d(9);
+  EXPECT_NO_THROW(u._d(2));
+  EXPECT_EQ(long_a, u.val());
+  EXPECT_THROW(u._d(3), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.dsequence(), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.val("invalid", 3), CORBA::BAD_PARAM);
+  EXPECT_EQ(long_a, u.val());
+
   u.fallback(long_b, 9);
+  EXPECT_NO_THROW(u._d(10));
   EXPECT_EQ(long_b, u.fallback());
-  u._d(2);
-  u.val(long_c, 2);
-  EXPECT_EQ(2, u._d());
-  EXPECT_EQ(long_c, u.val());
+  EXPECT_THROW(u._d(1), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.fallback("invalid", 1), CORBA::BAD_PARAM);
+  EXPECT_EQ(10, u._d());
+  EXPECT_EQ(long_b, u.fallback());
 }
 
-TEST(UnionLifetime, discriminator_switches_member)
+TEST(UnionMemberIndex, discriminator_rejects_member_change)
 {
   Unions::LongDefault u;
   u.val("short");
-  u._d(5);
-  EXPECT_EQ(5, u._d());
-  EXPECT_EQ(0, u.lval());
-  u.lval() = 0x12345678;
+  EXPECT_THROW(u._d(5), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.lval(), CORBA::BAD_PARAM);
+  EXPECT_EQ("short", u.val());
+
+  u.lval(0x12345678);
   EXPECT_EQ(0x12345678, u.lval());
   u.val(long_a);
-  u._d(6);
-  u.lval() = 1;
-  u._d(1);
-  EXPECT_TRUE(u.val().empty());
-  u.val() = long_b;
+  EXPECT_THROW(u._d(6), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.lval(), CORBA::BAD_PARAM);
+  u.lval(1);
+  EXPECT_THROW(u._d(1), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.val(), CORBA::BAD_PARAM);
+  u.val(long_b);
   EXPECT_EQ(long_b, u.val());
 }
 
-TEST(UnionLifetime, copy_after_discriminator)
+TEST(UnionMemberIndex, copy_after_rejected_discriminator)
 {
   Unions::SharedLabels u;
   u.val(long_a);
-  u._d(3);
+  EXPECT_THROW(u._d(3), CORBA::BAD_PARAM);
+  EXPECT_THROW(u.dsequence(), CORBA::BAD_PARAM);
+  u.dsequence(Unions::dummy_sequence(2));
   const Unions::SharedLabels copy(u);
   EXPECT_EQ(3, copy._d());
-  EXPECT_TRUE(copy.dsequence().empty());
+  EXPECT_EQ(2u, copy.dsequence().size());
   Unions::SharedLabels assigned;
   assigned.fallback(long_b);
   assigned = u;
   EXPECT_EQ(3, assigned._d());
-  EXPECT_TRUE(assigned.dsequence().empty());
+  EXPECT_EQ(2u, assigned.dsequence().size());
 }
 
 TEST(UnionLifetime, copy_and_move_shared_label)
