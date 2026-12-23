@@ -21,6 +21,17 @@ using OpenDDS::DCPS::Encoding;
 const Encoding unaligned_encoding(Encoding::KIND_UNALIGNED_CDR);
 const Encoding aligned_encoding(Encoding::KIND_XCDR1);
 
+template<typename Union>
+void expect_bad_param(Union& value, Xyz::AnEnum discriminator, const char* name)
+{
+  try {
+    value._d(discriminator);
+    ACE_ERROR((LM_ERROR, ACE_TEXT("%C: expected CORBA::BAD_PARAM\n"), name));
+    failed = true;
+  } catch (const CORBA::BAD_PARAM&) {
+  }
+}
+
 #if OPENDDS_HAS_JSON_VALUE_WRITER
 // Helper class to test if the correct number of elements got written
 // by our ValueWriter
@@ -546,6 +557,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
   {
     //=====================================================================
     Xyz::StructAUnion val;
+    val.sau_f1()._d(Xyz::AnEnum::redx);
     val.sau_f1().rv("joe");
     // size = union descr/4 + string length/4 + string contents/4
     Xyz::StructAUnion val_out;
@@ -600,12 +612,15 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
   asol.resize(2);
   asol[0] = 77;
   asol[1] = 88;
+  expect_bad_param(my_foo.theUnion(), Xyz::AnEnum::bluex, "Foo::theUnion");
   my_foo.theUnion().bv(asol); //+4+4+8 = 3582
   my_foo.theSeqOfUnion().resize(2); //+4 = 3586
+  my_foo.theSeqOfUnion()[0]._d(Xyz::AnEnum::redx);
   my_foo.theSeqOfUnion()[0].rv("Berkley"); //+4+4+8 = 3602
   Xyz::AStruct as;
   as.f2() = 3.14F;
   as.f5() = 42;
+  expect_bad_param(my_foo.theSeqOfUnion()[1], Xyz::AnEnum::greenx, "Foo::theSeqOfUnion[1]");
   my_foo.theSeqOfUnion()[1].gv(as); //+4+885 = 4491   {padding +123 = 629}
 
   //  BigUnion theBigUnion;        //+4 = 4495
