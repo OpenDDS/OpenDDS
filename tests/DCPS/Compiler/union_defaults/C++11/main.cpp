@@ -584,6 +584,7 @@ TEST(UnionLifetime, boolean_shared_labels)
 TEST(UnionLifetime, boolean_explicit_default)
 {
   Unions::BooleanDefault u;
+  u.val(long_a);
   u.dsequence(Unions::dummy_sequence(2));
   EXPECT_FALSE(u._d());
   Unions::BooleanDefault copy(u);
