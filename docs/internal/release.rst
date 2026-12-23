@@ -244,6 +244,7 @@ Before Running the Release Script
 
     - ``md5sum`` and ``sha256sum``
     - ``zip``, ``unzip``, and ``zipinfo``
+    - The `GitHub CLI <https://cli.github.com>`__ (``gh``) for :ref:`release-upload-xtypes`
     - Git version 2.5 or later
     - :ref:`Python 3 for News Generation <docs-requirements>`
 
@@ -479,28 +480,51 @@ Upload the XTypes Interoperability Test Executable
 
     This should only be done for the :ref:`latest release <release-latest-release>`.
 
-The release script doesn't handle the XTypes interoperability workflow, so this is done by hand.
+The release script doesn't handle the XTypes interoperability workflow, so this is done by hand with the `GitHub CLI <https://cli.github.com>`__ (``gh``).
 The `dds-xtypes repo <https://github.com/omg-dds/dds-xtypes>`__ collects executables in a GitHub Release that is open for uploads during each test cycle.
-Its `release process <https://github.com/omg-dds/dds-xtypes/blob/master/RELEASE_PROCESS.md>`__ has the deadlines and requirements for uploads.
+Its `release process <https://github.com/omg-dds/dds-xtypes/blob/master/RELEASE_PROCESS.md>`__ has the rules for uploads.
 
-- Check that a dds-xtypes release is open for uploads and that its deadlines haven't passed.
-  An executable that adds support for new tests has an earlier deadline than one that only fixes tests it already supported.
-  If no release is open, skip the rest of these steps.
-- Run the workflow on the release tag:
+- Check whether to upload:
+
+  - The open release is the one marked Latest on the `dds-xtypes releases page <https://github.com/omg-dds/dds-xtypes/releases>`__.
+    Its deadlines are in its release notes and in its ``Release: ...`` announcement issue.
+    If no release is open, skip the rest of these steps.
+  - Before the feature freeze, the executable can be uploaded.
+  - Between the feature freeze and the binary freeze, it can only be uploaded if it fixes tests the previous OpenDDS executable already supported without making any new tests pass.
+    Rerun results also have to be shared to show it doesn't cause regressions for any vendor pairing.
+  - After the binary freeze, it can't be uploaded.
+
+- Run the workflow on the release tag, or use "Run workflow" on its `runs page <https://github.com/OpenDDS/OpenDDS/actions/workflows/dds-xtypes.yml>`__ with the tag selected:
 
   .. code-block:: bash
 
     gh workflow run dds-xtypes.yml --repo OpenDDS/OpenDDS --ref vX.Y.Z
 
-- When the run finishes, download its ``opendds-X.Y.Z_test_main_linux`` artifact.
-- Remove the previous OpenDDS executable from the open dds-xtypes release and upload the artifact as ``opendds-X.Y.Z_test_main_linux.zip``.
-- Add a build record for the executable to the release notes, using the template in the dds-xtypes release process.
+- When the run finishes, download the executable, get its checksum, and zip it:
+
+  .. code-block:: bash
+
+    gh run download <run-id> --repo OpenDDS/OpenDDS -n opendds-X.Y.Z_test_main_linux
+    sha256sum opendds-X.Y.Z_test_main_linux
+    zip opendds-X.Y.Z_test_main_linux.zip opendds-X.Y.Z_test_main_linux
+
+- Replace the previous OpenDDS executable in the open release.
+  The dds-xtypes test workflow expects only one executable per vendor.
+
+  .. code-block:: bash
+
+    gh release delete-asset <release-tag> opendds-<previous-version>_test_main_linux.zip --repo omg-dds/dds-xtypes
+    gh release upload <release-tag> opendds-X.Y.Z_test_main_linux.zip --repo omg-dds/dds-xtypes
+
+- Replace the previous OpenDDS build record in the release notes with one for the new executable, using the template in the dds-xtypes release process, and post the same record on the release's announcement issue.
   It needs:
 
-  - The date of the run.
+  - The date of the run, in ``dd-mm-yyyy`` format.
   - The dds-xtypes branch and full commit hash that the run checked out, which are shown in its "checkout dds-xtypes" step.
   - The SHA-256 of the executable itself, not of the ZIP.
-  - A link to :ghfile:`.github/workflows/dds-xtypes.yml` at the release tag for the build commands, and to ``src/cxx/opendds-cmake`` in dds-xtypes at the recorded commit for the build files.
+  - A link to ``src/cxx/opendds-cmake`` in dds-xtypes at the recorded commit for the build files.
+  - The build commands and options, from the "configure OpenDDS", "build OpenDDS", and "build test_main" steps of ``https://github.com/OpenDDS/OpenDDS/blob/vX.Y.Z/.github/workflows/dds-xtypes.yml``.
+    Also note the ACE/TAO commit and compiler version, which are the ``ACE_COMMIT`` and ``COMPILER_VERSION`` values in the environment shown in the run's later steps.
 
 Remove Files Used for Release
 -----------------------------
