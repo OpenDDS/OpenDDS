@@ -129,11 +129,7 @@ void ShmemTransport::stop_accepting_or_connecting(
   typedef PendConnMap::iterator Iter;
   const std::pair<Iter, Iter> range = pending_connections_.equal_range(client);
   for (Iter iter = range.first; iter != range.second; ++iter) {
-    ShmemDataLink_rch sdl = dynamic_rchandle_cast<ShmemDataLink>(iter->second);
-    TransportClient_rch tc = client.lock();
-    if (tc) {
-      sdl->stop_resend_association_msgs(tc->get_guid(), remote_id);
-    }
+    iter->second->remove_on_start_callback(client, remote_id);
   }
   pending_connections_.erase(range.first, range.second);
 }
@@ -249,7 +245,7 @@ ShmemTransport::shutdown_i()
 #  endif /* OPENDDS_SHMEM_WINDOWS */
 #endif /* OPENDDS_SHMEM_UNSUPPORTED */
 
-    if (alloc_->release(1 /*close*/) == -1) {
+    if (release_shmem(*alloc_) == -1) {
       VDBG_LVL((LM_ERROR,
                 "(%P|%t) ShmemTransport::shutdown_i Release shared memory failed\n"), 1);
     }
@@ -363,18 +359,24 @@ ShmemTransport::ReadTask::signal_semaphore()
 void
 ShmemTransport::read_from_links()
 {
+  // A semaphore post can be consumed before its link exists, so don't assume
+  // one post per message: read one message per link per pass until none remain.
   std::vector<ShmemDataLink_rch> dl_copies;
-  {
-    GuardType guard(links_lock_);
-    typedef ShmemDataLinkMap::iterator iter_t;
-    for (iter_t it = links_.begin(); it != links_.end(); ++it) {
-      dl_copies.push_back(it->second);
+  for (bool any = true; any && !is_shut_down();) {
+    {
+      dl_copies.clear();
+      GuardType guard(links_lock_);
+      typedef ShmemDataLinkMap::iterator iter_t;
+      for (iter_t it = links_.begin(); it != links_.end(); ++it) {
+        dl_copies.push_back(it->second);
+      }
     }
-  }
 
-  typedef std::vector<ShmemDataLink_rch>::iterator dl_iter_t;
-  for (dl_iter_t dl_it = dl_copies.begin(); !is_shut_down() && dl_it != dl_copies.end(); ++dl_it) {
-    dl_it->in()->read();
+    any = false;
+    typedef std::vector<ShmemDataLink_rch>::iterator dl_iter_t;
+    for (dl_iter_t dl_it = dl_copies.begin(); !is_shut_down() && dl_it != dl_copies.end(); ++dl_it) {
+      any = dl_it->in()->read() || any;
+    }
   }
 }
 

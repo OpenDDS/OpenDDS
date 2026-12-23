@@ -49,6 +49,18 @@ typedef int ShmemSharedSemaphore;
 
 typedef ACE_Malloc_T<ShmemPool, ACE_Process_Mutex, ACE_PI_Control_Block> ShmemAllocator;
 
+/// Detach from the pool, destroying it if this was its last user (ACE's
+/// release(1) detaches first, so its own destroy can't remove a SysV segment).
+inline int release_shmem(ShmemAllocator& alloc)
+{
+  const int users = alloc.release(0);
+  if (users == 0) {
+    return 0;
+  }
+  const int result = alloc.memory_pool().release(0);
+  return users < 0 ? -1 : result;
+}
+
 } // namespace DCPS
 } // namespace OpenDDS
 
