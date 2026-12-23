@@ -523,10 +523,12 @@ The command-line options specific to ``RtpsRelayControl`` are:
   This option may be specified multiple times.
   The argument is a client partition name with which the associated client participants will be denied access to the ``RtpsRelay``.
   ``RtpsRelayControl`` sends the denied partitions to the ``RtpsRelay`` instances via the ``Relay Denied Partitions`` topic.
+  If ``-Set`` options are also given, the denied partitions are sent after the ``RtpsRelay`` instance specified by ``-RelayId`` reports the requested configuration changes.
 
 .. option:: -DeniedPartitionsReadersCount <integer>
 
-  Specifies the number of readers to wait for before sending the denied partitions specified by the ``-Deny`` option.
+  Specifies the number of readers of the ``Relay Denied Partitions`` topic to wait for before sending the denied partitions specified by the ``-Deny`` option.
+  Typically, this is used to specified the expected number of ``RtpsRelay`` instances that will receive the denied partitions.
   The default is 1.
 
 Parameters that may be dynamically configured in the ``RtpsRelay`` include:
