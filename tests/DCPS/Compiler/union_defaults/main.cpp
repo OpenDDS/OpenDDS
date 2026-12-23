@@ -135,7 +135,7 @@ TEST(UnionDefault, u8_implicit_default_for_only_value_without_label)
   Unions::U8AllButOne u;
   u._default();
   EXPECT_EQ(100, u._d());
-  check_implicit_default_read<Unions::U8AllButOne>(100);
+  check_implicit_default_read<Unions::U8AllButOne, CORBA::UInt8>(100);
 }
 
 TEST(UnionDefault, key_only_read_into_other_member)
