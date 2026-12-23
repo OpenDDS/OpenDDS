@@ -1904,13 +1904,25 @@ Spdp::process_handshake_resends(const DCPS::MonotonicTimePoint& now)
     return;
   }
 
-  bool processor_needs_cancel = false;
-  for (TimeQueue::iterator pos = handshake_resends_.begin(), limit = handshake_resends_.end();
-       pos != limit && pos->first <= now;) {
+  // Limit the work done while holding lock_ so that other threads, in
+  // particular the one processing incoming handshake messages, get a chance to
+  // run.  If entries that are due remain, the event runs again right away.
+  // Entries that don't lead to a resend are cheap, so their limit is higher.
+  static const size_t max_resends_per_pass = 64;
+  static const size_t max_entries_per_pass = 1024;
+  size_t resends = 0;
+  size_t entries = 0;
+  for (TimeQueue::iterator pos = handshake_resends_.begin();
+       pos != handshake_resends_.end() && pos->first <= now &&
+         resends < max_resends_per_pass && entries < max_entries_per_pass;
+       ++entries) {
 
     DiscoveredParticipantIter pit = participants_.find(pos->second);
     if (pit != participants_.end() &&
         pit->second.stateless_msg_deadline_ <= now) {
+      if (pit->second.have_auth_req_msg_ || pit->second.have_handshake_msg_) {
+        ++resends;
+      }
       const GUID_t reader = make_id(pit->first, ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER);
       pit->second.stateless_msg_deadline_ = now + pit->second.handshake_resend_falloff_.get();
 
@@ -1950,19 +1962,17 @@ Spdp::process_handshake_resends(const DCPS::MonotonicTimePoint& now)
       pit->second.handshake_resend_falloff_.advance(max_auth_time_);
 
       handshake_resends_.insert(std::make_pair(pit->second.stateless_msg_deadline_, pit->first));
-      if (pit->second.stateless_msg_deadline_ < handshake_resends_.begin()->first) {
-        processor_needs_cancel = true;
-      }
     }
 
     handshake_resends_.erase(pos++);
   }
 
   if (!handshake_resends_.empty()) {
-    if (processor_needs_cancel) {
-      tport_->handshake_resend_event_->cancel();
-    }
-    tport_->handshake_resend_event_->schedule(handshake_resends_.begin()->first - now);
+    // SporadicEvent::schedule only moves the event earlier, never later.  If a
+    // limit stopped the loop, the first entry may already be due; run again
+    // right away.
+    const MonotonicTimePoint& next = handshake_resends_.begin()->first;
+    tport_->handshake_resend_event_->schedule(next <= now ? TimeDuration::zero_value : next - now);
   }
 }
 
