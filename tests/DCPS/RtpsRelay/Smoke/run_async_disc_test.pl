@@ -68,8 +68,8 @@ if (!$test->flag('cross_relay')) {
 $test->process("relay1", "$ENV{DDS_ROOT}/bin/RtpsRelay", get_relay_args(1));
 $test->process("relay2", "$ENV{DDS_ROOT}/bin/RtpsRelay", get_relay_args(2)) if $test->flag('cross_relay');
 $test->process("publisher", "publisher", "-ORBDebugLevel 1 -DCPSConfigFile". $pub_ini . " -DCPSSecurity 1");
-$test->process("publisher2", "publisher", "-ORBDebugLevel 1 -DCPSConfigFile". $pub_ini . " -DCPSSecurity 1 -r");
-$test->process("subscriber", "subscriber", "-ORBDebugLevel 1 -DCPSConfigFile" . $sub_ini . " -DCPSSecurity 1 -r");
+$test->process("publisher2", "publisher", "-ORBDebugLevel 1 -DCPSConfigFile". $pub_ini . " -DCPSSecurity 1 -c");
+$test->process("subscriber", "subscriber", "-ORBDebugLevel 1 -DCPSConfigFile" . $sub_ini . " -DCPSSecurity 1 -c");
 
 # First, connect the first publisher with the subscriber
 if ($test->flag('cross_relay')) {

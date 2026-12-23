@@ -25,6 +25,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <unordered_set>
 
 using namespace RtpsRelay;
 
@@ -100,7 +101,36 @@ int write_if_ready(const RelayConfig& config,
   return EXIT_SUCCESS;
 }
 
-int read(const RelayConfigDataReader_var& reader, RelayConfig& config, bool& done)
+int write_denied_partitions_if_ready(const RelayDeniedPartitions& denied_partitions,
+                                     const RelayDeniedPartitionsDataWriter_var& writer,
+                                     int readers_count,
+                                     const DDS::WaitSet_var& waiter,
+                                     bool& deny_pending)
+{
+  DDS::PublicationMatchedStatus matches{};
+  if (writer->get_publication_matched_status(matches) != DDS::RETCODE_OK) {
+    ACE_ERROR((LM_ERROR, "ERROR: get_publication_matched_status on denied partitions writer failed\n"));
+    return EXIT_FAILURE;
+  }
+  if (matches.current_count >= readers_count) {
+    if (writer->write(denied_partitions, DDS::HANDLE_NIL) != DDS::RETCODE_OK) {
+      ACE_ERROR((LM_ERROR, "ERROR: write denied partitions failed\n"));
+      return EXIT_FAILURE;
+    }
+    constexpr DDS::Duration_t timeout{DDS::DURATION_INFINITE_SEC, DDS::DURATION_INFINITE_NSEC};
+    if (writer->wait_for_acknowledgments(timeout) != DDS::RETCODE_OK) {
+      ACE_ERROR((LM_ERROR, "ERROR: wait_for_acknowledgments on denied partitions writer failed\n"));
+      return EXIT_FAILURE;
+    }
+    std::cerr << "Sent denied partitions to " << matches.current_count << " readers" << std::endl;
+    DDS::StatusCondition_var status_cond{writer->get_statuscondition()};
+    waiter->detach_condition(status_cond);
+    deny_pending = false;
+  }
+  return EXIT_SUCCESS;
+}
+
+int read(const RelayConfigDataReader_var& reader, RelayConfig& config, bool& config_applied, bool& relay_lost)
 {
   RelayConfig sample;
   DDS::SampleInfo info;
@@ -118,15 +148,15 @@ int read(const RelayConfigDataReader_var& reader, RelayConfig& config, bool& don
             ++it;
           }
         }
-        if (config.config().empty() && !keep_running) {
-          done = true;
+        if (config.config().empty()) {
+          config_applied = true;
         }
       }
     } else {
       if (info.instance_state != DDS::ALIVE_INSTANCE_STATE) {
         std::cerr << "Relay no longer available: " << sample.relay_id() << std::endl;
-        if (sample.relay_id() == config.relay_id() && !keep_running) {
-          done = true;
+        if (sample.relay_id() == config.relay_id()) {
+          relay_lost = true;
         }
       }
     }
@@ -150,6 +180,8 @@ int run(int argc, ACE_TCHAR* argv[])
 
   DDS::DomainId_t domain{0};
   RelayConfig config;
+  std::unordered_set<std::string> denied_partitions;
+  int denied_partitions_readers_count{1};
 
   ACE_Argv_Type_Converter atc{argc, argv};
   ACE_Arg_Shifter_T<char> args{atc.get_argc(), atc.get_ASCII_argv()};
@@ -171,6 +203,10 @@ int run(int argc, ACE_TCHAR* argv[])
       } else {
         throw std::runtime_error{"Argument to -Set must be NAME=Value: " + arg_str};
       }
+    } else if ((arg = args.get_the_parameter("-Deny"))) {
+      denied_partitions.insert(arg);
+    } else if ((arg = args.get_the_parameter("-DeniedPartitionsReadersCount"))) {
+      denied_partitions_readers_count = std::atoi(arg);
     } else if (args.cur_arg_strncasecmp("-ShowAll") == 0) {
       show_all = true;
     } else if (args.cur_arg_strncasecmp("-KeepRunning") == 0) {
@@ -226,7 +262,7 @@ int run(int argc, ACE_TCHAR* argv[])
 
     DDS::Publisher_var publisher{participant->create_publisher(publisher_qos, nullptr, 0)};
     if (!publisher) {
-      ACE_ERROR((LM_ERROR, "ERROR: failed to create publisher\n"));
+      ACE_ERROR((LM_ERROR, "ERROR: failed to create publisher for %C\n", RELAY_CONFIG_CONTROL_TOPIC_NAME.c_str()));
       return EXIT_FAILURE;
     }
 
@@ -253,6 +289,55 @@ int run(int argc, ACE_TCHAR* argv[])
     cond->set_enabled_statuses(DDS::PUBLICATION_MATCHED_STATUS);
     waiter->attach_condition(cond);
     write_pending = true;
+  }
+
+  bool deny_pending{false};
+  RelayDeniedPartitions rdp{};
+  RelayDeniedPartitionsDataWriter_var relay_denied_partitions_data_writer;
+  if (!denied_partitions.empty()) {
+    RelayDeniedPartitionsTypeSupport_var relay_denied_partitions_ts{new RelayDeniedPartitionsTypeSupportImpl};
+    if (relay_denied_partitions_ts->register_type(participant, "") != DDS::RETCODE_OK) {
+      ACE_ERROR((LM_ERROR, "ERROR: failed to register RelayDeniedPartitions type\n"));
+      return EXIT_FAILURE;
+    }
+    CORBA::String_var relay_denied_partitions_type_name{relay_denied_partitions_ts->get_type_name()};
+
+    DDS::Topic_var relay_denied_partitions_topic{
+      participant->create_topic(RELAY_DENIED_PARTITIONS_TOPIC_NAME.c_str(), relay_denied_partitions_type_name,
+                                TOPIC_QOS_DEFAULT, nullptr, 0)};
+    if (!relay_denied_partitions_topic) {
+      ACE_ERROR((LM_ERROR, "ERROR: failed to create %C\n", RELAY_DENIED_PARTITIONS_TOPIC_NAME.c_str()));
+      return EXIT_FAILURE;
+    }
+
+    DDS::Publisher_var denied_partitions_pub{participant->create_publisher(PUBLISHER_QOS_DEFAULT, nullptr, 0)};
+    if (!denied_partitions_pub) {
+      ACE_ERROR((LM_ERROR, "ERROR: failed to create publisher for %C\n", RELAY_DENIED_PARTITIONS_TOPIC_NAME.c_str()));
+      return EXIT_FAILURE;
+    }
+
+    DDS::DataWriterQos denied_partitions_qos;
+    denied_partitions_pub->get_default_datawriter_qos(denied_partitions_qos);
+    denied_partitions_qos.history.kind = DDS::KEEP_ALL_HISTORY_QOS;
+
+    DDS::DataWriter_var dw{denied_partitions_pub->create_datawriter(relay_denied_partitions_topic, denied_partitions_qos, nullptr, 0)};
+    if (!dw) {
+      ACE_ERROR((LM_ERROR, "ERROR: failed to create %C data writer\n", RELAY_DENIED_PARTITIONS_TOPIC_NAME.c_str()));
+      return EXIT_FAILURE;
+    }
+    relay_denied_partitions_data_writer = RelayDeniedPartitionsDataWriter::_narrow(dw);
+    if (!relay_denied_partitions_data_writer) {
+      ACE_ERROR((LM_ERROR, "ERROR: failed to narrow %C data writer\n", RELAY_DENIED_PARTITIONS_TOPIC_NAME.c_str()));
+      return EXIT_FAILURE;
+    }
+
+    // Attached to the waiter only after the config changes have been applied.
+    DDS::StatusCondition_var cond = relay_denied_partitions_data_writer->get_statuscondition();
+    cond->set_enabled_statuses(DDS::PUBLICATION_MATCHED_STATUS);
+
+    rdp.partitions().insert(rdp.partitions().begin(), denied_partitions.begin(), denied_partitions.end());
+    rdp.add_or_remove() = Action::ACTION_ADD;
+    deny_pending = true;
   }
 
   DDS::Subscriber_var subscriber{participant->create_subscriber(subscriber_qos, nullptr, 0)};
@@ -292,10 +377,37 @@ int run(int argc, ACE_TCHAR* argv[])
   ShutdownHandler handler{shutdown_guard};
   waiter->attach_condition(shutdown_guard);
 
+  const bool run_until_shutdown{keep_running || config.relay_id().empty()};
+  bool config_applied{false}, relay_lost{false}, deny_started{false};
   for (auto done{false}; !done;) {
     if (relay_config_data_writer && write_pending) {
       if (write_if_ready(config, relay_config_data_writer, waiter, write_pending) != EXIT_SUCCESS) {
         return EXIT_FAILURE;
+      }
+    }
+    // Send the denied partitions only after the requested config changes have been applied.
+    if (deny_pending && !write_pending && config.config().empty()) {
+      if (!deny_started) {
+        DDS::StatusCondition_var cond = relay_denied_partitions_data_writer->get_statuscondition();
+        waiter->attach_condition(cond);
+        deny_started = true;
+      }
+      if (write_denied_partitions_if_ready(rdp, relay_denied_partitions_data_writer, denied_partitions_readers_count,
+                                           waiter, deny_pending) != EXIT_SUCCESS) {
+        return EXIT_FAILURE;
+      }
+    }
+    if (!run_until_shutdown) {
+      if (relay_lost) {
+        if (deny_pending) {
+          ACE_ERROR((LM_ERROR, "ERROR: Relay %C no longer available, denied partitions were not sent\n",
+                     config.relay_id().c_str()));
+          return EXIT_FAILURE;
+        }
+        break;
+      }
+      if (config_applied && !deny_pending) {
+        break;
       }
     }
     constexpr DDS::Duration_t timeout{DDS::DURATION_INFINITE_SEC, DDS::DURATION_INFINITE_NSEC};
@@ -306,7 +418,7 @@ int run(int argc, ACE_TCHAR* argv[])
     }
     for (DDS::UInt32 i{0}; i < active_conditions.length(); ++i) {
       if (read_cond == active_conditions[i]) {
-        if (read(relay_config_data_reader, config, done) != EXIT_SUCCESS) {
+        if (read(relay_config_data_reader, config, config_applied, relay_lost) != EXIT_SUCCESS) {
           return EXIT_FAILURE;
         }
       } else if (shutdown_guard == active_conditions[i]) {
