@@ -217,8 +217,12 @@ The workflows are:
 - `OMG RTPS interoperability test <https://github.com/omg-dds/dds-rtps>`__:
   :ghfile:`(file) <.github/workflows/dds-rtps.yml>`,
   `(runs) <https://github.com/OpenDDS/OpenDDS/actions/workflows/dds-rtps.yml>`__,
+- `OMG XTypes interoperability test <https://github.com/omg-dds/dds-xtypes>`__:
+  :ghfile:`(file) <.github/workflows/dds-xtypes.yml>`,
+  `(runs) <https://github.com/OpenDDS/OpenDDS/actions/workflows/dds-xtypes.yml>`__,
 
-These will be triggered by the release script, then must be :ref:`uploaded after release <release-upload-artifacts>`.
+The release script triggers the shapes demo and RTPS interoperability workflows, then they must be :ref:`uploaded after release <release-upload-artifacts>`.
+The XTypes interoperability workflow has to be :ref:`run and uploaded by hand <release-upload-xtypes>`.
 
 ****************
 Making a Release
@@ -247,6 +251,7 @@ Before Running the Release Script
 
     - It has been added as a member of the `OpenDDS organization <https://github.com/OpenDDS>`__ with the appropriate permissions.
     - It has permissions to update the release artifacts for the `OMG RTPS Interop repo <https://github.com/omg-dds/dds-rtps>`__ for :ref:`release-upload-artifacts`.
+    - It has permissions to update releases in the `OMG XTypes Interop repo <https://github.com/omg-dds/dds-xtypes>`__ for :ref:`release-upload-xtypes`.
     - `You have uploaded your SSH public key to your GitHub account <https://help.github.com/articles/generating-an-ssh-key>`__
     - `You have created a Personal Access Token for your GitHub account <https://help.github.com/articles/creating-an-access-token-for-command-line-use/>`__
 
@@ -464,6 +469,38 @@ The release script has steps that trigger :ref:`release workflows <release-workf
 After they have finished successfully, run the release script with the version and workspace arguments and the ``--upload-artifacts`` option.
 If the workflows are still in progress it will say so and give the links again.
 If the workflows were successful, it will download the artifacts, package them, and upload them to GitHub.
+
+.. _release-upload-xtypes:
+
+Upload the XTypes Interoperability Test Executable
+--------------------------------------------------
+
+.. note::
+
+    This should only be done for the :ref:`latest release <release-latest-release>`.
+
+The release script doesn't handle the XTypes interoperability workflow, so this is done by hand.
+The `dds-xtypes repo <https://github.com/omg-dds/dds-xtypes>`__ collects executables in a GitHub Release that is open for uploads during each test cycle.
+Its `release process <https://github.com/omg-dds/dds-xtypes/blob/master/RELEASE_PROCESS.md>`__ has the deadlines and requirements for uploads.
+
+- Check that a dds-xtypes release is open for uploads and that its deadlines haven't passed.
+  An executable that adds support for new tests has an earlier deadline than one that only fixes tests it already supported.
+  If no release is open, skip the rest of these steps.
+- Run the workflow on the release tag:
+
+  .. code-block:: bash
+
+    gh workflow run dds-xtypes.yml --repo OpenDDS/OpenDDS --ref vX.Y.Z
+
+- When the run finishes, download its ``opendds-X.Y.Z_test_main_linux`` artifact.
+- Remove the previous OpenDDS executable from the open dds-xtypes release and upload the artifact as ``opendds-X.Y.Z_test_main_linux.zip``.
+- Add a build record for the executable to the release notes, using the template in the dds-xtypes release process.
+  It needs:
+
+  - The date of the run.
+  - The dds-xtypes branch and full commit hash that the run checked out, which are shown in its "checkout dds-xtypes" step.
+  - The SHA-256 of the executable itself, not of the ZIP.
+  - A link to :ghfile:`.github/workflows/dds-xtypes.yml` at the release tag for the build commands, and to ``src/cxx/opendds-cmake`` in dds-xtypes at the recorded commit for the build files.
 
 Remove Files Used for Release
 -----------------------------
