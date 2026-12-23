@@ -708,7 +708,7 @@ TEST(AnonArray, TRIM)
     ShortSeqBound2 temp_seq;
     temp_seq.resize(3);
     for (size_t i = 0; i < 3; ++i) {
-      temp_seq[i] = i;
+      temp_seq[i] = static_cast<int16_t>(i);
     }
     for (size_t i = 0; i < 3; ++i) {
       sent.AnonArrShortSeqBound()[i] = temp_seq;
@@ -773,7 +773,7 @@ TEST(AnonArray, USE_DEFAULT)
     ShortSeqBound2 temp_seq;
     temp_seq.resize(3);
     for (size_t i = 0; i < 3; ++i) {
-      temp_seq[i] = i;
+      temp_seq[i] = static_cast<int16_t>(i);
     }
     for (size_t i = 0; i < 3; ++i) {
       sent.AnonArrShortSeqBound()[i] = temp_seq;
