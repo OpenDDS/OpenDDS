@@ -24,6 +24,7 @@ using OpenDDS::FaceTypes::StringEltPolicy;
 using OpenDDS::FaceTypes::ArrayEltPolicy;
 using OpenDDS::FaceTypes::VariEltPolicy;
 using OpenDDS::FaceTypes::String_mgr;
+using OpenDDS::FaceTypes::StringManager;
 
 template <typename Seq, typename Val>
 void assignTo0(Seq& seq, const Val& v) { seq[0] = v; }
@@ -356,6 +357,53 @@ TEST(FACE_Sequence, large_array_equality)
 
   b[0][1999] = 8;
   EXPECT_FALSE(a == b);
+}
+
+template <typename CharT>
+void testNullComparison(const CharT* empty, const CharT* nonEmpty)
+{
+  const CharT* const null = 0;
+  const StringManager<CharT> nullStr(null);
+  const StringManager<CharT> nullStr2(null);
+
+  EXPECT_TRUE(nullStr == nullStr2);
+  EXPECT_FALSE(nullStr != nullStr2);
+  EXPECT_FALSE(nullStr < nullStr2);
+  EXPECT_TRUE(nullStr == null);
+  EXPECT_FALSE(nullStr != null);
+  EXPECT_TRUE(null == nullStr);
+  EXPECT_FALSE(null != nullStr);
+
+  const CharT* const values[] = {empty, nonEmpty};
+  for (int i = 0; i < 2; ++i) {
+    const CharT* const value = values[i];
+    const StringManager<CharT> str(value);
+
+    EXPECT_FALSE(nullStr == str);
+    EXPECT_FALSE(str == nullStr);
+    EXPECT_TRUE(nullStr != str);
+    EXPECT_TRUE(str != nullStr);
+    EXPECT_TRUE(nullStr < str);
+    EXPECT_FALSE(str < nullStr);
+
+    EXPECT_FALSE(nullStr == value);
+    EXPECT_FALSE(value == nullStr);
+    EXPECT_TRUE(nullStr != value);
+    EXPECT_TRUE(value != nullStr);
+
+    EXPECT_FALSE(str == null);
+    EXPECT_FALSE(null == str);
+    EXPECT_TRUE(str != null);
+    EXPECT_TRUE(null != str);
+  }
+}
+
+TEST(FACE_StringManager, null_comparison)
+{
+  testNullComparison("", "a");
+#ifdef DDS_HAS_WCHAR
+  testNullComparison(L"", L"a");
+#endif
 }
 
 #endif
