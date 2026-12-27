@@ -416,7 +416,9 @@ Spdp::Spdp(DDS::DomainId_t domain,
     throw std::runtime_error("unable to retrieve participant security attributes");
   }
 
-  sedp_->init_security(identity_handle, perm_handle, crypto_handle);
+  if (sedp_->init_security(identity_handle, perm_handle, crypto_handle) == DDS::Security::RETCODE_NOT_ALLOWED_BY_SECURITY) {
+    throw std::runtime_error("unable to register built-in secure endpoints");
+  }
 }
 #endif
 

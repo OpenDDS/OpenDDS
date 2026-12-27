@@ -58,7 +58,7 @@ public:
   void append_submessages(const RTPS::SubmessageSeq& submessages);
 
 #if OPENDDS_CONFIG_SECURITY
-  void encode_payload(const GUID_t& pub_id, Message_Block_Ptr& payload,
+  bool encode_payload(const GUID_t& pub_id, Message_Block_Ptr& payload,
                       RTPS::SubmessageSeq& submessages);
 #endif
 

@@ -1244,8 +1244,11 @@ RtpsUdpDataLink::RtpsWriter::customize_queue_element_helper(
 #if OPENDDS_CONFIG_SECURITY
   {
     GuardType guard(link->strategy_lock_);
-    if (link->send_strategy_) {
-      link->send_strategy()->encode_payload(pub_id, data, subm);
+    if (link->send_strategy_ && !link->send_strategy()->encode_payload(pub_id, data, subm)) {
+      guard.release();
+      g.release();
+      element->data_dropped(true);
+      return 0;
     }
   }
 #endif
@@ -1353,8 +1356,11 @@ RtpsUdpDataLink::customize_queue_element_non_reliable_i(
 
   {
     GuardType guard2(strategy_lock_);
-    if (send_strategy_) {
-      send_strategy()->encode_payload(pub_id, data, subm);
+    if (send_strategy_ && !send_strategy()->encode_payload(pub_id, data, subm)) {
+      guard2.release();
+      guard.release();
+      element->data_dropped(true);
+      return 0;
     }
   }
 #endif
