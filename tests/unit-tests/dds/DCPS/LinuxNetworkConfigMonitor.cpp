@@ -283,11 +283,7 @@ TEST(dds_DCPS_LinuxNetworkConfigMonitor, dellink_unregisters_interface)
   EXPECT_EQ(infos[0].instance_state, DDS::NOT_ALIVE_DISPOSED_INSTANCE_STATE);
 }
 
-// At startup an interface can be administratively down while its address is
-// already configured (the link is brought up afterwards). The address must not
-// be published until the link comes up: publishing it while down would make the
-// later rejoin a no-op (set() deduplicates), so the transport would bind to an
-// address it cannot use and never retry once the interface became usable.
+// An address configured while the link is down is published only once the link comes up.
 TEST(dds_DCPS_LinuxNetworkConfigMonitor, addr_while_link_down_is_published_only_when_link_comes_up)
 {
   Fixture f;
