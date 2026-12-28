@@ -184,7 +184,7 @@ void stress_test(const DDS::DataWriter_var& dw,
   }
 }
 
-void drain_test(DistributedConditionSet_rch dcs, const DDS::DomainParticipant_var& participant)
+bool drain_test(DistributedConditionSet_rch dcs, const DDS::DomainParticipant_var& participant)
 {
   DDS::Subscriber_var bits = participant->get_builtin_subscriber();
   DDS::DataReader_var dr = bits->lookup_datareader(OpenDDS::DCPS::BUILT_IN_CONNECTION_RECORD_TOPIC);
@@ -226,13 +226,18 @@ void drain_test(DistributedConditionSet_rch dcs, const DDS::DomainParticipant_va
 #endif
       if (!connected && info.instance_state == DDS::ALIVE_INSTANCE_STATE) {
         connected = true;
-        dcs->post("publisher", "connected");
+        dcs->post(args.stay_connected ? "publisher2" : "publisher", "connected");
       } else if (connected && (info.instance_state & DDS::NOT_ALIVE_INSTANCE_STATE)) {
-        return; // exit on transition from connected to disconnected
+        if (args.stay_connected) {
+          ACE_ERROR((LM_ERROR, "ERROR: disconnected from the relay although this partition is not denied\n"));
+          return false;
+        }
+        return true; // exit on transition from connected to disconnected
       }
     }
   }
   ACE_ERROR((LM_ERROR, "ERROR: failed to wait()\n"));
+  return false;
 }
 
 int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
@@ -373,8 +378,10 @@ int ACE_TMAIN(int argc, ACE_TCHAR *argv[])
 
       } else if (args.stress_test) {
         stress_test(dw, participant, type_name, pub);
-      } else if (args.drain_test) {
-        drain_test(dcs, participant);
+      } else if (args.drain_test || args.deny_partitions_test) {
+        if (!drain_test(dcs, participant)) {
+          status = EXIT_FAILURE;
+        }
       } else {
         writer_test(dcs, dw, args.second_pub);
 

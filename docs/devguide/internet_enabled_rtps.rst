@@ -502,7 +502,7 @@ The command-line options specific to ``RtpsRelayControl`` are:
 
   This option may be specified multiple times.
   The argument is ``NAME=value`` designating a configuration parameter to change in the ``RtpsRelay``.
-  ``RtpsRelayControl`` will send thoes changes to the ``RtpsRelay`` via its ``Relay Config Control`` topic and
+  ``RtpsRelayControl`` will send those changes to the ``RtpsRelay`` via its ``Relay Config Control`` topic and
   run until the desired changes are acknowledged by the ``RtpsRelay`` via its ``Relay Config Status`` topic.
 
 .. option:: -ShowAll
@@ -516,7 +516,24 @@ The command-line options specific to ``RtpsRelayControl`` are:
 
   If specified, the ``RtpsRelayControl`` process will keep running until terminated by the user.
   This is also the behavior when there is no specified ``-RelayId``.
-  Then default (when run with ``-RelayId``) is to exit the process when requested settings are complete.
+  The default (when run with ``-RelayId``) is to exit the process when requested settings are complete.
+
+.. option:: -Deny <string>
+
+  This option may be specified multiple times.
+  The argument is a client partition name.
+  The ``RtpsRelay`` stops responding to STUN requests from client participants in a denied partition, as with ``Draining`` (see ``RTPS_RELAY_DRAIN_STATE`` below), but it does not stop forwarding their messages.
+  Clients should monitor the :ref:`built_in_topics--openddsconnectionrecord-topic` and find a new relay instance when STUN responses cease.
+  A partition stays denied for :option:`RtpsRelay -DeniedPartitionsTimeout`.
+  ``RtpsRelayControl`` sends the denied partitions to all ``RtpsRelay`` instances via the ``Relay Denied Partitions`` topic, regardless of ``-RelayId``.
+  It waits until :option:`-DeniedPartitionsReadersCount` relay instances have matched before sending.
+  If ``-Set`` options are also given, the denied partitions are sent after the ``RtpsRelay`` instance specified by ``-RelayId`` reports the requested configuration changes.
+
+.. option:: -DeniedPartitionsReadersCount <integer>
+
+  Specifies the number of readers of the ``Relay Denied Partitions`` topic to wait for before sending the denied partitions specified by the ``-Deny`` option.
+  Set this to the number of ``RtpsRelay`` instances that should receive the denied partitions; relay instances that start later do not receive them.
+  The default is 1.
 
 Parameters that may be dynamically configured in the ``RtpsRelay`` include:
 
