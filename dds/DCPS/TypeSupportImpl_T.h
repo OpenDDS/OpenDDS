@@ -64,14 +64,14 @@ public:
     return MarshalTraitsType::max_extensibility_level();
   }
 
-  SerializedSizeBound serialized_size_bound(const Encoding& encoding) const
+  SerializedSizeBound serialized_size_bound(const Encoding& enc) const
   {
-    return MarshalTraitsType::serialized_size_bound(encoding);
+    return MarshalTraitsType::serialized_size_bound(enc);
   }
 
-  SerializedSizeBound key_only_serialized_size_bound(const Encoding& encoding) const
+  SerializedSizeBound key_only_serialized_size_bound(const Encoding& enc) const
   {
-    return MarshalTraitsType::key_only_serialized_size_bound(encoding);
+    return MarshalTraitsType::key_only_serialized_size_bound(enc);
   }
 
 #ifndef OPENDDS_SAFETY_PROFILE

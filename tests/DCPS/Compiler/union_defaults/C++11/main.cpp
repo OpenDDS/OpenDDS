@@ -170,7 +170,7 @@ TEST(UnionDefault, u8_implicit_default_for_only_value_without_label)
   Unions::U8AllButOne u;
   u._default();
   EXPECT_EQ(100, u._d());
-  check_implicit_default_read<Unions::U8AllButOne>(100);
+  check_implicit_default_read<Unions::U8AllButOne, uint8_t>(100);
 }
 
 TEST(UnionDefault, char_implicit_default_for_only_value_without_label)
@@ -186,7 +186,7 @@ TEST(UnionDefault, i8_implicit_default_for_only_value_without_label)
   Unions::I8AllButNeg1 u;
   u._default();
   EXPECT_EQ(-1, u._d());
-  check_implicit_default_read<Unions::I8AllButNeg1>(-1);
+  check_implicit_default_read<Unions::I8AllButNeg1, int8_t>(-1);
 }
 
 TEST(UnionDefault, u8_implicit_default_over_127)
@@ -194,7 +194,7 @@ TEST(UnionDefault, u8_implicit_default_over_127)
   Unions::U8AllBut200 u;
   u._default();
   EXPECT_EQ(200, u._d());
-  check_implicit_default_read<Unions::U8AllBut200>(200);
+  check_implicit_default_read<Unions::U8AllBut200, uint8_t>(200);
 }
 
 TEST(UnionDefault, i8_default_branch_with_over_127_labels)

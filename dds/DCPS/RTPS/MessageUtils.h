@@ -60,22 +60,22 @@ void marshal_key_hash(const T& msg, KeyHash_t& hash)
   static const size_t hash_limit = 16;
   std::memset(hash.value, 0, hash_limit);
 
-  const Encoding encoding(Encoding::KIND_XCDR1, DCPS::ENDIAN_BIG);
+  const Encoding enc(Encoding::KIND_XCDR1, DCPS::ENDIAN_BIG);
   const OpenDDS::DCPS::SerializedSizeBound bound =
-    Traits::key_only_serialized_size_bound(encoding);
+    Traits::key_only_serialized_size_bound(enc);
 
   if (bound && bound.get() <= hash_limit) {
     // If it is bounded and can always fit in 16 bytes, we will use the
     // marshaled key
     ACE_Message_Block mb(hash_limit);
-    Serializer out_serializer(&mb, encoding);
+    Serializer out_serializer(&mb, enc);
     out_serializer << ko;
     std::memcpy(hash.value, mb.rd_ptr(), mb.length());
 
   } else {
     // We will use the hash of the marshaled key
-    ACE_Message_Block mb(serialized_size(encoding, ko));
-    Serializer out_serializer(&mb, encoding);
+    ACE_Message_Block mb(serialized_size(enc, ko));
+    Serializer out_serializer(&mb, enc);
     out_serializer << ko;
 
     DCPS::MD5Hash(hash.value, mb.rd_ptr(), mb.length());
