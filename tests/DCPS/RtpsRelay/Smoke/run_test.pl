@@ -87,6 +87,8 @@ $test->process("relay1", "$ENV{DDS_ROOT}/bin/RtpsRelay", get_relay_args(1) . $re
 $test->process("relay2", "$ENV{DDS_ROOT}/bin/RtpsRelay", get_relay_args(2) . $relay_security_opts) unless uses_one_relay();
 $test->process("publisher", "publisher", "-ORBDebugLevel 1 -DCPSConfigFile". $pub_ini . $pub_sub_security_opts . $pub_extra_args);
 $test->process("subscriber", "subscriber", "-ORBDebugLevel 1 -DCPSConfigFile" . $sub_ini . $pub_sub_security_opts);
+# In a partition that is not denied, so it must stay connected.
+$test->process("publisher2", "publisher", "-ORBDebugLevel 1 -DCPSConfigFile" . $pub_ini . $pub_sub_security_opts . " -r -k -p Other") if $test->flag('deny_partitions');
 $test->process("metachecker", "metachecker", "127.0.0.1:8081");
 $test->process("control1", "$ENV{DDS_ROOT}/bin/RtpsRelayControl", "-RelayId relay1 -DCPSConfigFile relay1.ini $control_args");
 
@@ -116,9 +118,16 @@ if ($test->flag('join')) {
 $test->start_process("metachecker");
 
 if ($test->flag('draining') || $test->flag('deny_partitions')) {
+    $test->start_process("publisher2") if $test->flag('deny_partitions');
     $test->wait_for('publisher', 'connected', max_wait => 5);
+    $test->wait_for('publisher2', 'connected', max_wait => 5) if $test->flag('deny_partitions');
     $test->start_process("control1");
     $test->wait_kill("publisher", 30);
+    if ($test->flag('deny_partitions')) {
+        # publisher2 exits with an error if it is disconnected
+        sleep 5;
+        $test->kill_process(5, "publisher2");
+    }
     $test->kill_process(5, "control1");
 }
 
