@@ -19,6 +19,7 @@
 
 #include <dds/DdsDynamicDataC.h>
 
+#include <exception>
 #include <string>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
@@ -115,12 +116,18 @@ public:
 
   /**
    * Returns true if the unserialized sample matches the filter.
+   * A sample that can't be evaluated, for example because the filter uses an
+   * absent optional member, doesn't match.
    */
   template<typename T>
   bool eval(const T& sample, const DDS::StringSeq& params, bool like_char_classes = true) const
   {
-    DeserializedForEval data(&sample, getMetaStruct<T>(), params, like_char_classes);
-    return eval_i(data);
+    try {
+      DeserializedForEval data(&sample, getMetaStruct<T>(), params, like_char_classes);
+      return eval_i(data);
+    } catch (const std::exception&) {
+      return false;
+    }
   }
 
   /**
