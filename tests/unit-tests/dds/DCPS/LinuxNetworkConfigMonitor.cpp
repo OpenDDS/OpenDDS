@@ -308,4 +308,31 @@ TEST(dds_DCPS_LinuxNetworkConfigMonitor, addr_while_link_down_is_published_only_
   EXPECT_EQ(samples[0].address, expected_address("192.168.1.5"));
 }
 
+// Of two addresses configured while the link is down, the one removed before the link comes up is never published.
+TEST(dds_DCPS_LinuxNetworkConfigMonitor, addr_removed_while_link_down_is_not_published_when_link_comes_up)
+{
+  Fixture f;
+  NetlinkMessage link_down = make_link_message(RTM_NEWLINK, 1, "eth0", DOWN_FLAGS);
+  f.process(link_down);
+  NetlinkMessage addr1 = make_addr_message(RTM_NEWADDR, 1, "192.168.1.5");
+  f.process(addr1);
+  NetlinkMessage addr2 = make_addr_message(RTM_NEWADDR, 1, "192.168.1.6");
+  f.process(addr2);
+  NetlinkMessage del_addr1 = make_addr_message(RTM_DELADDR, 1, "192.168.1.5");
+  f.process(del_addr1);
+
+  ReaderType::SampleSequence samples;
+  InternalSampleInfoSequence infos;
+  f.take(samples, infos);
+  EXPECT_EQ(samples.size(), 0u);
+
+  NetlinkMessage link_up = make_link_message(RTM_NEWLINK, 1, "eth0", UP_FLAGS);
+  f.process(link_up);
+  f.take(samples, infos);
+  ASSERT_EQ(samples.size(), 1u);
+  EXPECT_EQ(infos[0].instance_state, DDS::ALIVE_INSTANCE_STATE);
+  EXPECT_EQ(samples[0].name, "eth0");
+  EXPECT_EQ(samples[0].address, expected_address("192.168.1.6"));
+}
+
 #endif // OPENDDS_LINUX_NETWORK_CONFIG_MONITOR
