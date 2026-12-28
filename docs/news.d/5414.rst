@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5414
 
 .. news-start-section: Fixes
 - With the IDL-to-C++11 mapping, a sample that doesn't have an ``@optional`` member used in a content filter, query condition, or multitopic expression now doesn't match it.
