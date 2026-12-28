@@ -17,6 +17,7 @@
 #include "Comparator_T.h"
 #include "RcObject.h"
 #include "Atomic.h"
+#include "optional.h"
 
 #include <dds/DdsDynamicDataC.h>
 
@@ -118,7 +119,7 @@ public:
   /**
    * Returns true if the unserialized sample matches the filter.
    * A sample that can't be evaluated, for example because the filter uses an
-   * absent optional member, doesn't match. The first failure is logged.
+   * absent optional member, doesn't match. The first other failure is logged.
    */
   template<typename T>
   bool eval(const T& sample, const DDS::StringSeq& params, bool like_char_classes = true) const
@@ -126,6 +127,8 @@ public:
     try {
       DeserializedForEval data(&sample, getMetaStruct<T>(), params, like_char_classes);
       return eval_i(data);
+    } catch (const OPENDDS_OPTIONAL_NS::bad_optional_access&) {
+      return false;
     } catch (const std::exception& e) {
       eval_failed(e);
       return false;

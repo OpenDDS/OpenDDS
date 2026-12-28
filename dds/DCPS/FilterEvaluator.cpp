@@ -214,7 +214,7 @@ void FilterEvaluator::eval_failed(const std::exception& e) const
 {
   if (log_level >= LogLevel::Warning && !eval_failure_logged_.exchange(true)) {
     ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: FilterEvaluator::eval: "
-      "samples that \"%C\" can't be evaluated on don't match (only logged once): %C\n",
+      "can't evaluate \"%C\" on a sample, so it doesn't match; later failures aren't logged: %C\n",
       filter_.c_str(), e.what()));
   }
 }
