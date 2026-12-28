@@ -253,7 +253,7 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
   if (ca.subject_name_to_str(rfc2253, XN_FLAG_RFC2253) == 0 && rfc2253 == remote) {
     return false;
   }
-  X509_NAME* const name = ca.x509() ? X509_get_subject_name(ca.x509()) : 0;
+  const X509_NAME* const name = ca.x509() ? X509_get_subject_name(ca.x509()) : 0;
   char* const oneline = name ? X509_NAME_oneline(name, 0, 0) : 0;
   if (oneline) {
     const bool match = std::strcmp(oneline, remote) == 0;
