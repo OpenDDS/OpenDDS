@@ -1,6 +1,6 @@
 .. news-prs: 5408
 
 .. news-start-section: Fixes
-- Fixed a crash in ``==``, ``!=``, and ``<`` for FACE strings when only the right side is null.
+- In structs generated with :option:`opendds_idl -Lface` (FACE C++ mapping), comparing string members or string array elements no longer crashes when one string is null.
 
 .. news-end-section
