@@ -17,6 +17,7 @@
 #include "GuidConverter.h"
 #include "EncapsulationHeader.h"
 #include "WildcardPattern.h"
+#include "debug.h"
 
 #include <stdexcept>
 #include <cctype>
@@ -81,6 +82,8 @@ FilterEvaluator::FilterEvaluator(const char* filter, bool allowOrderBy)
   : extended_grammar_(false)
   , number_parameters_(0)
   , filter_root_(0)
+  , filter_(filter)
+  , eval_failure_logged_(false)
 {
   if (!within_nesting_limit(filter)) {
     throw std::runtime_error("Expression exceeds the maximum nesting depth");
@@ -109,6 +112,8 @@ FilterEvaluator::FilterEvaluator(const AstNodeWrapper& yardNode)
   : extended_grammar_(false)
   , number_parameters_(0)
   , filter_root_(walkAst(yardNode))
+  , filter_(toString(yardNode))
+  , eval_failure_logged_(false)
 {
 }
 
@@ -203,6 +208,15 @@ FilterEvaluator::SerializedForEval::lookup(const char* field) const
 FilterEvaluator::~FilterEvaluator()
 {
   delete filter_root_;
+}
+
+void FilterEvaluator::eval_failed(const std::exception& e) const
+{
+  if (log_level >= LogLevel::Warning && !eval_failure_logged_.exchange(true)) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: FilterEvaluator::eval: "
+      "samples that \"%C\" can't be evaluated on don't match (only logged once): %C\n",
+      filter_.c_str(), e.what()));
+  }
 }
 
 bool FilterEvaluator::has_non_key_fields(const TypeSupportImpl& ts) const

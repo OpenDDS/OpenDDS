@@ -108,6 +108,9 @@ Each predicate is a logical expression taking one of two forms:
 
 Any number of predicates can be combined through the use of parenthesis and the Boolean operators ``AND``, ``OR``, and ``NOT`` to form a filter expression.
 
+With the IDL-to-C++11 mapping, a sample that doesn't have an ``@optional`` member used in the filter expression doesn't match it, even when the member is only used in one side of an ``OR``.
+A filter expression that can't be evaluated on a sample for another reason, like a field name that doesn't exist, doesn't match it either, and OpenDDS logs a warning the first time that happens for each filter expression.
+
 .. _content_subscription_profile--filter-expression-extensions:
 
 Filter Expression Extensions

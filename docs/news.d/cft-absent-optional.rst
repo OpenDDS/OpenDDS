@@ -1,8 +1,9 @@
 .. news-prs: 0
 
 .. news-start-section: Fixes
-- A content filter or query condition that uses an ``@optional`` member no longer throws when a sample doesn't have that member.
-  Such a sample doesn't match.
-  Before, ``write`` threw the exception to the application, or the process receiving the sample was terminated.
+- With the IDL-to-C++11 mapping, a sample that doesn't have an ``@optional`` member used in a content filter, query condition, or multitopic expression now doesn't match it.
+  Before, the evaluation threw an exception: ``write`` and ``read_w_condition`` threw it to the application, and a data reader receiving the sample terminated the process.
+  The sample doesn't match even when the member is only used in one side of an ``OR``, as in ``a = 3 OR b = 20``.
+- A content filter or query condition that can't be evaluated on a sample, like one that uses a field name that doesn't exist, now doesn't match it instead of throwing, and logs a warning the first time.
 
 .. news-end-section

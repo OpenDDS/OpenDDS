@@ -10,8 +10,10 @@
 
 #include <ace/OS_NS_unistd.h>
 
+#include <cstdint>
 #include <iostream>
 #include <set>
+#include <string>
 
 namespace {
 
@@ -20,8 +22,8 @@ typedef std::set<int32_t> Ids;
 std::string to_string(const Ids& ids)
 {
   std::string s;
-  for (Ids::const_iterator i = ids.begin(); i != ids.end(); ++i) {
-    s += (s.empty() ? "" : ",") + std::to_string(*i);
+  for (const auto id : ids) {
+    s += (s.empty() ? "" : ",") + std::to_string(id);
   }
   return "{" + s + "}";
 }
@@ -146,6 +148,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
     ok = check("reader", reader, all) && ok;
     ok = check("content-filtered reader", cft_reader, with_a3) && ok;
 
+#ifndef OPENDDS_NO_QUERY_CONDITION
     DDS::QueryCondition_var qc = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
       DDS::ANY_VIEW_STATE, DDS::ANY_INSTANCE_STATE, "a = 3", DDS::StringSeq());
     const Ids qc_ids = read_ids(reader, qc);
@@ -154,6 +157,16 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
       ok = false;
     }
     reader->delete_readcondition(qc);
+
+    // Sample 2 is checked before sample 3 matches
+    DDS::QueryCondition_var qc5 = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
+      DDS::ANY_VIEW_STATE, DDS::ANY_INSTANCE_STATE, "a = 5", DDS::StringSeq());
+    if (!qc5->get_trigger_value()) {
+      std::cerr << "ERROR: query condition for a = 5 isn't triggered" << std::endl;
+      ok = false;
+    }
+    reader->delete_readcondition(qc5);
+#endif
 
     participant->delete_contained_entities();
     dpf->delete_participant(participant);

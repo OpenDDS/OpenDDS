@@ -16,6 +16,7 @@
 #include "PoolAllocator.h"
 #include "Comparator_T.h"
 #include "RcObject.h"
+#include "Atomic.h"
 
 #include <dds/DdsDynamicDataC.h>
 
@@ -117,7 +118,7 @@ public:
   /**
    * Returns true if the unserialized sample matches the filter.
    * A sample that can't be evaluated, for example because the filter uses an
-   * absent optional member, doesn't match.
+   * absent optional member, doesn't match. The first failure is logged.
    */
   template<typename T>
   bool eval(const T& sample, const DDS::StringSeq& params, bool like_char_classes = true) const
@@ -125,7 +126,8 @@ public:
     try {
       DeserializedForEval data(&sample, getMetaStruct<T>(), params, like_char_classes);
       return eval_i(data);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+      eval_failed(e);
       return false;
     }
   }
@@ -186,6 +188,7 @@ private:
   };
 
   bool eval_i(DataForEval& data) const;
+  void eval_failed(const std::exception& e) const;
 
   // walkAst sets these, so they're declared before filter_root_
   bool extended_grammar_;
@@ -196,6 +199,8 @@ private:
   OPENDDS_VECTOR(size_t) like_params_;
   EvalNode* filter_root_;
   OPENDDS_VECTOR(OPENDDS_STRING) order_bys_;
+  const OPENDDS_STRING filter_;
+  mutable Atomic<bool> eval_failure_logged_;
 };
 
 class OpenDDS_Dcps_Export MetaStruct {
