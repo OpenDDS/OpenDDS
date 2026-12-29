@@ -27,6 +27,11 @@ OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 namespace OpenDDS {
 namespace DCPS {
 
+class bad_optional_access : public std::runtime_error {
+public:
+  bad_optional_access() : std::runtime_error("bad_optional_access") {}
+};
+
 template <typename T>
 class optional : public SafeBool_T<optional<T> > {
 public:
@@ -118,7 +123,7 @@ public:
   T& value()
   {
     if (!has_value()) {
-      throw std::runtime_error("bad_optional_access");
+      throw bad_optional_access();
     }
     return *value_;
   }
@@ -126,7 +131,7 @@ public:
   const T& value() const
   {
     if (!has_value()) {
-      throw std::runtime_error("bad_optional_access");
+      throw bad_optional_access();
     }
     return *value_;
   }

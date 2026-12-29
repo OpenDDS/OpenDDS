@@ -1,0 +1,10 @@
+project: dcpsexe, dcps_test, dcps_rtps_udp, opendds_cxx11, content_subscription {
+  exename = OptionalFilter
+  requires += content_filtered_topic
+  TypeSupport_Files {
+    OptionalFilter.idl
+  }
+  Source_Files {
+    OptionalFilter.cpp
+  }
+}
