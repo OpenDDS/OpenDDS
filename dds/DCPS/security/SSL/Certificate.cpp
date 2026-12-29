@@ -279,7 +279,7 @@ int Certificate::subject_name_to_str(std::string& dst,
 
   if (x_) {
     /* Do not free name! */
-    X509_NAME* name = X509_get_subject_name(x_);
+    OPENDDS_OPENSSL_CONST X509_NAME* name = X509_get_subject_name(x_);
     if (name) {
       BIO* buffer = BIO_new(BIO_s_mem());
       if (buffer) {
@@ -313,7 +313,7 @@ int Certificate::subject_name_to_str(std::string& dst,
 }
 
 namespace {
-  bool entry_type(ASN1_OBJECT* obj, std::string& type)
+  bool entry_type(const ASN1_OBJECT* obj, std::string& type)
   {
     const int nid = OBJ_obj2nid(obj);
     const char* const sn = nid == NID_undef ? 0 : OBJ_nid2sn(nid);
@@ -333,7 +333,7 @@ namespace {
     return true;
   }
 
-  bool entry_value(ASN1_STRING* data, std::string& value)
+  bool entry_value(OPENDDS_OPENSSL_CONST ASN1_STRING* data, std::string& value)
   {
     switch (ASN1_STRING_type(data)) {
     case V_ASN1_UTF8STRING:
@@ -364,7 +364,7 @@ int Certificate::subject_name(SubjectName& dst) const
 {
   dst = SubjectName();
   /* Do not free name! */
-  X509_NAME* const name = x_ ? X509_get_subject_name(x_) : 0;
+  OPENDDS_OPENSSL_CONST X509_NAME* const name = x_ ? X509_get_subject_name(x_) : 0;
   if (!name) {
     return 1;
   }
@@ -372,7 +372,7 @@ int Certificate::subject_name(SubjectName& dst) const
   SubjectName result;
   int set = -1;
   for (int i = 0, count = X509_NAME_entry_count(name); i < count; ++i) {
-    X509_NAME_ENTRY* const entry = X509_NAME_get_entry(name, i);
+    OPENDDS_OPENSSL_CONST X509_NAME_ENTRY* const entry = X509_NAME_get_entry(name, i);
     if (X509_NAME_ENTRY_set(entry) != set) {
       set = X509_NAME_ENTRY_set(entry);
       result.attr_vec_.push_back(SubjectName::AttrInRDN());
@@ -398,7 +398,7 @@ int Certificate::subject_name_digest(std::vector<CORBA::Octet>& dst) const
   if (!x_) return 1;
 
   /* Do not free name! */
-  X509_NAME* name = X509_get_subject_name(x_);
+  const X509_NAME* name = X509_get_subject_name(x_);
   if (0 == name) {
     OPENDDS_SSL_LOG_ERR("X509_get_subject_name failed");
     return 1;
