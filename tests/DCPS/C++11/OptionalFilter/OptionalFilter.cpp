@@ -149,14 +149,22 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
     ok = check("content-filtered reader", cft_reader, with_a3) && ok;
 
 #ifndef OPENDDS_NO_QUERY_CONDITION
-    DDS::QueryCondition_var qc = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
-      DDS::ANY_VIEW_STATE, DDS::ANY_INSTANCE_STATE, "a = 3", DDS::StringSeq());
-    const Ids qc_ids = read_ids(reader, qc);
-    if (qc_ids != with_a3) {
-      std::cerr << "ERROR: query condition has " << to_string(qc_ids) << ", expected " << to_string(with_a3) << std::endl;
-      ok = false;
-    }
-    reader->delete_readcondition(qc);
+    const auto check_qc = [&](const char* expression, const Ids& expected) {
+      DDS::QueryCondition_var qc = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
+        DDS::ANY_VIEW_STATE, DDS::ANY_INSTANCE_STATE, expression, DDS::StringSeq());
+      const Ids qc_ids = read_ids(reader, qc);
+      if (qc_ids != expected) {
+        std::cerr << "ERROR: query condition \"" << expression << "\" has " << to_string(qc_ids)
+                  << ", expected " << to_string(expected) << std::endl;
+        ok = false;
+      }
+      reader->delete_readcondition(qc);
+    };
+    check_qc("a = 3", with_a3);
+    // Evaluation stops at the absent a, unless OR's left side already matched
+    check_qc("a = 3 OR b = 20", with_a3);
+    check_qc("b = 20 OR a = 3", {1, 2, 4});
+    check_qc("NOT (a = 3)", {3});
 
     // Sample 2 is checked before sample 3 matches
     DDS::QueryCondition_var qc5 = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
