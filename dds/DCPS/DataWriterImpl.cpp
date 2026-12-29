@@ -2375,8 +2375,8 @@ DataWriterImpl::filter_out(const DataSampleElement& elt,
       return !evaluator.eval(elt.get_sample()->cont(), encoding_mode_.encoding(),
                              *type_support_, expression_params, filterClassName != "DDSSQL");
     } catch (const std::runtime_error&) {
-      // if the eval fails, the throws will do the logging
-      // return false here so that the sample is not filtered
+      // A filter that can't be evaluated (such as one with an out-of-range
+      // parameter) doesn't filter out the sample.
       return false;
     }
   } else {
@@ -3269,8 +3269,13 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
         if (!filter_out.ptr()) {
           filter_out = new OpenDDS::DCPS::GUIDSeq;
         }
-        if (!sample.eval(*ri.eval_, ri.expression_params_, ri.filter_class_name_ != "DDSSQL")) {
-          push_back(filter_out.inout(), iter->first);
+        try {
+          if (!sample.eval(*ri.eval_, ri.expression_params_, ri.filter_class_name_ != "DDSSQL")) {
+            push_back(filter_out.inout(), iter->first);
+          }
+        } catch (const std::runtime_error&) {
+          // A filter that can't be evaluated (such as one with an out-of-range
+          // parameter) doesn't filter out the sample.
         }
       }
     }
