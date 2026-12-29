@@ -132,6 +132,63 @@ void test_union_cmp(bool& failed)
     failed = true;
     ACE_ERROR((LM_ERROR, "test_union_cmp: B85 equality failed\n"));
   }
+
+  B41 matrix = {{1, 2, 3}, {4, 5, 6}};
+  b1.b_85_3(matrix);
+  b2.b_85_3(matrix);
+  if (!(b1 == b1) || b1 != b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 array inequality failed\n"));
+  }
+  matrix[1][2] = 99;
+  b2.b_85_3(matrix);
+  if (b1 == b2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 array equality failed\n"));
+  }
+  // _d() alone selects an array member that was never set
+  B85 no_array;
+  no_array._d(3);
+  if (no_array != no_array || no_array == b1 || b1 == no_array) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B85 null array comparison failed\n"));
+  }
+
+  B44 strings;
+  strings[0] = "hi";
+  strings[1] = "there";
+  B86 s1, s2;
+  s1.b_85_1(strings);
+  s2.b_85_1(strings);
+  if (s1 != s2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B86 string array inequality failed\n"));
+  }
+  strings[1] = static_cast<char*>(0);
+  s2.b_85_1(strings);
+  if (s1 == s2 || s2 == s1) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: B86 string array equality failed\n"));
+  }
+
+  Xyz::AUnion str1, str2;
+  str1.rsv("hi");
+  str2.rsv("hi");
+  if (str1 != str2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: AUnion string inequality failed\n"));
+  }
+  str2.rsv("there");
+  if (str1 == str2) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: AUnion string equality failed\n"));
+  }
+  str1.rsv("");
+  str2.rsv(static_cast<char*>(0));
+  if (str2 != str2 || str1 == str2 || str2 == str1) {
+    failed = true;
+    ACE_ERROR((LM_ERROR, "test_union_cmp: AUnion null string comparison failed\n"));
+  }
 }
 
 // this test tests the opendds_idl generated code for type XyZ::Foo from idl_test1_lib.
