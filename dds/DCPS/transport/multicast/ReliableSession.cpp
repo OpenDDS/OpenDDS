@@ -497,6 +497,9 @@ ReliableSession::nak_received(const Message_Block_Ptr& control)
   const TransportHeader& header =
     this->link_->receive_strategy()->received_header();
 
+  // Not from the remote peer for this session.
+  if (this->remote_peer_ != header.source_) return;
+
   Serializer serializer(control.get(), reliable_session_encoding_kind, header.swap_bytes());
 
   MulticastPeer local_peer;
@@ -530,9 +533,8 @@ ReliableSession::nak_received(const Message_Block_Ptr& control)
     ranges.push_back(range);
   }
 
-  // Ignore sample if not destined for us:
-  if ((local_peer != this->link_->local_peer())        // Not to us.
-    || (this->remote_peer_ != header.source_)) return; // Not from the remote peer for this session.
+  // Ignore sample if not destined for us, or if it has no ranges.
+  if (local_peer != this->link_->local_peer() || ranges.empty()) return;
 
   SingleSendBuffer* send_buffer = this->link_->send_buffer();
   // Broadcast a MULTICAST_NAKACK control sample before resending to suppress
