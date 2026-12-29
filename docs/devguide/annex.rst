@@ -29,7 +29,19 @@ Simplified, this consists of the following:
   Will match a single character specified in the brackets.
   For example ``a[bc]`` matches ``ab`` and ``ac``.
   Can also use ranges, for example ``a[b-d]`` matches ``ab``, ``ac``, and ``ad``.
+  A ``!`` or ``^`` right after the ``[`` matches any character not in the brackets, for example ``a[!bc]`` matches ``ad`` but not ``ab``.
+  A ``]`` right after the ``[``, ``!``, or ``^`` is a plain character, as is a ``-`` at the start or end.
+  The character classes of the C locale, such as ``[[:digit:]]``, can also be used, as can single characters written as ``[.c.]`` or ``[=c=]``.
 
 ``\``
   Will escape the following character.
   For example ``\?`` just matches ``?`` and ``\\`` matches ``\``.
+
+OpenDDS implements these rules itself, so they work the same on every platform.
+They follow glibc's ``fnmatch()`` with no flags in the C locale:
+
+* ``\`` also escapes the next character inside brackets.
+* A ``[`` with no closing ``]`` is a plain character.
+* A range whose end comes before its start, such as ``[c-a]``, matches nothing.
+* A pattern that ends with ``\`` or uses an unknown class, such as ``[[:bogus:]]``, never matches.
+* ``/`` and a leading ``.`` are plain characters.

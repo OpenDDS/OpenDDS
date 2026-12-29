@@ -134,6 +134,26 @@ To shorten the runtime of the continuous integration, some other builds will not
 All builds with safety profile disabled and ownership profile enabled, will run the :ghfile:`tests/cmake` tests.
 Test runs which only contain CMake tests are prefixed by ``cmake_``.
 
+Local Composite Actions
+=======================
+
+The workflow uses local composite actions in :ghfile:`.github/actions` to share steps across jobs.
+Because the workflow checks out the repository into ``OpenDDS``, it calls them with
+``uses: ./OpenDDS/.github/actions/<action-name>`` after the ``checkout OpenDDS`` step.
+Keep the action definitions available at that path until post-job cleanup finishes.
+The Windows x86 jobs that move the checkout to ``C:\OpenDDS`` copy ``.github`` back to the original workspace path for this reason.
+
+* ``checkout-deps`` checks out ACE_TAO when ``ace-tao-path`` is set, and checks out MPC unless ``mpc`` is ``false``.
+* ``ace-tao-cache`` restores an ACE_TAO archive and exposes a ``cache-hit`` output so callers can skip building and packing on a cache hit.
+* ``pack-artifact`` archives build outputs and uploads them. With ``skip-pack`` set, it uploads the archive already restored from cache.
+* ``extract-artifact`` downloads and extracts an archive from an earlier job and can remove the archive after extraction.
+* ``run-autobuild`` and ``run-autobuild-windows`` check out autobuild, run the requested tests, and upload the logs. The former is used on Linux and macOS, and the latter loads ``setenv.cmd`` on Windows.
+* ``scoreboard-upload`` checks the autobuild results and uploads logs to the scoreboard only on the configured branch of the upstream repository.
+* ``setup-vcpkg`` creates a manifest at the workspace root and installs the requested Windows dependencies from that manifest.
+
+Job-specific configure and build steps stay in the workflow, as do the problem matcher registrations checked by the workflow linter.
+Some jobs also keep custom packaging or test steps inline.
+
 .. _github-actions-art:
 
 .lst Files
@@ -179,8 +199,8 @@ Test Results
 ============
 
 The tests are run using `autobuild <https://github.com/DOCGroup/autobuild>`_ which creates a number of output files that are turned into a GitHub artifact.
-This artifact is processed by the "check results" step which uses the script :ghfile:`tools/scripts/autobuild_brief_html_to_text.pl` to catch failures and print them in an organized manner.
-Due to this being a part of the "test" jobs, the results of each run will appear as soon as the job is finished.
+The ``scoreboard-upload`` action, or an inline ``check results`` step in some jobs, uses :ghfile:`tools/scripts/autobuild_brief_html_to_text.pl` to summarize the local logs and fails the job if the summary does not report zero failures.
+The uploaded artifact is available for further debugging.
 
 Artifacts
 =========
@@ -220,5 +240,8 @@ It should be opened in either a text editor or Firefox, as Chrome will have issu
 Caching
 ========
 
-The OpenDDS workflows create .tar.xz archives of certain build artifacts which can then be up uploaded and shared between jobs (and the user) as part of GitHub Actions' "artifact" API.
-A cache key comparison made using the relevant git commit SHA will determine whether to rebuild the artifact, or to use the cached artifact.
+The workflow uses the GitHub Actions cache to reuse build archives across runs, and uploads them as artifacts to share with downstream jobs.
+For jobs using ``ace-tao-cache``, the key includes ``key-version``, the job ID, the ACE_TAO ref and commit SHA, the compiler version, and optionally the JDK version.
+On a cache miss the job builds and packs a new archive, which the cache action saves after a successful job.
+On a cache hit the job skips those steps and uploads the restored archive.
+Bump ``key-version`` for a job to force a rebuild when a change to its build or packaging steps is not reflected in the other parts of the key.

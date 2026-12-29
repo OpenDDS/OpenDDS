@@ -63,7 +63,7 @@ struct OpenDDS_Dcps_Export Value {
 
   bool operator==(const Value& v) const;
   bool operator<(const Value& v) const;
-  bool like(const Value& v) const;
+  bool like(const Value& v, bool char_classes) const;
   Value operator%(const Value& v) const;
 
   enum Type {VAL_BOOL, VAL_INT, VAL_UINT, VAL_I64, VAL_UI64, VAL_FLOAT,
@@ -108,15 +108,18 @@ public:
 
   size_t number_parameters() const { return number_parameters_; }
 
+  /// Whether a parameter used as a LIKE pattern has a character class
+  bool like_param_has_char_class(const DDS::StringSeq& params) const;
+
   bool has_non_key_fields(const TypeSupportImpl& ts) const;
 
   /**
    * Returns true if the unserialized sample matches the filter.
    */
   template<typename T>
-  bool eval(const T& sample, const DDS::StringSeq& params) const
+  bool eval(const T& sample, const DDS::StringSeq& params, bool like_char_classes = true) const
   {
-    DeserializedForEval data(&sample, getMetaStruct<T>(), params);
+    DeserializedForEval data(&sample, getMetaStruct<T>(), params, like_char_classes);
     return eval_i(data);
   }
 
@@ -125,9 +128,9 @@ public:
    */
   bool eval(ACE_Message_Block* serializedSample, Encoding encoding,
             TypeSupportImpl& typeSupport,
-            const DDS::StringSeq& params) const
+            const DDS::StringSeq& params, bool like_char_classes = true) const
   {
-    SerializedForEval data(serializedSample, typeSupport, params, encoding);
+    SerializedForEval data(serializedSample, typeSupport, params, encoding, like_char_classes);
     return eval_i(data);
   }
 
@@ -135,12 +138,13 @@ public:
   class Operand;
 
   struct OpenDDS_Dcps_Export DataForEval {
-    DataForEval(const MetaStruct& meta, const DDS::StringSeq& params)
-      : meta_(meta), params_(params) {}
+    DataForEval(const MetaStruct& meta, const DDS::StringSeq& params, bool like_char_classes)
+      : meta_(meta), params_(params), like_char_classes_(like_char_classes) {}
     virtual ~DataForEval();
     virtual Value lookup(const char* field) const = 0;
     const MetaStruct& meta_;
     const DDS::StringSeq& params_;
+    const bool like_char_classes_;
   private:
     DataForEval(const DataForEval&);
     DataForEval& operator=(const DataForEval&);
@@ -155,8 +159,8 @@ private:
 
   struct OpenDDS_Dcps_Export DeserializedForEval : DataForEval {
     DeserializedForEval(const void* data, const MetaStruct& meta,
-                        const DDS::StringSeq& params)
-      : DataForEval(meta, params), deserialized_(data) {}
+                        const DDS::StringSeq& params, bool like_char_classes)
+      : DataForEval(meta, params, like_char_classes), deserialized_(data) {}
     virtual ~DeserializedForEval();
     Value lookup(const char* field) const;
     const void* const deserialized_;
@@ -164,7 +168,8 @@ private:
 
   struct SerializedForEval : DataForEval {
     SerializedForEval(ACE_Message_Block* data, TypeSupportImpl& type_support,
-                      const DDS::StringSeq& params, Encoding encoding);
+                      const DDS::StringSeq& params, Encoding encoding,
+                      bool like_char_classes);
     Value lookup(const char* field) const;
     ACE_Message_Block* serialized_;
     Encoding encoding_;
@@ -175,13 +180,15 @@ private:
 
   bool eval_i(DataForEval& data) const;
 
+  // walkAst sets these, so they're declared before filter_root_
   bool extended_grammar_;
-  EvalNode* filter_root_;
-  OPENDDS_VECTOR(OPENDDS_STRING) order_bys_;
   /// Number of parameters used in the filter, this should
   /// match the number of values passed when evaluating the filter
   size_t number_parameters_;
-
+  /// Parameters used as LIKE patterns
+  OPENDDS_VECTOR(size_t) like_params_;
+  EvalNode* filter_root_;
+  OPENDDS_VECTOR(OPENDDS_STRING) order_bys_;
 };
 
 class OpenDDS_Dcps_Export MetaStruct {

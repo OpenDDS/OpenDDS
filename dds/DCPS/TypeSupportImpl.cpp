@@ -17,6 +17,7 @@ namespace OpenDDS {
 namespace DCPS {
 
 const ACE_CDR::Long TypeSupportImpl::TYPE_INFO_DEPENDENT_COUNT_NOT_PROVIDED = -1;
+const ACE_CDR::ULong TypeSupportImpl::TYPE_INFO_MAX_DEPENDENT_TYPEIDS = 32;
 
 TypeSupportImpl::~TypeSupportImpl()
 {}
@@ -155,6 +156,54 @@ namespace {
     }
   }
 
+  // Returns false if a dependency's TypeObject isn't in type_map
+  bool dependencies_with_size(XTypes::TypeIdentifierWithSizeSeq& deps_with_size,
+                              const XTypes::TypeIdentifier& type_id,
+                              const XTypes::TypeMap& type_map,
+                              const char* name,
+                              bool log)
+  {
+    OPENDDS_SET(XTypes::TypeIdentifier) dependencies;
+    XTypes::compute_dependencies(type_map, type_id, dependencies);
+
+    bool all_found = true;
+    OPENDDS_SET(XTypes::TypeIdentifier)::const_iterator it = dependencies.begin();
+    for (; it != dependencies.end(); ++it) {
+      XTypes::TypeMap::const_iterator iter = type_map.find(*it);
+      if (iter != type_map.end()) {
+        const size_t tobj_size = serialized_size(XTypes::get_typeobject_encoding(), iter->second);
+        XTypes::TypeIdentifierWithSize ti_with_size(*it, static_cast<ACE_CDR::ULong>(tobj_size));
+        deps_with_size.append(ti_with_size);
+      } else if (it->kind() == XTypes::TI_STRONGLY_CONNECTED_COMPONENT) {
+        XTypes::TypeIdentifier scc_id(*it);
+        XTypes::TypeObjectSeq seq;
+        seq.length(static_cast<DDS::UInt32>(scc_id.sc_component_id().scc_length));
+        for (ACE_CDR::Long i = 1; i <= scc_id.sc_component_id().scc_length; ++i) {
+          scc_id.sc_component_id().scc_index = i;
+          XTypes::TypeMap::const_iterator pos = type_map.find(scc_id);
+          if (pos != type_map.end()) {
+            seq[static_cast<DDS::UInt32>(i - 1)] = pos->second;
+          } else {
+            all_found = false;
+            if (log) {
+              log_ti_not_found("populate_dependencies_i", name, scc_id);
+            }
+          }
+        }
+        scc_id.sc_component_id().scc_index = 0;
+        const size_t tobj_size = serialized_size(XTypes::get_typeobject_encoding(), seq);
+        XTypes::TypeIdentifierWithSize ti_with_size(scc_id, static_cast<ACE_CDR::ULong>(tobj_size));
+        deps_with_size.append(ti_with_size);
+      } else if (XTypes::has_type_object(*it)) {
+        all_found = false;
+        if (log) {
+          log_ti_not_found("populate_dependencies_i", name, *it);
+        }
+      }
+    }
+    return all_found;
+  }
+
   void add_complete_to_minimal_type_identifier_map(
     const XTypes::TypeLookupService_rch& tls,
     const XTypes::TypeMap& complete_type_map,
@@ -262,6 +311,18 @@ void TypeSupportImpl::to_type_info_i(XTypes::TypeIdentifierWithDependencies& ti_
   }
 
   ti_with_deps.dependent_typeid_count = TYPE_INFO_DEPENDENT_COUNT_NOT_PROVIDED;
+  ti_with_deps.dependent_typeids.length(0);
+  XTypes::TypeIdentifierWithSizeSeq deps;
+  if (pos != type_map.end() &&
+      TheServiceParticipant->type_object_encoding() != Service_Participant::Encoding_WriteOldFormat &&
+      dependencies_with_size(deps, ti, type_map, name(), false)) {
+    ti_with_deps.dependent_typeid_count = static_cast<ACE_CDR::Long>(deps.length());
+    // A shorter list makes peers get the rest with getTypeDependencies
+    if (deps.length() > TYPE_INFO_MAX_DEPENDENT_TYPEIDS) {
+      deps.length(TYPE_INFO_MAX_DEPENDENT_TYPEIDS);
+    }
+    ti_with_deps.dependent_typeids = deps;
+  }
 }
 
 void TypeSupportImpl::to_type_info(TypeInformation& type_info) const
@@ -333,43 +394,13 @@ void TypeSupportImpl::populate_dependencies_i(const XTypes::TypeLookupService_rc
     return;
   }
 
-  OPENDDS_SET(XTypes::TypeIdentifier) dependencies;
   const XTypes::TypeIdentifier& type_id = ek == XTypes::EK_MINIMAL ?
     getMinimalTypeIdentifier() : getCompleteTypeIdentifier();
   const XTypes::TypeMap& type_map = ek == XTypes::EK_MINIMAL ?
     getMinimalTypeMap() : getCompleteTypeMap();
 
-  XTypes::compute_dependencies(type_map, type_id, dependencies);
-
   XTypes::TypeIdentifierWithSizeSeq deps_with_size;
-  OPENDDS_SET(XTypes::TypeIdentifier)::const_iterator it = dependencies.begin();
-  for (; it != dependencies.end(); ++it) {
-    XTypes::TypeMap::const_iterator iter = type_map.find(*it);
-    if (iter != type_map.end()) {
-      const size_t tobj_size = serialized_size(XTypes::get_typeobject_encoding(), iter->second);
-      XTypes::TypeIdentifierWithSize ti_with_size(*it, static_cast<ACE_CDR::ULong>(tobj_size));
-      deps_with_size.append(ti_with_size);
-    } else if (it->kind() == XTypes::TI_STRONGLY_CONNECTED_COMPONENT) {
-      XTypes::TypeIdentifier scc_id(*it);
-      XTypes::TypeObjectSeq seq;
-      seq.length(static_cast<DDS::UInt32>(scc_id.sc_component_id().scc_length));
-      for (ACE_CDR::Long i = 1; i <= scc_id.sc_component_id().scc_length; ++i) {
-        scc_id.sc_component_id().scc_index = i;
-        XTypes::TypeMap::const_iterator pos = type_map.find(scc_id);
-        if (pos != type_map.end()) {
-          seq[static_cast<DDS::UInt32>(i - 1)] = pos->second;
-        } else {
-          log_ti_not_found("populate_dependencies_i", name(), scc_id);
-        }
-      }
-      scc_id.sc_component_id().scc_index = 0;
-      const size_t tobj_size = serialized_size(XTypes::get_typeobject_encoding(), seq);
-      XTypes::TypeIdentifierWithSize ti_with_size(scc_id, static_cast<ACE_CDR::ULong>(tobj_size));
-      deps_with_size.append(ti_with_size);
-    } else if (XTypes::has_type_object(*it)) {
-      log_ti_not_found("populate_dependencies_i", name(), *it);
-    }
-  }
+  dependencies_with_size(deps_with_size, type_id, type_map, name(), true);
   tls->add_type_dependencies(type_id, deps_with_size);
 }
 

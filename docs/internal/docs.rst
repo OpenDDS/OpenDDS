@@ -19,7 +19,6 @@ Requirements
 ============
 
 The script requires `Python 3.10 or later <https://www.python.org/downloads/>`__ and an internet connection if the script needs to download dependencies or check the validity of external links.
-It will also try to download extra information for things like :rst:role:`omgspec`, but it shouldn't be a fatal error if there's not an internet connection.
 
 You might receive a message like this when running for the first time::
 
@@ -240,8 +239,8 @@ These come in the form of `RST roles <https://docutils.sourceforge.io/docs/ref/r
 
   The OMG specs are published as PDFs and it would be nice to be able to link to subsections within the specs using something like ``DDS.pdf#2.2.2``.
   It's possible for the OMG to enable that when the PDF is created, but they don't.
-  This role works around that by downloading the PDFs and extracting sections from the table of contents to generate links that that can be used by browsers.
-  If a spec PDF can't be downloaded, the link will be just to the spec PDF.
+  This role works around that by using the table of contents of the PDFs to generate links that can be used by browsers.
+  See :ref:`docs-omg-spec-index` for how the tables of contents are stored.
 
   .. code-block:: rst
 
@@ -292,6 +291,31 @@ These come in the form of `RST roles <https://docutils.sourceforge.io/docs/ref/r
     It can also be used to link to numbered sections in case the numbers change, such as ``2.2.2 PIM Description``.
 
   See :doc:`here <omg_spec_links>` for all the possible sections.
+
+.. _docs-omg-spec-index:
+
+OMG Spec Indexes
+----------------
+
+The tables of contents used by :rst:role:`omgspec` are stored in :ghfile:`docs/omg-specs` as JSON files named ``SLUG-VERSION.json``.
+They are generated from the spec PDFs by :ghfile:`docs/sphinx_extensions/omg_spec_index.py` and contain the section levels, titles, and PDF locations, along with the URL and SHA-256 hash of the PDF they were generated from.
+They are committed so the documentation build doesn't have to download the PDFs, which omg.org blocks for non-browser clients.
+If the index for a spec is missing, then the build will warn about it and :rst:role:`omgspec` links to that spec will go to the spec's page on omg.org without a section.
+
+To add a new spec or a new version of a spec:
+
+#. Download the PDF in a browser from ``https://www.omg.org/spec/SLUG/VERSION/PDF``, where ``SLUG`` and ``VERSION`` are the same as in the URL of the spec, for example ``DDS-XTypes`` and ``1.3``.
+   ``docs/.omg-specs`` is ignored by git and can be used to keep the PDFs.
+
+#. Install `PyMuPDF <https://pymupdf.readthedocs.io>`__, which isn't part of the normal documentation requirements, for example by running ``docs/.venv/bin/pip install PyMuPDF``.
+
+#. Generate the index by running ``docs/.venv/bin/python docs/sphinx_extensions/omg_spec_index.py SLUG VERSION PATH_TO_PDF``.
+   This writes ``docs/omg-specs/SLUG-VERSION.json``.
+
+#. If it's a new spec or the version changed, then update the :py:func:`!add_omg_spec` call in :ghfile:`docs/conf.py`.
+
+#. Commit the JSON file, but not the PDF.
+   Remove the JSON file of a version that's no longer used.
 
 Custom Domains
 ==============

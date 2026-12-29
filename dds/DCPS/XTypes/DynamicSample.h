@@ -82,9 +82,10 @@ public:
   }
 
 #ifndef OPENDDS_NO_CONTENT_SUBSCRIPTION_PROFILE
-  bool eval(DCPS::FilterEvaluator& evaluator, const DDS::StringSeq& params) const
+  bool eval(DCPS::FilterEvaluator& evaluator, const DDS::StringSeq& params,
+            bool like_char_classes) const
   {
-    return evaluator.eval(*this, params);
+    return evaluator.eval(*this, params, like_char_classes);
   }
 #endif
 

@@ -720,6 +720,11 @@ For example:
     Setting this to ``0`` skips these hash checks, which might be needed for peers that compute ``TypeIdentifier``\s differently.
     Incomplete strongly connected components are still dropped.
 
+  .. prop:: DCPSWarnLikeCharacterClasses=<boolean>
+    :default: ``1``
+
+    When the value is ``1``, setting an expression parameter that is used as a ``like`` pattern and has a :ref:`character class <content_subscription_profile--filter-expression-extensions>` logs a warning, since data writers from other DDS implementations treat the ``[`` as a plain character.
+
   .. prop:: ORBLogFile=<path>
     :default: Output to standard error stream on most platforms
 
@@ -743,7 +748,7 @@ For example:
       Verbose, in addition to "lite" has host name, PID, program name
 
   .. prop:: pool_size=<n_bytes>
-    :default: ``41943040`` bytes (40 MiB)
+    :default: ``16777216`` bytes (16 MiB)
 
     Size of :ref:`safety_profile` memory pool, in bytes.
 

@@ -86,7 +86,8 @@ public:
   virtual const void* native_data() const = 0;
 
 #ifndef OPENDDS_NO_CONTENT_SUBSCRIPTION_PROFILE
-  virtual bool eval(FilterEvaluator& evaluator, const DDS::StringSeq& params) const = 0;
+  virtual bool eval(FilterEvaluator& evaluator, const DDS::StringSeq& params,
+                    bool like_char_classes) const = 0;
 #endif
 
 protected:
@@ -255,9 +256,10 @@ public:
   }
 
 #ifndef OPENDDS_NO_CONTENT_SUBSCRIPTION_PROFILE
-  bool eval(FilterEvaluator& evaluator, const DDS::StringSeq& params) const
+  bool eval(FilterEvaluator& evaluator, const DDS::StringSeq& params,
+            bool like_char_classes) const
   {
-    return evaluator.eval(*data_, params);
+    return evaluator.eval(*data_, params, like_char_classes);
   }
 #endif
 

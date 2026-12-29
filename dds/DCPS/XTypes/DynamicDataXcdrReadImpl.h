@@ -138,6 +138,7 @@ public:
 
   DDS::ReturnCode_t get_float128_value(CORBA::LongDouble& value,
                                        DDS::MemberId id);
+  DDS::ReturnCode_t get_float128_binary(DCPS::Binary128& value, DDS::MemberId id);
   DDS::ReturnCode_t set_float128_value(DDS::MemberId,
                                        CORBA::LongDouble)
   {
@@ -531,6 +532,9 @@ private:
 
   bool read_discriminator(const DDS::DynamicType_ptr disc_type, DDS::ExtensibilityKind union_ek, ACE_CDR::Long& label);
   bool apply_union_discriminator_try_construct(ACE_CDR::Long& label);
+
+  /// Read whether an optional member of a final or appendable struct is present
+  bool read_optional_member_header(DDS::MemberId id, bool& present, size_t& value_size);
 
   /// Skip a member of a final or appendable struct at the given index.
   ///

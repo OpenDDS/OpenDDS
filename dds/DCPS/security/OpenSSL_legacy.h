@@ -24,6 +24,11 @@ inline int RSA_bits(const RSA* r)
   return BN_num_bits(r->n);
 }
 
+inline int X509_NAME_ENTRY_set(const X509_NAME_ENTRY* ne)
+{
+  return ne->set;
+}
+
 inline void DH_get0_key(const DH* dh, const BIGNUM** pub_key, const BIGNUM** priv_key)
 {
   if (pub_key) {

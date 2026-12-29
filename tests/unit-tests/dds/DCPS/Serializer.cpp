@@ -955,6 +955,61 @@ TEST(dds_DCPS_Serializer, parameter_id_xcdr1_serialized_size)
   EXPECT_EQ(131124u, size);
 }
 
+TEST(dds_DCPS_Serializer, parameter_length_xcdr1_written_after_value)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  // The first length is split between the first two blocks
+  Message_Block_Ptr amb(new ACE_Message_Block(3));
+  amb->cont(new ACE_Message_Block(32));
+  Serializer writer(amb.get(), enc);
+
+  Serializer::ParameterLength length;
+  ASSERT_TRUE(writer.write_parameter_id(1, 100, false, length));
+  ASSERT_TRUE(writer << ACE_CDR::ULong(7));
+  ASSERT_TRUE(writer.write_parameter_length(length));
+
+  Serializer::ParameterLength long_length;
+  ASSERT_TRUE(writer.write_parameter_id(2, 0x10000, true, long_length));
+  ASSERT_TRUE(writer << ACE_CDR::UShort(9));
+  ASSERT_TRUE(writer.write_parameter_length(long_length));
+
+  const unsigned char expected[] = {
+    0x00, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07,
+    0x7f, 0x01, 0x00, 0x08, 0x40, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x09
+  };
+  std::string written(amb->rd_ptr(), amb->length());
+  written.append(amb->cont()->rd_ptr(), amb->cont()->length());
+  ASSERT_EQ(sizeof(expected), written.size());
+  EXPECT_EQ(0, std::memcmp(written.data(), expected, sizeof(expected)));
+}
+
+TEST(dds_DCPS_Serializer, parameter_length_xcdr1_little_endian)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_LITTLE);
+  ACE_Message_Block mb(16);
+  Serializer writer(&mb, enc);
+  Serializer::ParameterLength length;
+  ASSERT_TRUE(writer.write_parameter_id(1, 0xff00, false, length));
+  ASSERT_TRUE(writer.write_octet_array(reinterpret_cast<const ACE_CDR::Octet*>("abcdef"), 6));
+  ASSERT_TRUE(writer.write_parameter_length(length));
+  const unsigned char expected[] = {0x01, 0x00, 0x06, 0x00, 'a', 'b', 'c', 'd', 'e', 'f'};
+  ASSERT_EQ(sizeof(expected), mb.length());
+  EXPECT_EQ(0, std::memcmp(mb.rd_ptr(), expected, sizeof(expected)));
+}
+
+TEST(dds_DCPS_Serializer, xcdr1_optional_member_serialized_size)
+{
+  const Encoding enc(Encoding::KIND_XCDR1, ENDIAN_BIG);
+  // Rounded up so what follows is aligned from after the header
+  size_t size = 1;
+  serialized_size_xcdr1_optional_member(enc, size, 0, 2);
+  EXPECT_EQ(10u, size);
+  size = 0;
+  serialized_size_xcdr1_optional_member(enc, size, 0x4000, 0);
+  EXPECT_EQ(16u, size);
+}
+
 TEST(dds_DCPS_Serializer, read_parameter_id_xcdr1_short_extended_header)
 {
   const unsigned char xcdr[] = {

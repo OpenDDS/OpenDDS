@@ -132,6 +132,9 @@ const String COMMON_DCPS_PERSISTENT_DATA_DIR_default = "OpenDDS-durable-data-dir
 const char COMMON_DCPS_PUBLISHER_CONTENT_FILTER[] = "COMMON_DCPS_PUBLISHER_CONTENT_FILTER";
 const bool COMMON_DCPS_PUBLISHER_CONTENT_FILTER_default = true;
 
+const char COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES[] = "COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES";
+const bool COMMON_DCPS_WARN_LIKE_CHARACTER_CLASSES_default = true;
+
 const char COMMON_DCPS_THREAD_STATUS_INTERVAL[] = "COMMON_DCPS_THREAD_STATUS_INTERVAL";
 
 const char COMMON_DCPS_TRANSPORT_DEBUG_LEVEL[] = "COMMON_DCPS_TRANSPORT_DEBUG_LEVEL";
@@ -433,6 +436,12 @@ public:
   //@{
   void publisher_content_filter(bool);
   bool publisher_content_filter() const;
+  //@}
+
+  /// Accessors for WarnLikeCharacterClasses.
+  //@{
+  void warn_like_character_classes(bool);
+  bool warn_like_character_classes() const;
   //@}
 
   /// Accessors for pending data timeout.

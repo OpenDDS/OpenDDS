@@ -959,7 +959,8 @@ TEST(dds_DCPS_XTypes_DynamicDataXcdrReadImpl, MutableUnionGeneratedSerialization
     ACE_Message_Block msg(size);
     DCPS::Serializer writer(&msg, encodings[i]);
     ASSERT_TRUE(writer << input);
-    ASSERT_EQ(size, msg.length());
+    // XCDR1 sizes are an upper bound
+    ASSERT_GE(size, msg.length());
 
     if (encodings[i].xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
       ASSERT_GE(msg.length(), 4u);

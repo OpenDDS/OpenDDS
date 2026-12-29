@@ -4086,6 +4086,17 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
       seq_num.getValue()));
   }
 
+  if (DCPS::make_part_guid(request_id.writer_guid) != sedp_.participant_id_) {
+    // Replies can reach us when a peer sends them to every participant
+    if (DCPS::log_level >= DCPS::LogLevel::Debug) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Sedp::TypeLookupReplyReader::process_type_lookup_reply: "
+        "ignoring reply from %C to a request from %C\n",
+        DCPS::LogGuid(sample.header_.publication_id_).c_str(),
+        DCPS::LogGuid(request_id.writer_guid).c_str()));
+    }
+    return true;
+  }
+
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, sedp_.lock_, false);
   if (DCPS::transport_debug.log_progress) {
     log_progress("receive type lookup reply", get_guid(), sample.header_.publication_id_, sedp_.spdp_.get_participant_discovered_at(sample.header_.publication_id_));

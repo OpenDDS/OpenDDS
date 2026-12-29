@@ -25,6 +25,7 @@ namespace Security {
 namespace SSL {
 
 class verify_signature_impl;
+class SubjectName;
 
 class OpenDDS_Security_Export Certificate {
 public:
@@ -76,6 +77,13 @@ public:
    * @return int 0 on success; 1 on failure.
    */
   int subject_name_digest(std::vector<CORBA::Octet>& dst) const;
+
+  /**
+   * The subject name, read from the certificate rather than from a printed form of it.
+   * Fails for values that aren't strings.
+   * @return int 0 on success; 1 on failure.
+   */
+  int subject_name(SubjectName& dst) const;
 
   /**
    * @return int 0 on success; 1 on failure.

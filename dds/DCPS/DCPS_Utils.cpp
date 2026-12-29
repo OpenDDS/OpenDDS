@@ -11,8 +11,8 @@
 #include "Qos_Helper.h"
 #include "Definitions.h"
 #include "SafetyProfileStreams.h"
+#include "WildcardPattern.h"
 
-#include <ace/ACE.h> /* For ACE::wild_match() */
 #include <ace/OS_NS_string.h>
 
 #if OPENDDS_CONFIG_SECURITY
@@ -99,19 +99,13 @@ const char* topicstatus_to_string(TopicStatus value)
 bool
 is_wildcard(const char *str)
 {
-  static const char wild[] = "?*[";
+  return WildcardPattern(str).is_pattern();
+}
 
-  while (*str) {
-    size_t i = ACE_OS::strcspn(str, wild);
-
-    if (!str[i]) return false; // no wildcard
-
-    if (i > 0 && str[i-1] == '\\') str += i + 1; // escaped wildcard
-
-    else return true;
-  }
-
-  return false;
+bool
+wild_match(const char* str, const char* pattern)
+{
+  return WildcardPattern(pattern).matches(str);
 }
 
 class PartitionName {
@@ -125,10 +119,10 @@ public:
       return false; // wildcards never match
 
     if (wildcard_)
-      return ACE::wild_match(n.name_, name_, true, true);
+      return wild_match(n.name_, name_);
 
     else if (n.wildcard_)
-      return ACE::wild_match(name_, n.name_, true, true);
+      return wild_match(name_, n.name_);
 
     else
       return ACE_OS::strcmp(name_, n.name_) == 0;
