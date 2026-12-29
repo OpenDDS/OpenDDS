@@ -108,10 +108,8 @@ namespace {
   const unsigned int BLOCK_LEN_BYTES = 16;
   const unsigned int MAX_BLOCKS_PER_SESSION = 1024;
 
-  KeyMaterial_AES_GCM_GMAC make_key(NativeCryptoHandle key_id, bool encrypt)
+  bool make_key(KeyMaterial_AES_GCM_GMAC& k, NativeCryptoHandle key_id, bool encrypt, SecurityException& ex)
   {
-    KeyMaterial_AES_GCM_GMAC k;
-
     for (unsigned int i = 0; i < TransformKindIndex; ++i) {
       k.transformation_kind[i] = 0;
     }
@@ -120,7 +118,9 @@ namespace {
       : CRYPTO_TRANSFORMATION_KIND_AES256_GMAC;
 
     k.master_salt.length(KEY_LEN_BYTES);
-    RAND_bytes(k.master_salt.get_buffer(), KEY_LEN_BYTES);
+    if (RAND_bytes(k.master_salt.get_buffer(), KEY_LEN_BYTES) != 1) {
+      return CommonUtilities::set_security_error(ex, -1, 0, "make_key - RAND_bytes master_salt", ERR_peek_last_error());
+    }
 
     const DDS::UInt32 key_id_u = static_cast<DDS::UInt32>(key_id);
     for (unsigned int i = 0; i < sizeof k.sender_key_id; ++i) {
@@ -128,14 +128,16 @@ namespace {
     }
 
     k.master_sender_key.length(KEY_LEN_BYTES);
-    RAND_bytes(k.master_sender_key.get_buffer(), KEY_LEN_BYTES);
+    if (RAND_bytes(k.master_sender_key.get_buffer(), KEY_LEN_BYTES) != 1) {
+      return CommonUtilities::set_security_error(ex, -1, 0, "make_key - RAND_bytes master_sender_key", ERR_peek_last_error());
+    }
 
     for (unsigned int i = 0; i < sizeof k.receiver_specific_key_id; ++i) {
       k.receiver_specific_key_id[i] = 0;
     }
 
     k.master_receiver_specific_key.length(0);
-    return k;
+    return true;
   }
 
   const unsigned submessage_key_index = 0;
@@ -162,8 +164,11 @@ ParticipantCryptoHandle CryptoBuiltInImpl::register_local_participant(
   }
 
   const NativeCryptoHandle h = generate_handle();
-  const KeyMaterial key = make_key(h,
-    participant_security_attributes.plugin_participant_attributes & PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_RTPS_ENCRYPTED);
+  KeyMaterial key;
+  if (!make_key(key, h,
+      participant_security_attributes.plugin_participant_attributes & PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_RTPS_ENCRYPTED, ex)) {
+    return DDS::HANDLE_NIL;
+  }
   KeySeq keys;
   DCPS::push_back(keys, key);
 
@@ -326,7 +331,7 @@ DatawriterCryptoHandle CryptoBuiltInImpl::register_local_datawriter(
   ParticipantCryptoHandle participant_crypto,
   const DDS::PropertySeq& properties,
   const EndpointSecurityAttributes& security_attributes,
-  SecurityException&)
+  SecurityException& ex)
 {
   const NativeCryptoHandle h = generate_handle();
   const PluginEndpointSecurityAttributesMask plugin_attribs =
@@ -341,7 +346,10 @@ DatawriterCryptoHandle CryptoBuiltInImpl::register_local_datawriter(
     // (requirements for which key appears first, etc.)
     bool used_h = false;
     if (security_attributes.is_submessage_protected) {
-      const KeyMaterial key = make_key(h, plugin_attribs & FLAG_IS_SUBMESSAGE_ENCRYPTED);
+      KeyMaterial key;
+      if (!make_key(key, h, plugin_attribs & FLAG_IS_SUBMESSAGE_ENCRYPTED, ex)) {
+        return DDS::HANDLE_NIL;
+      }
       DCPS::push_back(keys, key);
       used_h = true;
       if (security_debug.bookkeeping && !security_debug.showkeys) {
@@ -357,7 +365,10 @@ DatawriterCryptoHandle CryptoBuiltInImpl::register_local_datawriter(
     }
     if (security_attributes.is_payload_protected) {
       const NativeCryptoHandle key_id = used_h ? generate_handle() : h;
-      const KeyMaterial_AES_GCM_GMAC key = make_key(key_id, plugin_attribs & FLAG_IS_PAYLOAD_ENCRYPTED);
+      KeyMaterial key;
+      if (!make_key(key, key_id, plugin_attribs & FLAG_IS_PAYLOAD_ENCRYPTED, ex)) {
+        return DDS::HANDLE_NIL;
+      }
       DCPS::push_back(keys, key);
       if (security_debug.bookkeeping && !security_debug.showkeys) {
         ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) {bookkeeping} CryptoBuiltInImpl::register_local_datawriter ")
@@ -501,7 +512,7 @@ DatareaderCryptoHandle CryptoBuiltInImpl::register_local_datareader(
   ParticipantCryptoHandle participant_crypto,
   const DDS::PropertySeq& properties,
   const EndpointSecurityAttributes& security_attributes,
-  SecurityException&)
+  SecurityException& ex)
 {
   const NativeCryptoHandle h = generate_handle();
   const PluginEndpointSecurityAttributesMask plugin_attribs = security_attributes.plugin_endpoint_attributes;
@@ -511,7 +522,10 @@ DatareaderCryptoHandle CryptoBuiltInImpl::register_local_datareader(
     DCPS::push_back(keys, make_volatile_placeholder());
 
   } else if (security_attributes.is_submessage_protected) {
-    const KeyMaterial key = make_key(h, plugin_attribs & FLAG_IS_SUBMESSAGE_ENCRYPTED);
+    KeyMaterial key;
+    if (!make_key(key, h, plugin_attribs & FLAG_IS_SUBMESSAGE_ENCRYPTED, ex)) {
+      return DDS::HANDLE_NIL;
+    }
     if (security_debug.bookkeeping && !security_debug.showkeys) {
       ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) {bookkeeping} CryptoBuiltInImpl::register_local_datareader ")
         ACE_TEXT("created submessage key with id %C for LDRCH %d\n"),
@@ -1181,8 +1195,12 @@ bool CryptoBuiltInImpl::encode_serialized_payload(
 
 bool CryptoBuiltInImpl::Session::create_key(const KeyMaterial& master, SecurityException& ex)
 {
-  RAND_bytes(id_, sizeof id_);
-  RAND_bytes(iv_suffix_, sizeof iv_suffix_);
+  if (RAND_bytes(id_, sizeof id_) != 1) {
+    return CommonUtilities::set_security_error(ex, -1, 0, "CryptoBuiltInImpl::Session::create_key - RAND_bytes id", ERR_peek_last_error());
+  }
+  if (RAND_bytes(iv_suffix_, sizeof iv_suffix_) != 1) {
+    return CommonUtilities::set_security_error(ex, -1, 0, "CryptoBuiltInImpl::Session::create_key - RAND_bytes iv_suffix", ERR_peek_last_error());
+  }
   const bool result = derive_key(master, ex);
   counter_ = 0;
   return result;
@@ -1190,9 +1208,12 @@ bool CryptoBuiltInImpl::Session::create_key(const KeyMaterial& master, SecurityE
 
 bool CryptoBuiltInImpl::Session::next_id(const KeyMaterial& master, SecurityException& ex)
 {
-  inc32(id_);
-  RAND_bytes(iv_suffix_, sizeof iv_suffix_);
+  // Without a key, encauth_setup starts over with create_key if this fails
   key_.length(0);
+  inc32(id_);
+  if (RAND_bytes(iv_suffix_, sizeof iv_suffix_) != 1) {
+    return CommonUtilities::set_security_error(ex, -1, 0, "CryptoBuiltInImpl::Session::next_id - RAND_bytes iv_suffix", ERR_peek_last_error());
+  }
   const bool result = derive_key(master, ex);
   counter_ = 0;
   return result;
