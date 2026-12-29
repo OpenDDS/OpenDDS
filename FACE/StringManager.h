@@ -276,8 +276,8 @@ template <typename CharT>
 inline bool operator<(const StringBase<CharT>& lhs,
                       const StringBase<CharT>& rhs)
 {
-  if (!lhs.in()) {
-    return rhs.in();
+  if (!lhs.in() || !rhs.in()) {
+    return !lhs.in() && rhs.in();
   }
   return StringTraits<CharT>::cmp(lhs, rhs) < 0;
 }
@@ -286,8 +286,8 @@ template <typename CharT>
 inline bool operator==(const StringBase<CharT>& lhs,
                        const StringBase<CharT>& rhs)
 {
-  if (!lhs.in()) {
-    return !rhs.in();
+  if (!lhs.in() || !rhs.in()) {
+    return lhs.in() == rhs.in();
   }
   return StringTraits<CharT>::cmp(lhs, rhs) == 0;
 }
@@ -303,8 +303,8 @@ template <typename CharT>
 inline bool operator==(const StringBase<CharT>& lhs,
                        const CharT* rhs)
 {
-  if (!lhs.in()) {
-    return !rhs;
+  if (!lhs.in() || !rhs) {
+    return lhs.in() == rhs;
   }
   return StringTraits<CharT>::cmp(lhs, rhs) == 0;
 }
@@ -320,8 +320,8 @@ template <typename CharT>
 inline bool operator==(const CharT* lhs,
                        const StringBase<CharT>& rhs)
 {
-  if (!lhs) {
-    return !rhs.in();
+  if (!lhs || !rhs.in()) {
+    return lhs == rhs.in();
   }
   return StringTraits<CharT>::cmp(lhs, rhs) == 0;
 }
