@@ -1,4 +1,4 @@
-.. news-prs: 0
+.. news-prs: 5425
 
 .. news-start-section: Fixes
 - A ``DynamicData`` sample that doesn't have an ``@optional`` member used in a content filter or query condition now doesn't match it, the same as with generated type support.
