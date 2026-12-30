@@ -1,4 +1,4 @@
-.. news-prs: 5370
+.. news-prs: 5370 5428
 
 .. news-start-section: Security
 - A content filter expression that uses an expression parameter the subscriber didn't provide no longer reads past the end of the parameter sequence.
