@@ -2374,6 +2374,9 @@ DataWriterImpl::filter_out(const DataSampleElement& elt,
     try {
       return !evaluator.eval(elt.get_sample()->cont(), encoding_mode_.encoding(),
                              *type_support_, expression_params, filterClassName != "DDSSQL");
+    } catch (const OPENDDS_OPTIONAL_NS::bad_optional_access&) {
+      // A sample without an optional member that the filter uses doesn't match.
+      return true;
     } catch (const std::runtime_error&) {
       // A filter that can't be evaluated (such as one with an out-of-range
       // parameter) doesn't filter out the sample.
