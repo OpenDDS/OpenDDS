@@ -1414,9 +1414,11 @@ WriteDataContainer::copy_and_prepend(SendStateDataSampleList& list,
       // The writer filtered this sample for other readers, but can't evaluate
       // the filter of this one. Without the flag, this reader does it itself.
       Message_Block_Ptr sample(cur->get_sample()->clone());
-      element->set_sample(OPENDDS_MOVE_NS::move(sample));
-      element->get_header().content_filter_ = false;
-      DataSampleHeader::clear_flag(CONTENT_FILTER_FLAG, element->get_sample());
+      if (sample) {
+        DataSampleHeader::clear_flag(CONTENT_FILTER_FLAG, sample.get());
+        element->set_sample(OPENDDS_MOVE_NS::move(sample));
+        element->get_header().content_filter_ = false;
+      }
     }
 #endif
 

@@ -362,6 +362,9 @@ bool check_unknown_field(DDS::DomainParticipant* pub_participant, DDS::DomainPar
   add_reader("b = 0", true);
   add_reader("b = 5", true);
   add_reader("id > 1 AND b = 0", true);
+  if (!wait_match(dw, 6)) {
+    return false;
+  }
 
   bool ok = check_reader(0, "live id < 4", {1, 2, 3});
   ok = check_reader(1, "live b = 0", {3, 4}) && ok;
