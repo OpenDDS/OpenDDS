@@ -1,6 +1,0 @@
-.. news-prs: 5260
-
-.. news-start-section: Fixes
-- Fixed :ghissue:`exclusive ownership being shared across topics that use the same type <5249>`, which made DataReaders on one topic drop samples whose key matched an instance owned on another topic.
-
-.. news-end-section

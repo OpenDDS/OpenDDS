@@ -1,5 +1,365 @@
 # OpenDDS Releases
 
+## Version 3.35.0 of OpenDDS
+
+Released 2026-12-30
+
+Download [this release on GitHub](https://github.com/OpenDDS/OpenDDS/releases/tag/v3.35.0).
+
+Read [the documentation for this release on Read the Docs](https://opendds.readthedocs.io/en/v3.35.0).
+
+### Additions
+
+- `RtpsRelayControl` can now deny client partitions: `RtpsRelay` instances stop responding to STUN requests from clients in those partitions, so that the clients move to another relay. ([PR #5138](https://github.com/OpenDDS/OpenDDS/pull/5138))
+  - A new option `-Deny` specifies a single denied partition.
+    Multiple `-Deny` options can be used within a single invocation of `RtpsRelayControl`.
+  - A new option `-DeniedPartitionsReadersCount` specifies the number of readers to wait for before sending
+    the denied partitions.
+- RtpsRelay
+  - When security is enabled, the RtpsRelay can cache a client's partitions and use them in its later sessions to forward the client's messages before the client finishes discovery with the relay. ([PR #5212](https://github.com/OpenDDS/OpenDDS/pull/5212))
+    [`RtpsRelay -CertificateIdPattern`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-CertificateIdPattern) selects the clients whose partitions are cached.
+    [`RtpsRelay -SynchronizeAsyncDiscoveryCache`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-SynchronizeAsyncDiscoveryCache), [`RtpsRelay -AsyncDiscoveryCacheTimeout`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-AsyncDiscoveryCacheTimeout), [`RtpsRelay -AsyncDiscoveryRemoteCacheTimeout`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-AsyncDiscoveryRemoteCacheTimeout), and [`RtpsRelay -LogAsyncDiscovery`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-LogAsyncDiscovery) configure the cache.
+  - Added [`RtpsRelay -EarlyAdmissionQueueFreeup`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-EarlyAdmissionQueueFreeup) to remove a client's admission queue entry early when one of its readers or writers is no longer alive, which suggests the client is disconnecting. ([PR #5242](https://github.com/OpenDDS/OpenDDS/pull/5242))
+    It's disabled by default.
+  - Added [`RtpsRelay -UtilizationLimitTolerance`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-UtilizationLimitTolerance), the number of consecutive times a thread can exceed [`RtpsRelay -UtilizationLimit`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-UtilizationLimit) before the RtpsRelay rejects new client participants. ([PR #5305](https://github.com/OpenDDS/OpenDDS/pull/5305))
+    The default is 2; set it to 0 to reject new clients the first time a thread exceeds the limit, as before.
+  - Added [`RtpsRelay -ActivityLogLevel`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-ActivityLogLevel) to choose how much RtpsRelay activity is logged, from none (0) to expiration and refresh processing (4). ([PR #5315](https://github.com/OpenDDS/OpenDDS/pull/5315))
+    The default is 1, so the RtpsRelay now logs client lifecycle events by default.
+    Set it to 0 to log no activity, as before.
+- Added `OpenDDS::XTypes::load_xml_type` in [`dds/DCPS/XTypes/XmlTypeProvider.h`](https://github.com/OpenDDS/OpenDDS/blob/v3.35.0/dds/DCPS/XTypes/XmlTypeProvider.h) to create a `DynamicType` from a DDS-XML type definition. ([PR #5217](https://github.com/OpenDDS/OpenDDS/pull/5217), [PR #5243](https://github.com/OpenDDS/OpenDDS/pull/5243), [PR #5308](https://github.com/OpenDDS/OpenDDS/pull/5308))
+  - This is considered experimental, so it might change in future releases.
+  - It's in the new `OpenDDS_XTypes_Xml` library, which is built when OpenDDS is built with Xerces (MPC: `opendds_optional_xtypes_xml`, CMake: `OpenDDS::XTypes_Xml`).
+  - Bitmasks are appendable unless their `extensibility` is `final`, and `append` is accepted as a spelling of `appendable`.
+- Added `OpenDDS::XTypes::dynamic_data_from_json`, `dynamic_data_from_json_file`, and `dynamic_data_to_json` in [`dds/DCPS/XTypes/DynamicDataJson.h`](https://github.com/OpenDDS/OpenDDS/blob/v3.35.0/dds/DCPS/XTypes/DynamicDataJson.h) to read and write `DynamicData` as JSON. ([PR #5217](https://github.com/OpenDDS/OpenDDS/pull/5217), [PR #5375](https://github.com/OpenDDS/OpenDDS/pull/5375))
+  - These are considered experimental, so they might change in future releases.
+  - They're only available when OpenDDS is built with RapidJSON.
+  - `float128` values are written as a hex string of the little-endian IEEE 754 binary128 bytes, which is what the OMG dds-xtypes interoperability test data uses.
+    DDS-JSON 1.0 calls for a base64 string but doesn't say what it encodes, so this representation might change in a future release.
+- Implemented `DynamicData::equals`, which wasn't supported before. ([PR #5217](https://github.com/OpenDDS/OpenDDS/pull/5217), [PR #5375](https://github.com/OpenDDS/OpenDDS/pull/5375))
+- Added [`[rtps_discovery] UseRtpsDurationFraction`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-UseRtpsDurationFraction) to send and interpret the fractional seconds of `Duration_t` QoS values in discovery as RTPS specifies. ([PR #5256](https://github.com/OpenDDS/OpenDDS/pull/5256))
+  By default OpenDDS still uses nanoseconds in that field, so OpenDDS and other DDS implementations misread each other's deadline, latency budget, liveliness, reliability, lifespan, time-based filter, and durability service durations that aren't a whole number of seconds.
+  OpenDDS participants from this release on detect each other's setting, so they interoperate with and without the option.
+  - *Backwards Compatibility Note*: Earlier OpenDDS releases misread these durations from participants that enable the option.
+- RTPS discovery and the `rtps_udp` transport can be restricted to IPv4 or IPv6 using [`[rtps_discovery] AddressFamily`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-AddressFamily) and [`[transport] AddressFamily (rtps_udp)`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-transport-rtps_udp-AddressFamily). ([PR #5261](https://github.com/OpenDDS/OpenDDS/pull/5261))
+- DDS Security plugins can now be loaded from shared libraries, so a custom implementation of one security interface can be combined with the built-in implementations of the others. ([PR #5262](https://github.com/OpenDDS/OpenDDS/pull/5262), [PR #5368](https://github.com/OpenDDS/OpenDDS/pull/5368))
+  See [External Security Plugins](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#run-time-configuration-security-plugin-options).
+  - [`[security_plugin]`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-sec-security_plugin) sections declare plugin libraries, and [`[security]`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-sec-security) sections select the plugin for each security interface.
+  - [`DCPSGlobalSecurityConfig`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSGlobalSecurityConfig) selects a process-wide security configuration, like [`DCPSGlobalTransportConfig`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSGlobalTransportConfig).
+  - Plugins implement OpenDDS's DDS Security 1.1-based C++ interfaces, which aren't a stable ABI across OpenDDS releases.
+- Added XCDR1 support to the [Dynamic Language Binding](https://opendds.readthedocs.io/en/v3.35.0/devguide/xtypes.html#xtypes-dynamic-language-binding), including appendable and mutable DynamicData types and XCDR1 parameter-list processing. ([PR #5284](https://github.com/OpenDDS/OpenDDS/pull/5284))
+  `DynamicTypeSupport` now advertises both XCDR1 and XCDR2 as supported data representations.
+  DynamicData maps are supported with XCDR1 and XCDR2, including maps with constructed values and maps nested in other collections.
+  See [XCDR1 Support](https://opendds.readthedocs.io/en/v3.35.0/devguide/xtypes.html#xtypes-xcdr1-support) for details.
+- Appendable and mutable structs and unions now report a finite `serialized_size_bound()` and `key_only_serialized_size_bound()` when their contents are bounded. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+  This lets a `DataWriter` for such a topic use its preallocated sample buffers instead of always allocating from the heap.
+- Sequences can now be used as `@key` fields, directly or in a nested key struct, including sequences of structs and unions. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+  A union element contributes only its discriminator.
+  Unlike an array, a sequence key is treated as a single key value, since its length isn't known at compile time.
+- Character classes in content filter `LIKE` patterns are now documented as an OpenDDS extension. ([PR #5364](https://github.com/OpenDDS/OpenDDS/pull/5364))
+  A filter expression with one in a literal pattern has the filter class name `OPENDDSSQL`, and a warning is logged when an expression parameter has one, unless [`DCPSWarnLikeCharacterClasses`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSWarnLikeCharacterClasses) is `0`.
+
+### Platform Support and Dependencies
+
+- ACE/TAO
+  - Updated ACE 6/TAO 2 from 6.5.24 to [6.5.25](https://github.com/DOCGroup/ACE_TAO/releases/tag/ACE%2BTAO-6_5_25).
+  - Updated ACE 8/TAO 4 from 8.0.6 to [8.0.8](https://github.com/DOCGroup/ACE_TAO/releases/tag/ACE%2BTAO-8_0_8).
+  - Fixed building with the ACE/TAO master branch, which changed the TAO IDL front-end APIs, `XMLSchema::string` construction, and how ACE XML_Utils exposes the Xerces namespace. ([PR #5326](https://github.com/OpenDDS/OpenDDS/pull/5326), [PR #5327](https://github.com/OpenDDS/OpenDDS/pull/5327), [PR #5359](https://github.com/OpenDDS/OpenDDS/pull/5359))
+- Fixed building with security enabled against OpenSSL 4. ([PR #5418](https://github.com/OpenDDS/OpenDDS/pull/5418))
+
+### Deprecations
+
+- RtpsRelay
+  - [`RtpsRelay -LogActivity`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-LogActivity) is deprecated in favor of [`RtpsRelay -ActivityLogLevel`](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#cmdoption-RtpsRelay-ActivityLogLevel), which takes precedence when both are given. ([PR #5315](https://github.com/OpenDDS/OpenDDS/pull/5315))
+
+### Removals
+
+- Removed the DCPS Information Repository's undocumented multicast discovery responder, which was enabled by the `MulticastDiscoveryEnabled` environment variable. ([PR #5333](https://github.com/OpenDDS/OpenDDS/pull/5333))
+  - It never replied to requests, and a valid request could crash the `DCPSInfoRepo`.
+  - The `OpenDDSFederationPort` environment variable, which set the responder's port, is no longer used.
+  - Thanks to Zhongwan Lin (@LinZheX) for discovering this.
+
+### Security
+
+- With DDS Security, the authentication handshake now fails if the participant GUID in the handshake doesn't match the participant being authenticated.
+- Participant permissions are now checked again when an authenticated participant re-authenticates.
+  If the checks fail, the participant is removed.
+- Secure participant, publication, and subscription discovery data and secure liveliness data are now ignored if they describe a participant other than the one named as the sender in the RTPS message.
+- Handshake message sequence numbers are now only recorded for handshake messages that were accepted by the authentication plugin, and are reset when a new authentication attempt starts.
+- Repeated authentication requests are now detected by their content instead of their sequence number.
+- If re-authentication of an authenticated participant times out, the existing session is now kept instead of the participant being removed or treated as unauthenticated.
+  If it timed out waiting for the final handshake message, one more attempt is started that sends the local authentication request, so a participant that lost the session can authenticate again.
+- Best-effort sequence number filtering no longer applies to the participant stateless message reader.
+- The built-in authentication plugin now rejects a handshake request whose key agreement algorithm is missing or unsupported.
+- Permissions are now checked again when a discovered remote DataWriter or DataReader changes its QoS.
+  If the new QoS isn't allowed, the remote endpoint is unmatched and removed as if it had been disposed.
+- Changing the partition of a Publisher or Subscriber with `set_qos` now checks the permissions of its DataWriters or DataReaders.
+  If the new partition isn't allowed for any of them, `set_qos` returns `RETCODE_NOT_ALLOWED_BY_SECURITY` and nothing is changed.
+- With DDS Security, participant, datawriter and datareader crypto tokens in a volatile message are now ignored if they are for a different participant than the one the message came from.
+  Volatile messages with more than 8 crypto tokens are also ignored.
+- A protected submessage is now only accepted if it was decoded with the key of the datawriter or datareader it comes from.
+- RTPS-protected messages that change their source with INFO_SRC are now dropped.
+- Crypto tokens for undiscovered endpoints are only kept for discovered participants, and are removed when that participant is removed or ignored, or the endpoint is ignored or disposed.
+  The number of endpoints per participant whose tokens are kept is limited by [`[rtps_discovery] MaxPendingCryptoTokensPerParticipant`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-MaxPendingCryptoTokensPerParticipant).
+- The built-in access control plugin now treats a DataWriter or DataReader with an empty partition list (the default partition) as being in the empty-string partition when checking permissions that list partitions.
+  Previously such an entity was allowed by any allow rule for the topic, and deny rules whose partitions match the empty-string partition (such as `*`) didn't apply to it.
+  Permissions that list partitions must now include an empty `<partition>` (or a matching pattern such as `*`) to allow the default partition; see [partitions](https://opendds.readthedocs.io/en/v3.35.0/devguide/dds_security.html#dds-security-partitions).
+- Governance and permissions documents containing a `DOCTYPE` declaration or XML errors are now rejected.
+- The built-in authentication plugin now accepts key agreement and signature algorithm names without a trailing null in received handshake messages.
+- The built-in access control plugin now applies only the first matching domain rule and topic rule in the governance document when checking participants, topics, and endpoints.
+  Previously a later matching rule could cause access control to be skipped.
+  If only a later matching domain rule has a topic rule for a topic, that topic no longer gets its security attributes from that rule and is now rejected.
+- Hardened RTPS reliability processing in `rtps_udp` against sequence number and fragment values from remote participants:
+  - Work done for heartbeats and gaps is bounded by the number of stored fragmented samples instead of by the sequence number range they cover.
+  - Fragment negative acknowledgements are generated for a bounded window of each sample's fragments at a time.
+- The built-in access control plugin now checks a DataWriter or DataReader partition name containing wildcards as all the partitions it can match.
+  A deny rule applies if the name could match any of the rule's partitions, and an allow rule needs one of its partitions to cover the name; see [partitions](https://opendds.readthedocs.io/en/v3.35.0/devguide/dds_security.html#dds-security-partitions).
+- Hardened XCDR1 and XCDR2 deserialization against malformed or inconsistent wire data that could otherwise cause excessive allocation, out-of-bounds reads, or undefined behavior. ([PR #5240](https://github.com/OpenDDS/OpenDDS/pull/5240), [PR #5290](https://github.com/OpenDDS/OpenDDS/pull/5290))
+  - Deserialized Boolean values are normalized, so a Boolean wire byte other than 0 or 1 no longer produces an invalid `bool` ([Issue #5281](https://github.com/OpenDDS/OpenDDS/issues/5281)).
+  - Sequence and map element counts are validated against the remaining serialized size, accounting for element size and alignment, before any container is allocated ([Issue #5289](https://github.com/OpenDDS/OpenDDS/issues/5289)).
+  - XCDR2 `DHEADER` sizes, and XCDR1 and XCDR2 mutable member sizes, are enforced as read boundaries, so a delimited object or member that under-reports its size is rejected instead of reading into later data ([Issue #5287](https://github.com/OpenDDS/OpenDDS/issues/5287)).
+  - Malformed XCDR1 extended parameter headers, XCDR2 EMHEADER length codes, mutable-union discriminator IDs, and non-empty parameter-list-end sentinels are rejected.
+
+  Forward compatibility is preserved for unknown bitmask bits and, when member names are ignored, for compatible unions whose members use different IDs.
+- Fixed unchecked allocations when deserializing `TypeObject` bound and union label sequences, where a small malformed discovery parameter could cause a multi-gigabyte allocation. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+- Type assignability checks and `DynamicType` alias resolution now bound alias chains, so a cyclic alias received from a remote participant is treated as not assignable instead of recursing without limit. ([PR #5331](https://github.com/OpenDDS/OpenDDS/pull/5331))
+- The built-in cryptographic plugin now rejects a protected submessage whose length is zero or larger than the received data, and requires its CryptoContent to fit within the SEC_BODY submessage. ([PR #5332](https://github.com/OpenDDS/OpenDDS/pull/5332))
+- Encrypted RTPS messages, submessages, and serialized payloads whose CryptoContent length exceeds the received data, or is too large to decrypt, are now rejected by the built-in cryptographic plugin. ([PR #5332](https://github.com/OpenDDS/OpenDDS/pull/5332))
+- Limited how deeply nested received data can be, so deeply nested or recursive input can't exhaust the stack. ([PR #5350](https://github.com/OpenDDS/OpenDDS/pull/5350))
+  - Generated deserialization, `TypeIdentifier` deserialization, dynamic data reading, and JSON input for dynamic data reject structs, unions, and collections nested deeper than [`DCPSMaxNestingDepth`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSMaxNestingDepth), which defaults to 256.
+  - Content filter and query expressions are limited to the same number of parentheses and `AND`, `OR`, and `NOT` operators.
+  - Validating a received dynamic data sample now takes linear time in the number of collection elements instead of quadratic time.
+
+  Applications with recursive types nested deeper than the default can raise [`DCPSMaxNestingDepth`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSMaxNestingDepth).
+- The TypeLookup service now checks what it receives before caching it. ([PR #5353](https://github.com/OpenDDS/OpenDDS/pull/5353))
+  - A reply is only used if it comes from the participant the request was sent to, on the same secure or non-secure endpoint, and is the same kind of reply as the request.
+  - A `TypeObject` is only cached if hashing it gives its `TypeIdentifier`, and the members of a strongly connected component are only cached together once all of them match.
+    This can be turned off with [`DCPSValidateTypeObjects`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSValidateTypeObjects).
+  - A mapping from a complete to a minimal `TypeIdentifier` is only cached if converting the complete `TypeObject` gives that minimal `TypeIdentifier`.
+
+  Requests for a strongly connected component no longer trust its length, so they can't make the service use excessive memory, and replies include all of its members or none.
+- `TypeObject`s received through the TypeLookup service are now removed once every participant that sent them has been removed, so a long-running process no longer keeps the types of every peer it has seen. ([PR #5355](https://github.com/OpenDDS/OpenDDS/pull/5355))
+  Types used by a `DynamicType` the application got from `DomainParticipant::get_dynamic_type` are kept.
+  Added [`DCPSMaxTypeObjectsPerParticipant`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSMaxTypeObjectsPerParticipant), default 10000, to limit how many `TypeObject`s are cached from each remote participant.
+- `DynamicType`s built from types received from peers, by `DomainParticipant::get_dynamic_type` and by recorders, are now checked before use. ([PR #5356](https://github.com/OpenDDS/OpenDDS/pull/5356))
+  A type that is incomplete, contains itself without an optional member or a sequence or map in between, or is nested deeper than [`DCPSMaxNestingDepth`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-common-DCPSMaxNestingDepth) is rejected.
+  Such types could make reading, comparing, or creating data recurse without end.
+- RTPS bitmap set deserialization now rejects every `numBits` value larger than the 256-bit maximum. ([PR #5357](https://github.com/OpenDDS/OpenDDS/pull/5357))
+  Values of 4294967265 (`0xFFFFFFE1`) and above wrapped a size calculation and were accepted with an empty bitmap, which could make `rtps_udp` read far past the end of it.
+- A content filter expression that uses an expression parameter the subscriber didn't provide no longer reads past the end of the parameter sequence. ([PR #5370](https://github.com/OpenDDS/OpenDDS/pull/5370))
+  Evaluating it fails instead, so the sample doesn't match and OpenDDS logs a warning the first time.
+  When a data writer resends durable data to a late-joining reader, the sample is sent unfiltered instead.
+- `DataWriter::write()` no longer lets an exception from evaluating a subscriber's content filter escape to the application. ([PR #5370](https://github.com/OpenDDS/OpenDDS/pull/5370))
+- Topic and partition expressions in permissions and governance documents now match as POSIX `fnmatch()` does. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+  Before, a `*` followed by more of the pattern could fail to match, for example `*ab` didn't match `aab`, so an allow rule could deny access and a deny rule could let a topic or partition through to a later allow rule.
+  An expression that ends with `\` now never matches, as POSIX requires, where before `a\` matched `a\`.
+- Fixed an out-of-bounds write in fragment reassembly caused by a `DATA_FRAG` whose fragment numbers wrap past the 32-bit maximum. ([PR #5391](https://github.com/OpenDDS/OpenDDS/pull/5391))
+- Subject names in permissions grants, and the identity CA subject name in remote identity tokens (`dds.ca.sn`), now also match when their RDNs are in the reverse order, so a grant written in RFC 4514 order matches the certificate's subject. ([subject name](https://opendds.readthedocs.io/en/v3.35.0/devguide/dds_security.html#dds-security-subject-name)) ([PR #5392](https://github.com/OpenDDS/OpenDDS/pull/5392))
+  - Values can contain `+` and `,` when no attribute name and `=` follow them, for example `O=R+D Labs`.
+    Text made only of digits and dots, or nothing, before an `=` counts as an attribute name.
+  - A `\` followed by two hexadecimal digits in a `subject_name` is now an RFC 4514 hex escape.
+    A `\` followed by any other letter or digit, or a value that starts with an unescaped `#`, is now invalid.
+  - If two grants in a permissions document have subject names that are the same RDNs in reverse order, neither is used, and a warning is logged.
+  - The certificate's subject is now read from the certificate rather than from OpenSSL's printed form of it.
+    Values with special characters now match, and a certificate with a subject value that isn't a string never matches.
+- The built-in cryptographic plugin now reports an error if OpenSSL fails to generate random bytes, instead of continuing with unset or predictable keys, salts, session ids, or initialization vectors. ([PR #5409](https://github.com/OpenDDS/OpenDDS/pull/5409))
+- If the cryptographic plugin fails to encode a sample's payload, RTPS/UDP now drops the sample and logs an error instead of sending the payload unprotected. ([PR #5409](https://github.com/OpenDDS/OpenDDS/pull/5409))
+
+### Fixes
+
+- Fixed XTypes issues found by the OMG dds-xtypes interoperability tests. ([PR #5238](https://github.com/OpenDDS/OpenDDS/pull/5238), [PR #5283](https://github.com/OpenDDS/OpenDDS/pull/5283), [PR #5307](https://github.com/OpenDDS/OpenDDS/pull/5307))
+  - Type assignability now honors `ignore_sequence_bounds`, `ignore_string_bounds`, and `prevent_type_widening` in `TypeConsistencyEnforcementQosPolicy`, and checks that union default and case labels are compatible.
+  - Reading `DynamicData` now applies `@try_construct` (`TRIM`, `USE_DEFAULT`, and `DISCARD`) to strings, sequences, and enums that are out of bounds or have unknown values.
+  - With [`opendds_idl -Gxtypes-complete`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Gxtypes-complete), registering a type now records the complete-to-minimal `TypeIdentifier` mappings of its types, and TypeLookup `getTypes` replies include them.
+    Recursive types have no mapping, and a warning names them.
+  - *Backwards Compatibility Note*: Readers whose `TypeConsistencyEnforcementQosPolicy` sets `ignore_sequence_bounds` or `ignore_string_bounds` to false, or `prevent_type_widening` to true, now reject writers that violate those settings, which they matched before.
+    With the default policy, which ignores bounds, the string, sequence, and map bounds of `@key` members are no longer checked, and `@final` unions no longer match if only one of them has a default member.
+- Fixed [`[rtps_discovery] Ipv6SedpMulticastAddress`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-Ipv6SedpMulticastAddress) not being applied to SEDP, and [`[rtps_discovery] SpdpSendAddrs`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-SpdpSendAddrs) not accepting IPv6 addresses. ([PR #5257](https://github.com/OpenDDS/OpenDDS/pull/5257))
+- The warning logged when falling back to a host's FQDN now names the settings that override it. ([PR #5257](https://github.com/OpenDDS/OpenDDS/pull/5257))
+- Fixed [exclusive ownership being shared across topics that use the same type](https://github.com/OpenDDS/OpenDDS/issues/5249), which made DataReaders on one topic drop samples whose key matched an instance owned on another topic. ([PR #5260](https://github.com/OpenDDS/OpenDDS/pull/5260))
+- `DCPSInfoRepo` now skips, with a warning, persisted entries that [fail to decode](https://github.com/OpenDDS/OpenDDS/issues/5232) instead of using partially decoded values. ([PR #5275](https://github.com/OpenDDS/OpenDDS/pull/5275), [PR #5339](https://github.com/OpenDDS/OpenDDS/pull/5339), [PR #5351](https://github.com/OpenDDS/OpenDDS/pull/5351))
+- DataReaders now remove samples from their cache when their LIFESPAN expires, so read and take no longer return expired samples, as DDS specifies. ([PR #5279](https://github.com/OpenDDS/OpenDDS/pull/5279))
+  Before, LIFESPAN was only checked when a sample arrived, and `rtps_udp` DataReaders didn't apply it at all.
+  `rtps_udp` DataReaders now use the LIFESPAN QoS that the matched DataWriter announces in discovery.
+  Expiration is measured from the sample's source timestamp, so it depends on the writer's and reader's clocks agreeing.
+- Fixed a Linux network interface monitoring issue where a brief link down/up flap could permanently lose multicast connectivity because NetworkManager doesn't always re-announce the interface's address on such a flap. ([PR #5292](https://github.com/OpenDDS/OpenDDS/pull/5292))
+- Fixed [whitespace around the elements of comma-separated config values](https://github.com/OpenDDS/OpenDDS/issues/1470) being treated as part of each element. ([PR #5293](https://github.com/OpenDDS/OpenDDS/pull/5293))
+  For example, `transports=net1, net2` in a `[config/…]` section now finds `net2` instead of failing with "The inst ( net2) in [config/…] section is undefined."
+- Fixed `DomainParticipant::delete_multitopic` [deleting this participant's multitopic](https://github.com/OpenDDS/OpenDDS/issues/2059) when passed a multitopic with a matching name that belongs to a different participant. ([PR #5297](https://github.com/OpenDDS/OpenDDS/pull/5297))
+  It now returns `RETCODE_PRECONDITION_NOT_MET` in that case.
+- Fixed the values of the `TypeConsistencyEnforcementQosPolicyKind_t` constants: `DISALLOW_TYPE_COERCION` and `ALLOW_TYPE_COERCION` are now `0` and `1`, as DDS-XTypes specifies, instead of `1` and `2`. ([PR #5299](https://github.com/OpenDDS/OpenDDS/pull/5299))
+  Other vendors misinterpreted a non-default `TypeConsistencyEnforcementQosPolicy` sent by OpenDDS DataReaders, and OpenDDS misinterpreted theirs.
+  - *Backwards Compatibility Note*: OpenDDS still interprets the policy sent by DataReaders in older releases correctly, but those releases misinterpret the policy sent by OpenDDS DataReaders.
+    Enable [`[rtps_discovery] UseLegacyTypeConsistencyKind`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-UseLegacyTypeConsistencyKind) when DataReaders with a non-default policy must match DataWriters in older releases.
+- Union `MemberId` numbering now reserves ID 0 for the discriminator and starts case members at 1, per XTypes 7.2.2.4.4.3 and 7.3.1.2.1.1. ([PR #5300](https://github.com/OpenDDS/OpenDDS/pull/5300))
+  - *Backwards Compatibility Note*: This changes the equivalence hash of every union type and the wire representation of mutable unions.
+    A reader and writer on opposite sides of this change will see `INCONSISTENT_TOPIC` for union types and any types that contain them.
+    They can still match if the reader enables `ignore_member_names` in its `TypeConsistencyEnforcementQosPolicy`.
+    For a newer reader, its participant must also enable [`[rtps_discovery] UseLegacyTypeConsistencyKind`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-UseLegacyTypeConsistencyKind).
+- Union discriminators and `@key` struct members are now always marked must-understand, per XTypes 7.2.2.4.4.4.6 and 7.2.2.4.4.4.8 respectively. ([PR #5300](https://github.com/OpenDDS/OpenDDS/pull/5300))
+  This changes the equivalence hash of keyed struct types, but they remain assignable across versions.
+  Serialized mutable unions now set the must-understand flag on the discriminator, which older versions ignore.
+- Fixed generated union deserialization, `set_default`, and `vread` code that could set a union's discriminator to select a member that hadn't been constructed. ([PR #5301](https://github.com/OpenDDS/OpenDDS/pull/5301))
+  - With versions of tao_idl that no longer zero union storage in the default constructor, this could free invalid memory and crash.
+- Fixed the CDR encapsulation header declaring padding bytes at the end of a serialized sample that were never written. ([PR #5306](https://github.com/OpenDDS/OpenDDS/pull/5306))
+  This affected any encapsulated sample whose length wasn't a multiple of 4 bytes, most visibly with `@appendable` and `@mutable` types.
+  Peers that use the declared padding to determine where the serialized data ends, as DDS-XTypes 1.3 §7.6.3.1.2 requires, would see the sample as truncated.
+  The builtin TypeLookup, liveliness, and security messages now declare and write this padding too.
+- Readers now exclude declared padding from the serialized data when the padding is present, so it can't be read as a member of an XCDR1 `@appendable` type. ([PR #5306](https://github.com/OpenDDS/OpenDDS/pull/5306))
+  Samples from older OpenDDS writers, which declare the padding without writing it, are still read in full.
+  - *Backwards Compatibility Note*: Older OpenDDS readers don't exclude the padding, so an XCDR1 `@appendable` member that the writer's type lacks may read as zero instead of being absent.
+    XCDR2, the default for OpenDDS writers, delimits `@appendable` types and isn't affected.
+- Fixed `TypeLookupService` rejecting bitmask TypeObjects with no `BitmaskTypeFlag` set, which some DDS implementations send. ([PR #5308](https://github.com/OpenDDS/OpenDDS/pull/5308))
+  As in DDS-XTypes 1.4, no flags now means appendable.
+- Fixed `long double` (float128) values being sent as native x87 80-bit bytes instead of IEEE 754 binary128 on platforms such as x86-64 Linux and Intel macOS. ([PR #5311](https://github.com/OpenDDS/OpenDDS/pull/5311))
+  - *Backwards Compatibility Note*: On those platforms, `long double` values exchanged with older OpenDDS versions will be misread.
+- Fixed `serialized_size_bound()` being too small for `@final` types with `@optional` members or bounded maps, and for XCDR2 arrays and sequences of non-primitive elements under `--default-extensibility final`. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+  Writing such a sample could fail.
+- A `DataWriter` now preallocates sample buffers only for types whose serialized size bound is at most 64 KiB; samples of types with larger bounds are allocated by their actual size, like unbounded types. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+  Before, a large bound reserved that many bytes per buffer up front, and a failed preallocation could crash.
+- Fixed `DynamicData` key comparison treating array and sequence keys of structs or unions as equal, which merged their instances. ([PR #5313](https://github.com/OpenDDS/OpenDDS/pull/5313))
+- Fixed XCDR1 content filtering of durable samples resent to late-joining readers misreading fields after a `@mutable` union nested in a `@final` or `@appendable` type. ([PR #5314](https://github.com/OpenDDS/OpenDDS/pull/5314))
+- Fixed content filtering of durable samples resent to late-joining readers ignoring the filter for fields after a nested `@mutable` struct. ([PR #5314](https://github.com/OpenDDS/OpenDDS/pull/5314))
+- Discovery no longer logs a stale "unsupported combination of XCDR1 encoding and appendable extensibility" warning when matching an XCDR1 writer of an `@appendable` type. ([PR #5314](https://github.com/OpenDDS/OpenDDS/pull/5314))
+- Fixed `DynamicType` member lookups by name failing when built with libc++. ([PR #5316](https://github.com/OpenDDS/OpenDDS/pull/5316))
+  libc++ looked up map keys with `std::less<>`, which compared `TAO::String_Manager` member names by pointer instead of using TAO's `std::less` specialization.
+- Fixed `opendds_idl` generating wrong `#include` paths for included IDL files with ACE/TAO versions that pass IDL files directly to the preprocessor. ([PR #5317](https://github.com/OpenDDS/OpenDDS/pull/5317))
+  `--filename-only-includes` now also applies to included files that aren't under an include path.
+- Fixed the TypeLookup service sending an uninitialized reply when a request was addressed to a different instance name. ([PR #5319](https://github.com/OpenDDS/OpenDDS/pull/5319))
+  Requesters could not match that reply to their request, so endpoints that needed a type lookup never matched.
+- The TypeLookup service now answers requests whose instance name carries this participant's GUID prefix followed by any entity id, as Fast DDS sends. ([PR #5319](https://github.com/OpenDDS/OpenDDS/pull/5319))
+  Requests naming the unknown (all zero) GUID are answered only by participants that have the requested types.
+- The passive side of the TCP transport now rejects an invalid or too-large setup message. ([PR #5323](https://github.com/OpenDDS/OpenDDS/pull/5323))
+- Fixed crashes and wrong return codes when using entities that were created but never enabled. ([PR #5328](https://github.com/OpenDDS/OpenDDS/pull/5328))
+  - Deleting a never-enabled `DataWriter`, `DataReader` (including a `MultiTopic` reader), `Topic`, or `DomainParticipant`, or calling `delete_contained_entities` on their parents, now succeeds and cleans them up.
+    `delete_publisher` and `delete_subscriber` now count never-enabled writers and readers as contained entities.
+  - `DataWriter` and `DataReader` operations such as `write`, `assert_liveliness`, `wait_for_acknowledgments`, `read`, `take`, `get_key_value`, and `wait_for_historical_data` now return `RETCODE_NOT_ENABLED` on a disabled entity.
+  - `set_qos` on a never-enabled `DomainParticipant` or `Topic` no longer crashes or fails.
+  - `get_builtin_subscriber` on a never-enabled `DomainParticipant` returns nil instead of crashing.
+  - `enable` on a deleted `DataWriter` or `DataReader` returns `RETCODE_ALREADY_DELETED`.
+    Deleting a never-enabled `DataWriter` or `DataReader` while another thread is enabling it returns `RETCODE_PRECONDITION_NOT_MET`.
+- Fixed a data race where the participant's liveliness timers and `DomainParticipant::assert_liveliness` read a publisher's data writers while another thread created or deleted a data writer. ([PR #5329](https://github.com/OpenDDS/OpenDDS/pull/5329))
+  This also removes a possible deadlock between the `MANUAL_BY_PARTICIPANT` liveliness timer and `DomainParticipant::delete_contained_entities`.
+- Fixed a deadlock when `DataWriter::assert_liveliness` was called on `MANUAL_BY_PARTICIPANT` data writers from more than one thread. ([PR #5329](https://github.com/OpenDDS/OpenDDS/pull/5329))
+- Fixed `DomainParticipant::enable` reading its topics, publishers, and subscribers without their locks. ([PR #5329](https://github.com/OpenDDS/OpenDDS/pull/5329))
+- Fixed a possible use-after-free when the RTPS/UDP transport looked up an endpoint's security attributes while that endpoint was being removed. ([PR #5330](https://github.com/OpenDDS/OpenDDS/pull/5330))
+- Reduced the reassembly work the `multicast` transport does for each gap in received datagrams. ([PR #5334](https://github.com/OpenDDS/OpenDDS/pull/5334))
+  Expired partially-received samples are now also discarded at that point.
+  - Thanks to Zhongwan Lin (@LinZheX) for discovering this.
+- Fixed a lock-order inversion and a race in `DCPSInfoRepo` when it shuts down while participants are still registered. ([PR #5335](https://github.com/OpenDDS/OpenDDS/pull/5335))
+- Fixed fragmented samples from writers that put several `DATA_FRAG` submessages in one RTPS message, as Cyclone DDS does. ([PR #5342](https://github.com/OpenDDS/OpenDDS/pull/5342))
+  Each received fragment kept the submessages that followed it in the datagram, so the reassembled sample couldn't be deserialized and was dropped.
+  With DDS Security this kept a Cyclone DDS participant from authenticating with OpenDDS.
+- Choosing an address for a hostname no longer does a reverse DNS lookup when there is only one candidate address. ([PR #5343](https://github.com/OpenDDS/OpenDDS/pull/5343))
+- Fixed a race where the internal thread status built-in topic could miss a thread's update made while the status was being collected. ([PR #5345](https://github.com/OpenDDS/OpenDDS/pull/5345))
+- The multicast transport no longer crashes when it fails to join its multicast group; the association fails instead. ([PR #5346](https://github.com/OpenDDS/OpenDDS/pull/5346))
+- RTPS discovery no longer sends participant announcements after its participant starts shutting down, which could log "Spdp::build_local_pdata: no locators". ([PR #5348](https://github.com/OpenDDS/OpenDDS/pull/5348))
+- Changed the default [`[transport] port_offset (multicast)`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-transport-multicast-port_offset) from `49152` to `7405`. ([PR #5354](https://github.com/OpenDDS/OpenDDS/pull/5354))
+  - The old default was in the operating system's ephemeral port range, so joining the default multicast group could fail when that port was reserved (for example by Hyper-V on Windows) or already in use.
+  - *Backwards Compatibility Note*: Applications using the old and new defaults still match, but no data flows between them, and nothing is logged.
+    Set [`[transport] port_offset (multicast)`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-transport-multicast-port_offset) to `49152` to communicate with applications using the old default.
+- The built-in authentication plugin no longer rejects remote participants, such as Fast DDS participants, whose identity token formats the identity CA subject name differently. ([PR #5360](https://github.com/OpenDDS/OpenDDS/pull/5360))
+- Partition names, permissions patterns and governance topic expressions with a `[` that has no closing `]` now match that `[` as a plain character instead of reading past the end of the pattern. ([PR #5364](https://github.com/OpenDDS/OpenDDS/pull/5364))
+- Content filter `LIKE` patterns now treat `\` and a `[` with no closing `]` as plain characters, and `%` and `_` inside a character class match only themselves. ([PR #5364](https://github.com/OpenDDS/OpenDDS/pull/5364))
+- An OpenDDS data writer applying a `DDSSQL` filter for another vendor's data reader now treats `[` in a `LIKE` pattern as a plain character, as the specification requires. ([PR #5364](https://github.com/OpenDDS/OpenDDS/pull/5364))
+- `SequenceNumberSet` and `FragmentNumberSet` with more than 256 bits are now rejected when serializing, as they already were when deserializing. ([PR #5365](https://github.com/OpenDDS/OpenDDS/pull/5365))
+- Fixed `rtps_udp` handling of GAP, ACKNACK and NACK_FRAG sets whose set bits end on a 32-bit boundary followed by an all-zero word. ([PR #5365](https://github.com/OpenDDS/OpenDDS/pull/5365))
+  For a GAP, this could make a reader skip samples it hadn't received.
+- Sequence number sets that start near the largest sequence number no longer overflow when they're recorded. ([PR #5365](https://github.com/OpenDDS/OpenDDS/pull/5365))
+- Under XCDR1, `@optional` members of `@final` and `@appendable` types are now preceded by a member header, as the XTypes specification requires, instead of a boolean presence flag. ([PR #5367](https://github.com/OpenDDS/OpenDDS/pull/5367))
+  This makes them interoperable with other implementations, but not with earlier versions of OpenDDS using XCDR1.
+- Fixed XCDR1 sizes and reading after a nested `@mutable` type, which leaves the alignment origin at its last member header. ([PR #5367](https://github.com/OpenDDS/OpenDDS/pull/5367))
+  When an 8-byte member followed one, the computed size could be too small, so writing could fail, the length in an enclosing `@mutable` member's header could be wrong, and the member was read from the wrong offset.
+- Fixed generated code for `@optional` members of `@final` and `@mutable` types and for `@optional` `octet` members, which didn't compile. ([PR #5367](https://github.com/OpenDDS/OpenDDS/pull/5367))
+- Fixed a crash when `Cached_Allocator_With_Overflow` couldn't allocate its pool, for example when the safety profile memory pool is exhausted. ([PR #5369](https://github.com/OpenDDS/OpenDDS/pull/5369))
+  It now logs a warning and allocates from the heap instead.
+- For sequences of arrays in types generated with [`opendds_idl -Lspcpp`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Lspcpp) (Safety Profile C++ mapping), `==` and `!=` now compare array elements instead of array addresses. ([PR #5372](https://github.com/OpenDDS/OpenDDS/pull/5372))
+  Previously two distinct non-empty sequences of arrays never compared equal.
+- Sequences of strings in the same mapping now compare string contents instead of string addresses. ([PR #5372](https://github.com/OpenDDS/OpenDDS/pull/5372))
+- For sequences of strings in types generated with [`opendds_idl -Lface`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Lface) (FACE C++ mapping), `==` and `!=` no longer crash when an element is null. ([PR #5372](https://github.com/OpenDDS/OpenDDS/pull/5372))
+  Sequences of arrays with a dimension of about 900 or more elements in this mapping now compile when `==` or `!=` is used.
+- Default constructors of unions generated by `opendds_idl` for the FACE and Safety Profile C++ mappings no longer use `memset` on the whole object, which clang 20 and later flag with `-Wnontrivial-memcall`. ([PR #5374](https://github.com/OpenDDS/OpenDDS/pull/5374))
+- Copy constructors of these unions now zero the union storage when the discriminator selects no member, instead of leaving it uninitialized. ([PR #5374](https://github.com/OpenDDS/OpenDDS/pull/5374))
+- `DynamicData` now keeps the full IEEE 754 binary128 precision of `float128` values that are read from samples or set from JSON, even where `long double` has less precision, such as on x86-64 Linux and Windows. ([PR #5375](https://github.com/OpenDDS/OpenDDS/pull/5375))
+  Values passed through the `long double` APIs, such as `get_float128_value`, `set_float128_value`, and `set_float128_values`, still have the precision of `long double`.
+- Fixed member lifetime in unions generated for the IDL-to-C++11 mapping: ([PR #5376](https://github.com/OpenDDS/OpenDDS/pull/5376))
+  - The selected member is now value-initialized, so a default-constructed union no longer holds an indeterminate primitive value.
+    Enum members start as the first enumerator, as they do in structs.
+  - Setting a member from its own current value (for example `u.val(u.val())`) no longer empties it.
+  - The previously active member is no longer leaked when a member is set again, when `_d()` is used before a modifier, or when a union is assigned from one with the same member or no active member.
+  - `_d()` with a value that selects a different member no longer leaves the union in an invalid state.
+    The IDL-to-C++11 mapping doesn't allow this, so use the member's modifier to change members.
+- The multicast transport's reliable sessions now drop malformed NAK and NAKACK control messages instead of acting on partially read values. ([PR #5378](https://github.com/OpenDDS/OpenDDS/pull/5378))
+- The `==` operator that `opendds_idl` generates for unions now returns true when both unions have the same discriminator and that discriminator selects no member. ([PR #5380](https://github.com/OpenDDS/OpenDDS/pull/5380))
+  It previously returned false, so a union like that wasn't even equal to itself.
+  This is a behavior change that applications comparing these unions might notice.
+  It affects the FACE and Safety Profile mappings, and the C++11 and classic IDL-to-C++ mappings when [`opendds_idl -Gequality`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Gequality) is used.
+- The shared memory transport now rejects a remote locator blob that doesn't contain the host name terminator instead of reading past the end of it. ([PR #5381](https://github.com/OpenDDS/OpenDDS/pull/5381))
+- Endpoint discovery now includes the number of dependent types and up to 32 dependent type identifiers in each endpoint's `TypeInformation`. ([PR #5382](https://github.com/OpenDDS/OpenDDS/pull/5382))
+  Peers can then get all the `TypeObject`s of a topic type with one TypeLookup request.
+- TypeLookup replies sent to other participants are now ignored with a debug-level log message instead of a warning and an error. ([PR #5382](https://github.com/OpenDDS/OpenDDS/pull/5382))
+- Fixed [opendds_idl](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#opendds-idl) ordering the types of a recursive type's strongly connected component by member IDs instead of member names, as DDS-XTypes requires. ([PR #5383](https://github.com/OpenDDS/OpenDDS/pull/5383))
+  This changes the `TypeIdentifier`s of a recursive type if a struct or union in the cycle has two or more anonymous sequence, array, or map members in the cycle, and sorting their names gives a different order than sorting their member IDs as decimal strings.
+  Such types don't match the same types built with earlier releases.
+- Fixed [opendds_idl](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#opendds-idl) giving a name to an anonymous array in the complete `TypeObject` of a recursive type. ([PR #5383](https://github.com/OpenDDS/OpenDDS/pull/5383))
+  This only changes the complete `TypeIdentifier` of such types, so matching with earlier releases is unaffected.
+- The Wireshark dissector no longer reads past the end of its UTF-16 conversion buffer when dissecting a wide string. ([PR #5384](https://github.com/OpenDDS/OpenDDS/pull/5384))
+- Partition names and content filter `like` patterns now match as POSIX `fnmatch()` does, using OpenDDS's own implementation instead of `ACE::wild_match()`. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+  This fixes `*` followed by more of the pattern, reversed ranges, `\` inside brackets, and ranges that end at character 127, and adds `^` negation and classes like `[[:digit:]]`.
+  See [Fnmatch Expressions](https://opendds.readthedocs.io/en/v3.35.0/devguide/annex.html#fnmatch-exprs).
+- A partition name with a `[` that isn't part of a bracket expression is no longer treated as a pattern. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+  A partition name with an escaped `\` followed by a wildcard, such as `a\\*`, is now treated as a pattern.
+- In content filter `like` patterns, `[^...]`, `[[:class:]]`, `[.c.]` and `[=c=]` now have their `fnmatch()` meanings. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+- RtpsRelay
+  - The RtpsRelay now matches partitions the same way OpenDDS does. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+    Before, it disagreed on some patterns, such as `[a-]`, a `*` at the end of a pattern could also match names stored before it, and a partition with a range ending at character 127 made it stop responding.
+  - Looking up a partition in the RtpsRelay no longer takes exponential time when partition patterns have many `*`, and is faster in common cases. ([PR #5385](https://github.com/OpenDDS/OpenDDS/pull/5385))
+- Fixed code generated by [opendds_idl](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#opendds-idl) for unions without a `default` label whose case labels cover all but one value of the discriminator type, such as a `char` union with 255 case labels. ([PR #5395](https://github.com/OpenDDS/OpenDDS/pull/5395))
+  The remaining value is now treated as the implicit default, so these unions have a `_default()` method.
+  Before, serialization and [`opendds_idl -Gequality`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Gequality) `==` didn't return a value when the discriminator had that value.
+- Fixed unions over `char` or `int8` with more than 127 case labels in the IDL-to-C++11, FACE, and Safety Profile mappings. ([PR #5395](https://github.com/OpenDDS/OpenDDS/pull/5395))
+  `_default()` and the IDL-to-C++11 default constructor could set a discriminator value that has a case label, and the generated code didn't compile if the union had a `default` label.
+- [opendds_idl](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#opendds-idl) now reports an error for a union over an 8-bit type that has a `default` label when every discriminator value has a case label. ([PR #5395](https://github.com/OpenDDS/OpenDDS/pull/5395))
+- Fixed compiler warnings in code generated for unions over `uint8` whose default discriminator value is 128 or more. ([PR #5395](https://github.com/OpenDDS/OpenDDS/pull/5395))
+- Fixed a participant on Linux not using a network interface that was administratively down when the participant started, once the interface came up. ([PR #5407](https://github.com/OpenDDS/OpenDDS/pull/5407))
+- In structs generated with [`opendds_idl -Lface`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Lface) (FACE C++ mapping), comparing string members or string array elements no longer crashes when one string is null. ([PR #5408](https://github.com/OpenDDS/OpenDDS/pull/5408))
+- Fixed the `rtps_udp`, `udp`, and `multicast` transports so they keep receiving on a socket after it receives an empty datagram. ([PR #5410](https://github.com/OpenDDS/OpenDDS/pull/5410))
+- With the IDL-to-C++11 mapping, a sample that doesn't have an `@optional` member used in a content filter, query condition, or multitopic expression now doesn't match it. ([PR #5414](https://github.com/OpenDDS/OpenDDS/pull/5414))
+  Before, the evaluation threw an exception: `write`, `read_w_condition`, `take_w_condition`, and `get_trigger_value` threw it to the application, and a data reader receiving the sample terminated the process.
+  `AND` and `OR` still only evaluate their right side if needed, so the result can depend on the order: for a sample with `b` equal to 20 and no `a`, `b = 20 OR a = 3` matches, but `a = 3 OR b = 20` and `NOT (a = 3)` don't.
+- A content filter or query condition that can't be evaluated on a sample, like one that uses a field name that doesn't exist, now doesn't match it instead of throwing, and logs a warning the first time. ([PR #5414](https://github.com/OpenDDS/OpenDDS/pull/5414))
+- For unions generated with [`opendds_idl -Lface`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Lface) (FACE C++ mapping) or [`opendds_idl -Lspcpp`](https://opendds.readthedocs.io/en/v3.35.0/devguide/opendds_idl.html#cmdoption-opendds_idl-Lspcpp) (Safety Profile C++ mapping), `==` and `!=` now compare array members element by element. ([PR #5421](https://github.com/OpenDDS/OpenDDS/pull/5421))
+  Previously two unions with an array selected never compared equal.
+  With `-Lspcpp`, arrays that contain strings directly or in struct members still compare unequal ([Issue #5398](https://github.com/OpenDDS/OpenDDS/issues/5398)).
+- In unions generated for the same mappings, comparing string members no longer crashes when a string is null. ([PR #5421](https://github.com/OpenDDS/OpenDDS/pull/5421))
+
+### Documentation
+
+- Documented how OpenDDS chooses network addresses, including FQDN fallback and IPv6, in [Network Addresses, Hostnames, and IPv6](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#config-network-addresses). ([PR #5257](https://github.com/OpenDDS/OpenDDS/pull/5257))
+- Documented the limitations of XCDR1 compared to XCDR2 in [XCDR1 Support](https://opendds.readthedocs.io/en/v3.35.0/devguide/xtypes.html#xtypes-xcdr1-support) and recommended using XCDR2 whenever all peers support it. ([PR #5306](https://github.com/OpenDDS/OpenDDS/pull/5306))
+- Added a warning to [metadata_protection_kind](https://opendds.readthedocs.io/en/v3.35.0/devguide/dds_security.html#dds-security-metadata-protection-kind) that topics with neither metadata nor RTPS protection have no protection against replayed or forged RTPS SubMessages. ([PR #5341](https://github.com/OpenDDS/OpenDDS/pull/5341))
+- Documented that the RtpsRelay's Relay Domain doesn't use DDS Security, and that it and the relays' horizontal ports must be isolated from clients and the public Internet. ([PR #5341](https://github.com/OpenDDS/OpenDDS/pull/5341))
+  See [Deployment Considerations](https://opendds.readthedocs.io/en/v3.35.0/devguide/internet_enabled_rtps.html#internet-enabled-rtps-deployment-considerations).
+- Documented that the [DCPS Information Repository](https://opendds.readthedocs.io/en/v3.35.0/devguide/the_dcps_information_repository.html#inforepo) and the transports other than `rtps_udp` don't support DDS Security and must only be used on trusted networks. ([PR #5341](https://github.com/OpenDDS/OpenDDS/pull/5341))
+- Documented in [Listeners](https://opendds.readthedocs.io/en/v3.35.0/devguide/conditions_and_listeners.html#conditions-and-listeners-listeners) that listener operations can still be called or running after a listener is replaced or its entity is deleted, and that listeners must not be deleted directly. ([PR #5341](https://github.com/OpenDDS/OpenDDS/pull/5341))
+
+### Notes
+
+- Some changes in this release affect communication with earlier OpenDDS releases; see the backwards compatibility notes for:
+  - Type assignability rules, including with the default `TypeConsistencyEnforcementQosPolicy` ([PR #5238](https://github.com/OpenDDS/OpenDDS/pull/5238)).
+  - Enabling [`[rtps_discovery] UseRtpsDurationFraction`](https://opendds.readthedocs.io/en/v3.35.0/devguide/run_time_configuration.html#cfg-prop-rtps_discovery-UseRtpsDurationFraction) ([PR #5256](https://github.com/OpenDDS/OpenDDS/pull/5256)).
+  - `TypeConsistencyEnforcementQosPolicy` kind values ([PR #5299](https://github.com/OpenDDS/OpenDDS/pull/5299)), and union member IDs and type hashes ([PR #5300](https://github.com/OpenDDS/OpenDDS/pull/5300)).
+  - XCDR1 `@appendable` padding ([PR #5306](https://github.com/OpenDDS/OpenDDS/pull/5306)).
+  - `long double` values on x87 platforms ([PR #5311](https://github.com/OpenDDS/OpenDDS/pull/5311)).
+  - The default multicast transport port ([PR #5354](https://github.com/OpenDDS/OpenDDS/pull/5354)).
+- Application code should use a union member's modifier to change the active member, not the `_d()` modifier. ([PR #5301](https://github.com/OpenDDS/OpenDDS/pull/5301))
+  The IDL-to-C++ mappings only allow `_d()` to select a different discriminator value for the member that's already active.
+  Code that calls `_d()` to switch members, for example `u._d(2); u.member(value);`, can crash with newer versions of tao_idl.
+- Docker images are published for releases again; none were published after 3.31.0. ([PR #5366](https://github.com/OpenDDS/OpenDDS/pull/5366))
+  Release images are tagged `vX.Y.Z`, for example `v3.35.0`.
+  See [Docker](https://opendds.readthedocs.io/en/v3.35.0/devguide/quickstart/docker.html).
+- Releases now have `vX`, `vX.Y`, and `vX.Y-dev` branches. ([PR #5366](https://github.com/OpenDDS/OpenDDS/pull/5366))
+  See [Tags and Branches](https://opendds.readthedocs.io/en/v3.35.0/internal/release.html#release-tags-branches).
+
 ## Version 3.34.0 of OpenDDS
 
 Released 2026-05-21
