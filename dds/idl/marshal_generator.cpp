@@ -34,6 +34,16 @@ using namespace OpenDDS::DCPS;
 namespace {
   const string RtpsNamespace = " ::OpenDDS::RTPS::", DdsNamespace = " ::DDS::";
 
+  /// Count a level of nesting that could be recursive and fail past the limit
+  void generate_nesting_guard()
+  {
+    be_global->impl_ <<
+      "  const Serializer::ScopedNesting nesting(strm);\n"
+      "  if (!nesting.valid()) {\n"
+      "    return false;\n"
+      "  }\n";
+  }
+
   typedef bool (*gen_special_case)(const string& cxx);
   typedef std::map<std::string, gen_special_case> SpecialCases;
   SpecialCases special_struct_cases;
@@ -726,6 +736,9 @@ namespace {
         be_global->impl_ <<
           "  const Encoding& encoding = strm.encoding();\n"
           "  ACE_UNUSED_ARG(encoding);\n";
+        if (!primitive) {
+          generate_nesting_guard();
+        }
         marshal_generator::generate_dheader_code(
           "    if (!strm.read_delimiter(total_size)) {\n"
           "      return false;\n"
@@ -1129,6 +1142,9 @@ namespace {
       extraction.addArg("map", wrapper.wrapped_type_name());
       extraction.endArgs();
 
+      if (!both_primitive) {
+        generate_nesting_guard();
+      }
       be_global->impl_ <<
         "  DDS::UInt32 size = 0;\n" << // in bytes for DHeader, or in elements for Length
         streamAndCheck(">> size");
@@ -1397,6 +1413,9 @@ namespace {
       be_global->impl_ <<
         "  const Encoding& encoding = strm.encoding();\n"
         "  ACE_UNUSED_ARG(encoding);\n";
+      if (!primitive) {
+        generate_nesting_guard();
+      }
       marshal_generator::generate_dheader_code(
         "    if (!strm.read_delimiter(total_size)) {\n"
         "      return false;\n"
@@ -1604,7 +1623,7 @@ namespace {
     return 0;
   }
 
-  bool is_bounded_type(AST_Type* type, Encoding::Kind encoding)
+  bool is_bounded_type(AST_Type* type, Encoding::Kind encoding, FieldFilter field_filter = FieldFilter_All)
   {
     bool bounded = true;
     static std::vector<AST_Type*> type_stack;
@@ -1618,50 +1637,39 @@ namespace {
     if ((fld_cls & CL_STRING) && !(fld_cls & CL_BOUNDED)) {
       bounded = false;
     } else if (fld_cls & CL_STRUCTURE) {
-      const ExtensibilityKind exten = be_global->extensibility(type);
-      if (exten != extensibilitykind_final && encoding != Encoding::KIND_UNALIGNED_CDR) {
-        /*
-         * TODO(iguessthislldo): This is a workaround for not properly
-         * implementing serialized_size_bound for XCDR. See XTYPE-83.
-         */
-        bounded = false;
-      } else {
-        const Fields fields(dynamic_cast<AST_Structure*>(type));
-        const Fields::Iterator fields_end = fields.end();
-        for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
-          if (!is_bounded_type((*i)->field_type(), encoding)) {
-            bounded = false;
-            break;
-          }
+      // Bounded when its (key, if key-only) fields are; idl_max_serialized_size()
+      // includes the DHEADER and mutable member headers
+      const Fields fields(dynamic_cast<AST_Structure*>(type), field_filter);
+      const Fields::Iterator fields_end = fields.end();
+      for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
+        if (!is_bounded_type((*i)->field_type(), encoding, nested(field_filter))) {
+          bounded = false;
+          break;
         }
       }
     } else if (fld_cls & CL_SEQUENCE) {
       if (fld_cls & CL_BOUNDED) {
         AST_Sequence* seq_node = dynamic_cast<AST_Sequence*>(type);
-        if (!is_bounded_type(seq_node->base_type(), encoding)) bounded = false;
+        if (!is_bounded_type(seq_node->base_type(), encoding, nested(field_filter))) bounded = false;
       } else {
         bounded = false;
       }
     } else if (fld_cls & CL_MAP) {
       if (fld_cls & CL_BOUNDED) {
         AST_Map* const map = dynamic_cast<AST_Map*>(type);
-        bounded = is_bounded_type(map->key_type(), encoding) && is_bounded_type(map->value_type(), encoding);
+        bounded = is_bounded_type(map->key_type(), encoding, nested(field_filter)) &&
+          is_bounded_type(map->value_type(), encoding, nested(field_filter));
       } else {
         bounded = false;
       }
     } else if (fld_cls & CL_ARRAY) {
       AST_Array* array_node = dynamic_cast<AST_Array*>(type);
-      if (!is_bounded_type(array_node->base_type(), encoding)) bounded = false;
+      if (!is_bounded_type(array_node->base_type(), encoding, nested(field_filter))) bounded = false;
     } else if (fld_cls & CL_UNION) {
-      const ExtensibilityKind exten = be_global->extensibility(type);
-      if (exten != extensibilitykind_final && encoding != Encoding::KIND_UNALIGNED_CDR) {
-        /*
-         * TODO(iguessthislldo): This is a workaround for not properly
-         * implementing serialized_size_bound for XCDR. See XTYPE-83.
-         */
-        bounded = false;
-      } else {
-        const Fields fields(dynamic_cast<AST_Union*>(type));
+      // A key-only union has only its discriminator, so it is always bounded
+      AST_Union* const union_node = dynamic_cast<AST_Union*>(type);
+      if (field_filter == FieldFilter_All) {
+        const Fields fields(union_node);
         const Fields::Iterator fields_end = fields.end();
         for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
           if (!is_bounded_type((*i)->field_type(), encoding)) {
@@ -1768,28 +1776,113 @@ namespace {
     }
   }
 
-  void idl_max_serialized_size(Encoding::Kind encoding, size_t& size, AST_Type* type);
+  // XCDR2 puts a DHEADER on every array and sequence of non-primitive elements
+  void idl_max_serialized_size_collection_dheader(
+    Encoding::Kind encoding, AST_Type* elem_type, size_t& size)
+  {
+    if (!(classify(elem_type) & CL_PRIMITIVE) && encoding == Encoding::KIND_XCDR2) {
+      align(encoding, size, 4);
+      size += 4;
+    }
+  }
 
-  // Max marshaled size of repeating 'type' 'n' times in the stream
-  // (for an array or sequence)
+  /// Whether a bounded type always has the same serialized size, which is needed to
+  /// pick a mutable member's XCDR2 EMHEADER form from its maximum size
+  bool idl_is_fixed_size(AST_Type* type, FieldFilter field_filter)
+  {
+    type = resolveActualType(type);
+    switch (type->node_type()) {
+    case AST_Decl::NT_pre_defined:
+    case AST_Decl::NT_enum:
+      return true;
+    case AST_Decl::NT_array: {
+      AST_Array* const array_node = dynamic_cast<AST_Array*>(type);
+      return idl_is_fixed_size(array_node->base_type(), nested(field_filter));
+    }
+    case AST_Decl::NT_struct: {
+      const Fields fields(dynamic_cast<AST_Structure*>(type), field_filter);
+      const Fields::Iterator fields_end = fields.end();
+      for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
+        if (be_global->is_optional(*i) ||
+            !idl_is_fixed_size((*i)->field_type(), nested(field_filter))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case AST_Decl::NT_union:
+      // A key-only union has at most its discriminator
+      return field_filter != FieldFilter_All;
+    default:
+      // Strings, sequences, and maps can vary in size
+      return false;
+    }
+  }
+
+  // Size of a mutable member's PID (XCDR1) or EMHEADER (XCDR2) header
+  size_t idl_max_member_header_size(
+    Encoding::Kind encoding, unsigned id, size_t max_payload, bool is_fixed_size)
+  {
+    if (encoding == Encoding::KIND_XCDR1) {
+      // The "extended header" size trigger is monotonic in the payload
+      // size, so the maximum payload is always the worst case here.
+      return (id >= (1u << 14) || max_payload >= (1u << 16)) ? 12 : 4;
+    } else if (encoding == Encoding::KIND_XCDR2) {
+      const bool compact = is_fixed_size &&
+        (max_payload == 1 || max_payload == 2 || max_payload == 4 || max_payload == 8);
+      return compact ? 4 : 8;
+    }
+    return 0;
+  }
+
+  void idl_max_serialized_size(Encoding::Kind encoding, size_t& size, AST_Type* type,
+    FieldFilter field_filter = FieldFilter_All, bool outermost = false);
+
+  // A mutable member: its PID (XCDR1) or EMHEADER (XCDR2), then its value
+  void idl_max_serialized_size_member(Encoding::Kind encoding, size_t& size,
+    AST_Type* type, unsigned id, bool optional, FieldFilter field_filter)
+  {
+    align(encoding, size, 4);
+    size_t member_size = optional ? 1 : 0;
+    idl_max_serialized_size(encoding, member_size, type, field_filter);
+    size += idl_max_member_header_size(encoding, id, member_size,
+      !optional && idl_is_fixed_size(type, field_filter));
+    size += member_size;
+  }
+
+  // XCDR1 keeps the alignment origin at the last PID after the list ends, which can
+  // add up to 4 bytes of padding to whatever follows
+  void idl_max_serialized_size_list_end(
+    Encoding::Kind encoding, ExtensibilityKind exten, size_t& size, bool outermost)
+  {
+    if (exten == extensibilitykind_mutable && encoding == Encoding::KIND_XCDR1) {
+      align(encoding, size, 4);
+      size += outermost ? 4 : 8;
+    }
+  }
+
+  // Max marshaled size of 'n' elements of 'type' (an array or sequence),
+  // with field_filter applied to each element
   void idl_max_serialized_size_repeating(
-    Encoding::Kind encoding, size_t& size, AST_Type* type, size_t n)
+    Encoding::Kind encoding, size_t& size, AST_Type* type, size_t n, FieldFilter field_filter)
   {
     if (n > 0) {
       // 1st element may need padding relative to whatever came before
-      idl_max_serialized_size(encoding, size, type);
+      idl_max_serialized_size(encoding, size, type, field_filter);
     }
     if (n > 1) {
       // subsequent elements may need padding relative to prior element
       // TODO(iguessthislldo): https://github.com/OpenDDS/OpenDDS/pull/1668#discussion_r432521888
       const size_t prev_size = size;
-      idl_max_serialized_size(encoding, size, type);
+      idl_max_serialized_size(encoding, size, type, field_filter);
       size += (n - 2) * (size - prev_size);
     }
   }
 
-  /// Should only be called on bounded types
-  void idl_max_serialized_size(Encoding::Kind encoding, size_t& size, AST_Type* type)
+  /// Should only be called on bounded types; field_filter selects which fields count,
+  /// matching the generated KeyOnly<T>/NestedKeyOnly<T> reader/writer
+  void idl_max_serialized_size(Encoding::Kind encoding, size_t& size, AST_Type* type,
+    FieldFilter field_filter, bool outermost)
   {
     type = resolveActualType(type);
     const ExtensibilityKind exten = be_global->extensibility(type);
@@ -1854,52 +1947,102 @@ namespace {
       break;
     }
     case AST_Decl::NT_struct: {
-      const Fields fields(dynamic_cast<AST_Structure*>(type));
+      const Fields fields(dynamic_cast<AST_Structure*>(type), field_filter);
       const Fields::Iterator fields_end = fields.end();
       idl_max_serialized_size_dheader(encoding, exten, size);
-      // TODO(iguessthislldo) Handle Parameter List
       for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
-        idl_max_serialized_size(encoding, size, (*i)->field_type());
+        AST_Field* const field = *i;
+        const bool optional = be_global->is_optional(field);
+        if (exten == extensibilitykind_mutable) {
+          idl_max_serialized_size_member(encoding, size, field->field_type(),
+            be_global->get_id(field), optional, nested(field_filter));
+        } else if (optional && encoding == Encoding::KIND_XCDR1) {
+          // A member header, then the value with the origin after the header
+          size_t value_size = 0;
+          idl_max_serialized_size(encoding, value_size, field->field_type(), nested(field_filter));
+          align(encoding, size, 4);
+          size += idl_max_member_header_size(encoding, be_global->get_id(field), value_size, false);
+          align(encoding, size, 8);
+          size += value_size;
+        } else {
+          // Otherwise an optional member is preceded by a presence flag
+          size += optional ? 1 : 0;
+          idl_max_serialized_size(encoding, size, field->field_type(), nested(field_filter));
+        }
       }
+      idl_max_serialized_size_list_end(encoding, exten, size, outermost);
       break;
     }
     case AST_Decl::NT_sequence: {
       AST_Sequence* seq_node = dynamic_cast<AST_Sequence*>(type);
       AST_Type* base_node = seq_node->base_type();
-      idl_max_serialized_size_dheader(encoding, exten, size);
+      idl_max_serialized_size_collection_dheader(encoding, base_node, size);
       size_t bound = seq_node->max_size()->ev()->u.ulval;
       align(encoding, size, 4);
       size += 4;
-      idl_max_serialized_size_repeating(encoding, size, base_node, bound);
+      idl_max_serialized_size_repeating(encoding, size, base_node, bound, nested(field_filter));
       break;
     }
     case AST_Decl::NT_array: {
       AST_Array* array_node = dynamic_cast<AST_Array*>(type);
       AST_Type* base_node = array_node->base_type();
-      idl_max_serialized_size_dheader(encoding, exten, size);
+      idl_max_serialized_size_collection_dheader(encoding, base_node, size);
       idl_max_serialized_size_repeating(
-        encoding, size, base_node, array_element_count(array_node));
+        encoding, size, base_node, array_element_count(array_node), nested(field_filter));
+      break;
+    }
+    case AST_Decl::NT_map: {
+      // One UInt32 (DHEADER or length) then the entries, sized like
+      // idl_max_serialized_size_repeating()
+      AST_Map* const map_node = dynamic_cast<AST_Map*>(type);
+      const size_t bound = map_node->max_size()->ev()->u.ulval;
+      align(encoding, size, 4);
+      size += 4;
+      if (bound > 0) {
+        idl_max_serialized_size(encoding, size, map_node->key_type());
+        idl_max_serialized_size(encoding, size, map_node->value_type());
+      }
+      if (bound > 1) {
+        const size_t prev_size = size;
+        idl_max_serialized_size(encoding, size, map_node->key_type());
+        idl_max_serialized_size(encoding, size, map_node->value_type());
+        size += (bound - 2) * (size - prev_size);
+      }
       break;
     }
     case AST_Decl::NT_union: {
-      AST_Union* union_node = dynamic_cast<AST_Union*>(type);
+      AST_Union* const union_node = dynamic_cast<AST_Union*>(type);
+      const bool is_mutable = exten == extensibilitykind_mutable;
       idl_max_serialized_size_dheader(encoding, exten, size);
-      // TODO(iguessthislldo) Handle Parameter List
-      idl_max_serialized_size(encoding, size, union_node->disc_type());
-      size_t largest_field_size = 0;
-      const size_t starting_size = size;
-      const Fields fields(union_node);
-      const Fields::Iterator fields_end = fields.end();
-      for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
-        idl_max_serialized_size(encoding, size, (*i)->field_type());
-        size_t field_size = size - starting_size;
-        if (field_size > largest_field_size) {
-          largest_field_size = field_size;
+      // A key-only union has at most its discriminator
+      if (has_discriminator(union_node, field_filter)) {
+        if (is_mutable) {
+          idl_max_serialized_size_member(encoding, size, union_node->disc_type(),
+            OpenDDS::XTypes::DISCRIMINATOR_SERIALIZED_ID, false, FieldFilter_All);
+        } else {
+          idl_max_serialized_size(encoding, size, union_node->disc_type());
         }
-        // rewind:
-        size = starting_size;
       }
-      size += largest_field_size;
+      if (field_filter == FieldFilter_All) {
+        // Only one branch is on the wire, so use the largest
+        size_t largest_branch_size = 0;
+        const size_t starting_size = size;
+        const Fields fields(union_node);
+        const Fields::Iterator fields_end = fields.end();
+        for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
+          AST_Field* const branch = *i;
+          if (is_mutable) {
+            idl_max_serialized_size_member(encoding, size, branch->field_type(),
+              be_global->get_id(branch), false, FieldFilter_All);
+          } else {
+            idl_max_serialized_size(encoding, size, branch->field_type());
+          }
+          largest_branch_size = (std::max)(largest_branch_size, size - starting_size);
+          size = starting_size;
+        }
+        size += largest_branch_size;
+      }
+      idl_max_serialized_size_list_end(encoding, exten, size, outermost);
       break;
     }
     default:
@@ -1984,10 +2127,10 @@ void marshal_generator::gen_map_skip_over(AST_Map* map)
 }
 
 namespace {
-  // common to both fields (in structs) and branches (in unions)
-  string findSizeCommon(const std::string& indent, AST_Decl* field, const string& name,
-                        AST_Type* type, const string& prefix, bool wrap_nested_key_only,
-                        Intro& intro, const string& = "") // same sig as streamCommon
+  // Size of the value of a field (in a struct) or branch (in a union), added to size_var
+  string findSizeValue(const std::string& indent, AST_Decl* field, const string& name,
+                       AST_Type* type, const string& prefix, bool wrap_nested_key_only,
+                       Intro& intro, const string& size_var)
   {
     const bool use_cxx11 = be_global->language_mapping() == BE_GlobalData::LANGMAP_CXX11;
     const bool is_union_member = prefix == "uni";
@@ -1996,25 +2139,19 @@ namespace {
     AST_Type* const actual_type = resolveActualType(type);
     const Classification fld_cls = classify(actual_type);
 
-    const std::string field_name = prefix + '.' + insert_cxx11_accessor_parens(name, is_union_member);
     const std::string qual = prefix + '.' + insert_cxx11_accessor_parens(name, is_union_member)
                         + (is_optional ? ".value()" : "");
 
     std::string line = "";
-    if (is_optional) {
-      line += indent + "primitive_serialized_size_boolean(encoding, size);\n"
-            + indent + "if (" + field_name + ") {\n";
-    }
-
     if (fld_cls & CL_ENUM) {
-      line += indent + "primitive_serialized_size_ulong(encoding, size);\n";
+      line += indent + "primitive_serialized_size_ulong(encoding, " + size_var + ");\n";
     } else if (fld_cls & CL_STRING) {
       const string suffix = is_union_member ? "" : ".in()";
       const string get_size = use_cxx11 ? (qual + ".size()")
         : ("ACE_OS::strlen(" + qual + suffix + ")");
 
-      line += indent + "primitive_serialized_size_ulong(encoding, size);\n" +
-        indent + "size += " + get_size
+      line += indent + "primitive_serialized_size_ulong(encoding, " + size_var + ");\n" +
+        indent + size_var + " += " + get_size
         + ((fld_cls & CL_WIDE) ? " * char16_cdr_size;\n"
                                : " + 1;\n");
     } else if (fld_cls & CL_PRIMITIVE) {
@@ -2022,9 +2159,9 @@ namespace {
       if (p->pt() == AST_PredefinedType::PT_longdouble) {
         // special case use to ACE's NONNATIVE_LONGDOUBLE in CDR_Base.h
         line += indent +
-          "primitive_serialized_size(encoding, size, ACE_CDR::LongDouble());\n";
+          "primitive_serialized_size(encoding, " + size_var + ", ACE_CDR::LongDouble());\n";
       } else {
-        line += indent + "primitive_serialized_size(encoding, size, " +
+        line += indent + "primitive_serialized_size(encoding, " + size_var + ", " +
           getWrapper(qual, actual_type, WD_OUTPUT) + ");\n";
       }
     } else if (fld_cls == CL_UNKNOWN) {
@@ -2034,14 +2171,18 @@ namespace {
         prefix + "." + insert_cxx11_accessor_parens(name, is_union_member) + (is_optional ? ".value()" : ""));
       wrapper.nested_key_only_ = wrap_nested_key_only;
       wrapper.done(&intro);
-      line += indent + "serialized_size(encoding, size, " + wrapper.ref() + ");\n";
-    }
-
-    if (is_optional) {
-      line += indent + "}\n";
+      line += indent + "serialized_size(encoding, " + size_var + ", " + wrapper.ref() + ");\n";
     }
 
     return line;
+  }
+
+  // common to both fields (in structs) and branches (in unions)
+  string findSizeCommon(const std::string& indent, AST_Decl* field, const string& name,
+                        AST_Type* type, const string& prefix, bool wrap_nested_key_only,
+                        Intro& intro, const string& = "") // same sig as streamCommon
+  {
+    return findSizeValue(indent, field, name, type, prefix, wrap_nested_key_only, intro, "size");
   }
 
   string findSizeMutableUnion(const string& indent, AST_Decl* node, const string& name, AST_Type* type,
@@ -2054,9 +2195,10 @@ namespace {
       + findSizeCommon(indent, node, name, type, prefix, wrap_nested_key_only, intro);
   }
 
-  std::string generate_field_serialized_size(
+  // Size of a field's value (only when present if it's optional)
+  std::string generate_field_value_serialized_size(
     const std::string& indent, AST_Field* field, const std::string& prefix,
-    bool wrap_nested_key_only, Intro& intro)
+    bool wrap_nested_key_only, Intro& intro, const std::string& size_var)
   {
     FieldInfo af(*field);
     if (af.anonymous()) {
@@ -2065,22 +2207,48 @@ namespace {
       wrapper.nested_key_only_ = wrap_nested_key_only;
       wrapper.is_optional_ = af.is_optional_;
       wrapper.done(&intro);
-      std::string line;
-      if (af.is_optional_) {
-        const bool is_union_member = prefix == "uni";
-        line += indent + "primitive_serialized_size_boolean(encoding, size);\n";
-        line += indent + "if (" + prefix + '.' + insert_cxx11_accessor_parens(field->local_name()->get_string(), is_union_member) + ") {\n";
-        line += indent + "  serialized_size(encoding, size, " + wrapper.ref() + ");\n";
-        line += indent + "}\n";
-      } else {
-        line += indent + "serialized_size(encoding, size, " + wrapper.ref() + ");\n";
-      }
-      return line;
+      return indent + "serialized_size(encoding, " + size_var + ", " + wrapper.ref() + ");\n";
     }
 
-    return findSizeCommon(
+    return findSizeValue(
       indent, field, field->local_name()->get_string(), field->field_type(), prefix,
-      wrap_nested_key_only, intro);
+      wrap_nested_key_only, intro, size_var);
+  }
+
+  std::string optional_present(AST_Field* field, const std::string& prefix)
+  {
+    return prefix + "." + insert_cxx11_accessor_parens(field->local_name()->get_string()) +
+      ".has_value()";
+  }
+
+  // Size of a field of a final or appendable struct
+  std::string generate_field_serialized_size(
+    const std::string& indent, AST_Field* field, const std::string& prefix,
+    bool wrap_nested_key_only, Intro& intro)
+  {
+    if (!be_global->is_optional(field)) {
+      return generate_field_value_serialized_size(
+        indent, field, prefix, wrap_nested_key_only, intro, "size");
+    }
+
+    // XCDR1 puts a member header before an optional member, others a presence flag
+    const std::string present = optional_present(field, prefix);
+    return
+      indent + "if (encoding.xcdr_version() == Encoding::XCDR_VERSION_1) {\n" +
+      indent + "  size_t value_size = 0;\n" +
+      indent + "  if (" + present + ") {\n" +
+      generate_field_value_serialized_size(
+        indent + "    ", field, prefix, wrap_nested_key_only, intro, "value_size") +
+      indent + "  }\n" +
+      indent + "  serialized_size_xcdr1_optional_member(encoding, size, " +
+        OpenDDS::DCPS::to_dds_string(be_global->get_id(field)) + ", value_size);\n" +
+      indent + "} else {\n" +
+      indent + "  primitive_serialized_size_boolean(encoding, size);\n" +
+      indent + "  if (" + present + ") {\n" +
+      generate_field_value_serialized_size(
+        indent + "    ", field, prefix, wrap_nested_key_only, intro, "size") +
+      indent + "  }\n" +
+      indent + "}\n";
   }
 
   // common to both fields (in structs) and branches (in unions)
@@ -2148,8 +2316,9 @@ namespace {
                             AST_Type* type, const string& prefix, bool wrap_nested_key_only,
                             Intro& intro, const string& stru)
   {
+    // param_length is declared by the commonFn2 code in generateCaseBody
     return streamCommon(indent, field, name, type, prefix, wrap_nested_key_only, intro, stru)
-      + " && strm.write_list_end_parameter_id()";
+      + " && strm.write_parameter_length(param_length) && strm.write_list_end_parameter_id()";
   }
 
   string initializeUnion(const std::string& indent, AST_Decl* field, const string& /*name*/,
@@ -2355,6 +2524,9 @@ namespace {
       insertion.addArg("stru", "const " + cxx + "&");
       insertion.endArgs();
       be_global->impl_ <<
+        "  if (stru.numBits > 256) {\n"
+        "    return false;\n"
+        "  }\n"
         "  if ((strm << stru.bitmapBase) && (strm << stru.numBits)) {\n"
         "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
         "    if (stru.bitmap.length() < M) {\n"
@@ -2376,10 +2548,10 @@ namespace {
       extraction.endArgs();
       be_global->impl_ <<
         "  if ((strm >> stru.bitmapBase) && (strm >> stru.numBits)) {\n"
-        "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
-        "    if (M > 8) {\n"
+        "    if (stru.numBits > 256) { // RTPS 9.4.2.6/9.4.2.8, bitmap is at most 8 longs\n"
         "      return false;\n"
         "    }\n"
+        "    const CORBA::ULong M = (stru.numBits + 31) / 32;\n"
         "    stru.bitmap.length(M);\n"
         "    for (CORBA::ULong i = 0; i < M; ++i) {\n"
         "      if (!(strm >> stru.bitmap[i])) {\n"
@@ -2539,20 +2711,13 @@ namespace {
   }
 
   bool is_bounded_topic_struct(AST_Type* type, Encoding::Kind encoding, bool key_only,
-    TopicKeys& keys, IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
+    IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
   {
-    /*
-     * TODO(iguessthislldo): This is a workaround for not properly implementing
-     * serialized_size_bound for XCDR. See XTYPE-83.
-     */
-    const ExtensibilityKind exten = be_global->extensibility(type);
-    if (exten != extensibilitykind_final && encoding != Encoding::KIND_UNALIGNED_CDR) {
-      return false;
-    }
-
     bool bounded = true;
     if (key_only) {
       if (info) {
+        // The legacy DCPS_DATA_KEY pragmas name keys by path, so check those fields
+        // directly; their key-only form has no parameter list
         AST_Structure* const struct_type = dynamic_cast<AST_Structure*>(type);
         const std::vector<std::string>& key_names = tao_idl_compat::dcps_keys(*info);
         for (std::vector<std::string>::const_iterator i = key_names.begin(); i != key_names.end(); ++i) {
@@ -2563,13 +2728,7 @@ namespace {
           }
         }
       } else {
-        const TopicKeys::Iterator finished = keys.end();
-        for (TopicKeys::Iterator i = keys.begin(); i != finished; ++i) {
-          if (!is_bounded_type(i.get_ast_type(), encoding)) {
-            bounded = false;
-            break;
-          }
-        }
+        bounded = is_bounded_type(type, encoding, FieldFilter_KeyOnly);
       }
     } else {
       bounded = is_bounded_type(type, encoding);
@@ -2578,12 +2737,10 @@ namespace {
   }
 
   bool generate_marshal_traits_struct_bounds_functions(AST_Structure* node,
-    TopicKeys& keys, IDL_GlobalData::DCPS_Data_Type_Info* info, bool key_only)
+    IDL_GlobalData::DCPS_Data_Type_Info* info, bool key_only)
   {
     const char* function_prefix = key_only ? "key_only_" : "";
     AST_Type* const type_node = dynamic_cast<AST_Type*>(node);
-    const Fields fields(node);
-    const Fields::Iterator fields_end = fields.end();
     const std::string name = scoped(node->name());
     const ExtensibilityKind exten = be_global->extensibility(node);
 
@@ -2597,18 +2754,18 @@ namespace {
       be_global->header_ <<
         "    case " << encoding_to_encoding_kind(encoding) << ":\n"
         "      return SerializedSizeBound(";
-      if (is_bounded_topic_struct(type_node, encoding, key_only, keys, info)) {
+      if (is_bounded_topic_struct(type_node, encoding, key_only, info)) {
         size_t size = 0;
-        if (key_only) {
+        if (key_only && info) {
+          // Legacy pragma key-only form: the named key fields, DHEADER-wrapped unless final
           idl_max_serialized_size_dheader(encoding, exten, size);
-          if (!iterate_over_keys("", encoding, node, name, info, &keys,
+          if (!iterate_over_keys("", encoding, node, name, info, 0,
                 idl_max_serialized_size_iteration, &size, 0, 0)) {
             return false;
           }
         } else {
-          for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
-            idl_max_serialized_size(encoding, size, (*i)->field_type());
-          }
+          idl_max_serialized_size(encoding, size, type_node,
+            key_only ? FieldFilter_KeyOnly : FieldFilter_All, true);
         }
         be_global->header_ << size;
       }
@@ -2626,14 +2783,14 @@ namespace {
   }
 
   bool generate_marshal_traits_struct(AST_Structure* node,
-    TopicKeys& keys, IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
+    IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
   {
     return
-      generate_marshal_traits_struct_bounds_functions(node, keys, info, false) && // All Fields
-      generate_marshal_traits_struct_bounds_functions(node, keys, info, true); // Key Fields
+      generate_marshal_traits_struct_bounds_functions(node, info, false) && // All Fields
+      generate_marshal_traits_struct_bounds_functions(node, info, true); // Key Fields
   }
 
-  bool generate_marshal_traits_union(AST_Union* node, bool has_key, ExtensibilityKind exten)
+  bool generate_marshal_traits_union(AST_Union* node)
   {
     be_global->header_ <<
       "  static SerializedSizeBound serialized_size_bound(const Encoding& encoding)\n"
@@ -2646,7 +2803,7 @@ namespace {
         "      return SerializedSizeBound(";
       if (is_bounded_type(node, encoding)) {
         size_t size = 0;
-        idl_max_serialized_size(encoding, size, node);
+        idl_max_serialized_size(encoding, size, node, FieldFilter_All, true);
         be_global->header_ << size;
       }
       be_global->header_ << ");\n";
@@ -2668,15 +2825,10 @@ namespace {
       be_global->header_ <<
         "    case " << encoding_to_encoding_kind(encoding) << ":\n"
         "      return SerializedSizeBound(";
-      /*
-       * TODO(iguessthislldo): This is a workaround for not properly implementing
-       * serialized_size_bound for Mutable. See XTYPE-83.
-       */
-      if (exten == extensibilitykind_final || encoding == Encoding::KIND_UNALIGNED_CDR) {
+      {
+        // The key-only form is at most the discriminator, so it's always bounded
         size_t size = 0;
-        if (has_key) {
-          idl_max_serialized_size(encoding, size, node->disc_type());
-        }
+        idl_max_serialized_size(encoding, size, node, FieldFilter_KeyOnly, true);
         be_global->header_ << size;
       }
       be_global->header_ << ");\n";
@@ -2694,7 +2846,7 @@ namespace {
 
   bool generate_marshal_traits(
     AST_Decl* node, const std::string& cxx, ExtensibilityKind exten,
-    TopicKeys& keys, IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
+    IDL_GlobalData::DCPS_Data_Type_Info* info = 0)
   {
     AST_Structure* const struct_node =
       node->node_type() == AST_Decl::NT_struct ? dynamic_cast<AST_Structure*>(node) : 0;
@@ -2742,11 +2894,11 @@ namespace {
       "\n";
 
     if (struct_node) {
-      if (!generate_marshal_traits_struct(struct_node, keys, info)) {
+      if (!generate_marshal_traits_struct(struct_node, info)) {
         return false;
       }
     } else if (union_node) {
-      if (!generate_marshal_traits_union(union_node, keys.count(), exten)) {
+      if (!generate_marshal_traits_union(union_node)) {
         return false;
       }
     }
@@ -2850,6 +3002,51 @@ namespace {
     return true;
   }
 
+  // Read an optional member of a final or appendable struct
+  std::string generate_optional_field_read(const std::string& indent, AST_Field* field,
+    const std::string& value_access, bool wrap_nested_key_only, Intro& intro,
+    const std::string& cpp_name)
+  {
+    const std::string field_name = field->local_name()->get_string();
+    const std::string member = "stru" + value_access + "." + insert_cxx11_accessor_parens(field_name);
+    // The value's intro must not run while the member is absent
+    Intro value_intro;
+    const std::string read = generate_field_stream(indent, field, ">> stru" + value_access,
+      field_name + ".value", wrap_nested_key_only, value_intro, cpp_name);
+    ACE_UNUSED_ARG(intro);
+    const std::string& i = indent;
+    std::ostringstream value_intro_lines;
+    value_intro.join(value_intro_lines, i + "    ");
+    return
+      i + "{\n" +
+      i + "  // XCDR1 puts a member header before an optional member, others a presence flag\n" +
+      i + "  const bool xcdr1 = encoding.xcdr_version() == Encoding::XCDR_VERSION_1;\n" +
+      i + "  bool present = false;\n" +
+      i + "  size_t value_size = 0;\n" +
+      i + "  if (xcdr1) {\n" +
+      i + "    unsigned member_id = 0;\n" +
+      i + "    bool must_understand = false;\n" +
+      i + "    if (!strm.read_parameter_id(member_id, value_size, must_understand)\n" +
+      i + "        || member_id != " + OpenDDS::DCPS::to_dds_string(be_global->get_id(field)) + ") {\n" +
+      i + "      return false;\n" +
+      i + "    }\n" +
+      i + "    present = value_size != 0;\n" +
+      i + "  } else if (!(strm >> ACE_InputCDR::to_boolean(present))) {\n" +
+      i + "    return false;\n" +
+      i + "  }\n" +
+      i + "  if (present) {\n" +
+      i + "    Serializer::ScopedReadLimit value_limit(strm, value_size, xcdr1, true);\n" +
+      i + "    " + member + " = " + dds_generator::field_type_name(field, field->field_type()) + "();\n" +
+      value_intro_lines.str() +
+      i + "    if (!value_limit.valid() || !" + read + ") {\n" +
+      i + "      return false;\n" +
+      i + "    }\n" +
+      i + "  } else {\n" +
+      i + "    " + member + ".reset();\n" +
+      i + "  }\n" +
+      i + "}\n";
+  }
+
   bool generate_struct_deserialization(AST_Structure* node,
                                        FieldFilter field_filter)
   {
@@ -2888,12 +3085,12 @@ namespace {
       extraction.addArg("stru", cpp_name + "&");
       extraction.endArgs();
       Intro intro;
-      string expr;
       const std::string indent = "  ";
 
       be_global->impl_ <<
         "  const Encoding& encoding = strm.encoding();\n"
         "  ACE_UNUSED_ARG(encoding);\n";
+      generate_nesting_guard();
       if (is_appendable) {
         be_global->impl_ <<
           "  bool reached_end_of_struct = false;\n"
@@ -2951,15 +3148,30 @@ namespace {
           const OpenDDS::XTypes::MemberId id = be_global->get_id(field);
           string field_name =
             string("stru") + value_access + "." + field->local_name()->get_string();
+          const bool is_optional = be_global->is_optional(field);
+          if (use_cxx11) {
+            field_name += "()";
+          }
           cases <<
-            "      case " << id << ": {\n"
-            "        if (!" << generate_field_stream(indent, field, ">> stru" + value_access, field->local_name()->get_string(),
-                                                     wrap_nested_key_only, intro, cpp_name) << ") {\n";
+            "      case " << id << ": {\n";
+          // An optional value's intro must not run before the member is constructed
+          Intro value_intro;
+          const std::string read = generate_field_stream(indent, field, ">> stru" + value_access,
+            string(field->local_name()->get_string()) + (is_optional ? ".value" : ""),
+            wrap_nested_key_only, is_optional ? value_intro : intro, cpp_name);
+          if (is_optional) {
+            cases <<
+              "        " << field_name << " = "
+                       << dds_generator::field_type_name(field, field->field_type()) << "();\n";
+            value_intro.join(cases, "        ");
+          }
+          cases <<
+            "        if (!" << read << ") {\n";
           AST_Type* const field_type = resolveActualType(field->field_type());
           const Classification fld_cls = classify(field_type);
 
-          if (use_cxx11) {
-            field_name += "()";
+          if (is_optional) {
+            field_name += ".value()";
           }
           const TryConstructFailAction try_construct = be_global->try_construct(field);
           if (try_construct == tryconstructfailaction_use_default) {
@@ -3048,113 +3260,68 @@ namespace {
           "\n";
       }
 
-      expr = "";
+      string stmts;
       for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
         AST_Field* const field = *i;
         const bool is_optional = be_global->is_optional(field);
-
-        if (expr.size() && exten != extensibilitykind_appendable) {
-          expr += "\n    && ";
-        }
-        if (is_appendable) {
-          expr +=
-            "  reached_end_of_struct |= (encoding.xcdr_version() == Encoding::XCDR_VERSION_2 && strm.rpos() >= end_of_struct);\n";
-        }
         const string field_name = field->local_name()->get_string();
         const string cond = rtpsCustom.getConditional(field_name);
+        const bool check_end = is_appendable && cond.empty();
+        const string read_indent = check_end ? "    " : "  ";
+
+        if (is_appendable) {
+          stmts +=
+            "  reached_end_of_struct |= (encoding.xcdr_version() == Encoding::XCDR_VERSION_2 && strm.rpos() >= end_of_struct);\n";
+        }
         if (!cond.empty()) {
-          string prefix = rtpsCustom.preFieldRead(field_name);
-          if (is_appendable) {
-            if (!prefix.empty()) {
-              prefix = prefix.substr(0, prefix.length() - 8);
-              expr +=
-                "  if (!" + prefix + ") {\n"
-                "    return false;\n"
-                "  }\n";
-            }
-            expr += "  if ((" + cond + ") && !";
-          } else {
-            expr += prefix + "(!(" + cond + ") || ";
+          const string prefix = rtpsCustom.preFieldRead(field_name);
+          if (!prefix.empty()) {
+            stmts +=
+              "  if (!" + prefix.substr(0, prefix.length() - 8) + ") {\n"
+              "    return false;\n"
+              "  }\n";
           }
-        } else if (is_appendable) {
+        }
+
+        string read;
+        if (is_optional) {
+          read = generate_optional_field_read(
+            read_indent, field, value_access, wrap_nested_key_only, intro, cpp_name);
+        } else {
+          string expr = generate_field_stream(indent, field, ">> stru" + value_access, field_name,
+                                              wrap_nested_key_only, intro, cpp_name);
+          if (!cond.empty()) {
+            expr = "(!(" + cond + ") || " + expr + ")";
+          }
+          read =
+            read_indent + "if (!" + expr + ") {\n" +
+            read_indent + "  return false;\n" +
+            read_indent + "}\n";
+        }
+
+        if (check_end) {
           AST_Type* const type = field->field_type();
           string stru_field_name = "stru" + value_access + "." + field_name;
           if (use_cxx11) {
             stru_field_name += "()";
           }
-          expr +=
+          stmts +=
             "  if (reached_end_of_struct) {\n" +
             type_to_default("    ", type, stru_field_name, type->anonymous(), false, is_optional) +
-            "  } else {\n";
-          if (!is_optional) {
-            expr += "    if (!";
-          }
-        }
-
-        if (is_optional) {
-          FieldInfo af(*field);
-          AST_Type* const field_type = resolveActualType(field->field_type());
-          Classification fld_cls = classify(field_type);
-          std::string type_name = (fld_cls & CL_STRING) ? ((fld_cls & CL_WIDE) ? "WString" : "String") : field->field_type()->full_name();
-          if (af.anonymous()) {
-            type_name = af.scoped_type_;
-          }
-          const std::string has_value_name = field_name + "_has_value";
-          expr += "    bool " + field_name + "_has_value = false;\n";
-          expr += "    strm >> ACE_InputCDR::to_boolean(" + has_value_name + ");\n";
-          const std::string tmp_name = field_name + "_tmp";
-          expr += "    " + type_name + " " + tmp_name + ";\n";
-          expr += "    if (" + has_value_name + " && !";
-          std::string strm_name = tmp_name;
-          if (fld_cls & CL_PRIMITIVE) {
-            AST_PredefinedType* p = dynamic_cast<AST_PredefinedType*>(field_type);
-            if (p->pt() == AST_PredefinedType::PT_boolean) {
-              strm_name = "ACE_InputCDR::to_boolean(" + tmp_name + ")";
-            }
-          } else if (fld_cls & (CL_ARRAY | CL_SEQUENCE)) {
-            RefWrapper wrapper(field_type, type_name, "", "", false);
-            wrapper.done();
-            strm_name = wrapper.wrapped_type_name() + "(" + strm_name + ")";
-          }
-          expr += "(strm >> " + strm_name + ")";
+            "  } else {\n" + read +
+            "  }\n";
         } else {
-          expr += generate_field_stream(indent, field, ">> stru" + value_access, field->local_name()->get_string(),
-                                        wrap_nested_key_only, intro, cpp_name);
-        }
-        if (is_appendable) {
-          expr += ") {\n"
-            "      return false;\n"
-            "    }\n";
-
-          // Copy temporaries to the struct
-          if (is_optional) {
-            string stru_field_name = "stru" + value_access + "." + field_name;
-            if (use_cxx11) {
-              stru_field_name += "()";
-            }
-            expr += "    if (" + field_name + "_has_value) " + stru_field_name + " = " + field_name + "_tmp;\n";
-          }
-          if (cond.empty()) {
-            expr +=
-              "  }\n";
-          }
-        } else if (!cond.empty()) {
-          expr += ")";
+          stmts += read;
         }
       }
       intro.join(be_global->impl_, indent);
       if (is_appendable) {
-        expr +=
+        stmts +=
           "  if (encoding.xcdr_version() == Encoding::XCDR_VERSION_2 && strm.rpos() < end_of_struct) {\n"
           "    strm.skip(end_of_struct - strm.rpos());\n"
-          "  }\n"
-          "  return true;\n";
-        be_global->impl_ << expr;
-      } else if (expr.empty()) {
-        be_global->impl_ << "  return true;\n";
-      } else {
-        be_global->impl_ << "  return " << expr << ";\n";
+          "  }\n";
       }
+      be_global->impl_ << stmts << "  return true;\n";
     }
     return true;
   }
@@ -3221,13 +3388,25 @@ namespace {
           expr += "  if (" + cond + ") {\n  ";
         }
         if (is_mutable) {
-          expr +=
-            "  serialized_size_parameter_id(encoding, size, mutable_running_total, "
+          // An absent optional member is left out of a parameter list
+          const bool is_optional = be_global->is_optional(field);
+          const std::string member_indent = is_optional ? indent + "  " : indent;
+          if (is_optional) {
+            expr += indent + "if (" + optional_present(field, "stru" + value_access) + ") {\n";
+          }
+          expr += member_indent +
+            "serialized_size_parameter_id(encoding, size, mutable_running_total, "
             + OpenDDS::DCPS::to_dds_string(be_global->get_id(field))
             + ", previous_header_extended);\n";
+          expr += generate_field_value_serialized_size(
+            member_indent, field, "stru" + value_access, wrap_nested_key_only, intro, "size");
+          if (is_optional) {
+            expr += indent + "}\n";
+          }
+        } else {
+          expr += generate_field_serialized_size(
+            indent, field, "stru" + value_access, wrap_nested_key_only, intro);
         }
-        expr += generate_field_serialized_size(
-          indent, field, "stru" + value_access, wrap_nested_key_only, intro);
         if (!cond.empty()) {
           expr += "  }\n";
         }
@@ -3269,21 +3448,31 @@ namespace {
           AST_Field* const field = *i;
           const OpenDDS::XTypes::MemberId id = be_global->get_id(field);
           const bool must_understand = be_global->is_effectively_must_understand(field);
+          const bool is_optional = be_global->is_optional(field);
+          const std::string field_name = field->local_name()->get_string();
+          const std::string member_indent = mutable_indent + "  ";
 
-          mutable_fields
-            << generate_field_serialized_size(
-              mutable_indent, field, "stru" + value_access, wrap_nested_key_only, intro)
-            << "\n"
-            "    if (!strm.write_parameter_id("
-              << id << ", size" << (must_understand ? ", true" : "") << ")) {\n"
-            "      return false;\n"
-            "    }\n"
-            "    size = 0;\n"
-            "    if (!" << generate_field_stream(
-              mutable_indent, field, "<< stru" + value_access, field->local_name()->get_string(), wrap_nested_key_only, intro)
-            << ") {\n"
-            "      return false;\n"
-            "    }\n";
+          // An absent optional member is left out of a parameter list
+          mutable_fields << mutable_indent;
+          if (is_optional) {
+            mutable_fields << "if (" << optional_present(field, "stru" + value_access) << ") ";
+          }
+          mutable_fields << "{\n"
+            << generate_field_value_serialized_size(
+              member_indent, field, "stru" + value_access, wrap_nested_key_only, intro, "size")
+            << member_indent << "Serializer::ParameterLength param_length;\n"
+            << member_indent << "if (!strm.write_parameter_id("
+              << id << ", size, " << (must_understand ? "true" : "false") << ", param_length)) {\n"
+            << member_indent << "  return false;\n"
+            << member_indent << "}\n"
+            << member_indent << "size = 0;\n"
+            << member_indent << "if (!" << generate_field_stream(
+              member_indent, field, "<< stru" + value_access,
+              is_optional ? field_name + ".value" : field_name, wrap_nested_key_only, intro)
+            << " || !strm.write_parameter_length(param_length)) {\n"
+            << member_indent << "  return false;\n"
+            << member_indent << "}\n"
+            << mutable_indent << "}\n";
         }
         mutable_fields << "\n"
           "    if (!strm.write_list_end_parameter_id()) {\n"
@@ -3294,38 +3483,51 @@ namespace {
       }
 
       // Non-Mutable Code
-      string expr;
+      string stmts;
       for (Fields::Iterator i = fields.begin(); i != fields_end; ++i) {
         AST_Field* const field = *i;
-        const bool is_optional = be_global->is_optional(field);;
-        if (expr.size()) expr += "\n    && ";
         const string field_name = field->local_name()->get_string(),
           cond = rtpsCustom.getConditional(field_name);
-        if (!cond.empty()) {
-          expr += "(!(" + cond + ") || ";
-        }
 
-        if (is_optional) {
-          expr += "(strm << ACE_OutputCDR::from_boolean(stru" + value_access + "." + field_name + "().has_value()) && ";
-          expr += "stru" + value_access + "." + field_name + "().has_value() ? ";
-          expr += generate_field_stream(
+        if (be_global->is_optional(field)) {
+          // XCDR1 puts a member header before an optional member, others a presence flag
+          const std::string present = optional_present(field, "stru" + value_access);
+          const std::string value = generate_field_stream(
             indent, field, "<< stru" + value_access, field_name + ".value", wrap_nested_key_only, intro);
-          expr += " : true)";
-        } else {
-          expr += generate_field_stream(
-            indent, field, "<< stru" + value_access, field_name, wrap_nested_key_only, intro);
+          stmts +=
+            "  if (encoding.xcdr_version() == Encoding::XCDR_VERSION_1) {\n"
+            "    size_t value_size = 0;\n"
+            "    if (" + present + ") {\n" +
+            generate_field_value_serialized_size(
+              "      ", field, "stru" + value_access, wrap_nested_key_only, intro, "value_size") +
+            "    }\n"
+            "    Serializer::ParameterLength param_length;\n"
+            "    if (!strm.write_parameter_id(" + OpenDDS::DCPS::to_dds_string(be_global->get_id(field)) +
+              ", value_size, " + (be_global->is_effectively_must_understand(field) ? "true" : "false") +
+              ", param_length)\n"
+            "        || (" + present + " && !" + value + ")\n"
+            "        || !strm.write_parameter_length(param_length)) {\n"
+            "      return false;\n"
+            "    }\n"
+            "  } else if (!(strm << ACE_OutputCDR::from_boolean(" + present + "))\n"
+            "      || (" + present + " && !" + value + ")) {\n"
+            "    return false;\n"
+            "  }\n";
+          continue;
         }
 
+        string expr = generate_field_stream(
+          indent, field, "<< stru" + value_access, field_name, wrap_nested_key_only, intro);
         if (!cond.empty()) {
-          expr += ")";
+          expr = "(!(" + cond + ") || " + expr + ")";
         }
+        stmts += "  if (!" + expr + ") {\n"
+          "    return false;\n"
+          "  }\n";
       }
 
       intro.join(be_global->impl_, indent);
-      if (expr.empty()) {
-        expr = "true";
-      }
-      be_global->impl_ << mutable_fields.str() << "  return " << expr << ";\n";
+      be_global->impl_ << mutable_fields.str() << stmts << "  return true;\n";
     }
 
     return generate_struct_deserialization(node, field_filter);
@@ -3417,9 +3619,7 @@ bool marshal_generator::gen_struct(AST_Structure* node,
 
   IDL_GlobalData::DCPS_Data_Type_Info* info = idl_global->is_dcps_type(name);
   const bool is_topic_type = be_global->is_topic_type(node);
-  TopicKeys keys;
   if (is_topic_type) {
-    keys = TopicKeys(node);
     info = 0; // Annotations Override DCPS_DATA_TYPE
 
     if (!generate_struct_serialization_functions(node, FieldFilter_KeyOnly)) {
@@ -3428,7 +3628,7 @@ bool marshal_generator::gen_struct(AST_Structure* node,
   }
 
   if ((info || is_topic_type) &&
-      !generate_marshal_traits(node, cxx, be_global->extensibility(node), keys, info)) {
+      !generate_marshal_traits(node, cxx, be_global->extensibility(node), info)) {
     return false;
   }
 
@@ -3567,7 +3767,8 @@ marshal_generator::gen_field_getValueFromSerialized(AST_Structure* node, const s
   if (is_mutable) {
     be_global->impl_ <<
       "    if (encoding.xcdr_version() != Encoding::XCDR_VERSION_NONE) {\n"
-      "      unsigned field_id = map_name_to_id(base_field.c_str());\n"
+      "      // An empty field means skip the whole struct\n"
+      "      const unsigned field_id = field[0] ? map_name_to_id(base_field.c_str()) : XTypes::MEMBER_ID_INVALID;\n"
       "      ACE_UNUSED_ARG(field_id);\n"
       "      unsigned member_id;\n"
       "      size_t field_size;\n"
@@ -3584,6 +3785,9 @@ marshal_generator::gen_field_getValueFromSerialized(AST_Structure* node, const s
       "        }\n"
       "        if (encoding.xcdr_version() == Encoding::XCDR_VERSION_1 &&\n"
       "            member_id == Serializer::pid_list_end) {\n"
+      "          if (!field[0]) {\n"
+      "            break;\n"
+      "          }\n"
       "          throw std::runtime_error(\"Field \" + OPENDDS_STRING(field) + \" not "
       "valid for struct " << clazz << "\");\n"
       "        }\n"
@@ -4041,7 +4245,8 @@ namespace {
             "  if (!strm.read_parameter_id(member_id, field_size, must_understand)) {\n"
             "    return false;\n"
             "  }\n"
-            "  Serializer::ScopedReadLimit member_limit(strm, field_size, true, true);\n"
+            "  Serializer::ScopedReadLimit member_limit(strm, field_size,\n"
+            "    encoding.xcdr_version() != Encoding::XCDR_VERSION_NONE, true);\n"
             "  if (!member_limit.valid()) {\n"
             "    return false;\n"
             "  }\n";
@@ -4064,8 +4269,9 @@ namespace {
       }
 
       if (exten == extensibilitykind_mutable) {
+        // The discriminator's limit has to end before the XCDR1 sentinel
         be_global->impl_ <<
-          "  return strm.read_list_end_parameter_id();\n";
+          "  return " << (has_key ? "member_limit.finish() && " : "") << "strm.read_list_end_parameter_id();\n";
       } else {
         be_global->impl_ <<
           "  return true;\n";
@@ -4278,6 +4484,7 @@ bool marshal_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
     be_global->impl_ <<
       "  const Encoding& encoding = strm.encoding();\n"
       "  ACE_UNUSED_ARG(encoding);\n";
+    generate_nesting_guard();
     marshal_generator::generate_dheader_code(
       "    if (!strm.read_delimiter(total_size)) {\n"
       "      return false;\n"
@@ -4300,7 +4507,8 @@ bool marshal_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
         "  " << scoped(discriminator->name()) << " disc;\n"
         "  bool discriminator_ok = false;\n"
         "  {\n"
-        "    Serializer::ScopedReadLimit member_limit(strm, field_size, true, true);\n"
+        "    Serializer::ScopedReadLimit member_limit(strm, field_size,\n"
+        "      encoding.xcdr_version() != Encoding::XCDR_VERSION_NONE, true);\n"
         "    if (!member_limit.valid()) {\n"
         "      return false;\n"
         "    }\n"
@@ -4346,7 +4554,8 @@ bool marshal_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
         "    if (!strm.read_parameter_id(member_id, field_size, must_understand)) {\n"
         "      return false;\n"
         "    }\n"
-        "    Serializer::ScopedReadLimit member_limit(strm, field_size, true, true);\n"
+        "    Serializer::ScopedReadLimit member_limit(strm, field_size,\n"
+        "      encoding.xcdr_version() != Encoding::XCDR_VERSION_NONE, true);\n"
         "    if (!member_limit.valid()) {\n"
         "      return false;\n"
         "    }\n";
@@ -4372,8 +4581,7 @@ bool marshal_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
     gen_union_key_serializers(node, FieldFilter_KeyOnly, branches);
   }
 
-  TopicKeys keys(node);
-  return generate_marshal_traits(node, cxx, exten, keys);
+  return generate_marshal_traits(node, cxx, exten);
 }
 
 void marshal_generator::gen_union_default(AST_UnionBranch* branch, const std::string& varname)

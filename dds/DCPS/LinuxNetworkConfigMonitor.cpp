@@ -279,7 +279,10 @@ void LinuxNetworkConfigMonitor::process_message(nlmsghdr* header)
             if (pos != network_interface_map_.end()) {
               const NetworkAddress na(addr);
               pos->second.addresses.insert(na);
-              set(NetworkInterfaceAddress(pos->second.name, pos->second.can_multicast, na));
+              // Published by the came_up rejoin below; publishing now would make that rejoin a no-op.
+              if (pos->second.is_up) {
+                set(NetworkInterfaceAddress(pos->second.name, pos->second.can_multicast, na));
+              }
             } else if (log_level >= LogLevel::Warning) {
               ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: LinuxNetworkConfigMonitor::process_message: cannot find interface for address\n"));
             }

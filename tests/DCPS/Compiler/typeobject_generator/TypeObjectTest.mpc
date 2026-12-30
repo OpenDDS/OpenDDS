@@ -5,9 +5,11 @@ project: dcps_test, googletest {
 
   Idl_Files {
     TypeObjectTest.idl
+    SccLabels.idl
   }
 
   TypeSupport_Files {
     TypeObjectTest.idl
+    SccLabels.idl
   }
 }

@@ -12,6 +12,7 @@
 #endif /* !__ACE_INLINE__ */
 
 #include "SafetyProfileStreams.h"
+#include "debug.h"
 
 #ifndef OPENDDS_UTIL_BUILD
 #  include <tao/String_Alloc.h>
@@ -22,6 +23,7 @@
 #include <ace/Log_Msg.h>
 
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
@@ -54,6 +56,95 @@ void wstring_free(ACE_CDR::WChar* ptr)
 
 }
 #endif
+
+#ifdef OPENDDS_X87_LONG_DOUBLE
+namespace {
+
+const ACE_UINT64 low48 = (ACE_UINT64_LITERAL(1) << 48) - 1;
+const ACE_UINT64 x87_integer_bit = ACE_UINT64_LITERAL(1) << 63;
+const ACE_UINT64 x87_quiet_bit = ACE_UINT64_LITERAL(1) << 62;
+
+// x87 extended precision and binary128 share the sign, exponent, and bias;
+// x87 has an explicit integer bit, set for normal numbers, infinity, and NaN.
+void x87_to_binary128(const ACE_CDR::LongDouble& value, char* bytes)
+{
+  const unsigned char* const src = reinterpret_cast<const unsigned char*>(&value);
+  ACE_UINT64 sig;
+  std::memcpy(&sig, src, 8);
+  const ACE_UINT64 sign = src[9] >> 7;
+  ACE_UINT64 exp = src[8] | ((src[9] & 0x7f) << 8);
+  if (exp == 0 && (sig & x87_integer_bit)) {
+    exp = 1; // Pseudo-denormal, same value as with the minimum normal exponent
+  } else if (exp != 0 && !(sig & x87_integer_bit)) {
+    // Unnormal, pseudo-infinity, or pseudo-NaN: x87 treats these as invalid
+    exp = 0x7fff;
+    sig = x87_quiet_bit;
+  }
+  // Little-endian binary128: 64 low fraction bits, then sign, exponent, and 48 high fraction bits
+  const ACE_UINT64 frac = sig & ~x87_integer_bit;
+  const ACE_UINT64 lo = frac << 49;
+  const ACE_UINT64 hi = (sign << 63) | (exp << 48) | (frac >> 15);
+  std::memcpy(bytes, &lo, 8);
+  std::memcpy(bytes + 8, &hi, 8);
+}
+
+void binary128_to_x87(const char* bytes, ACE_CDR::LongDouble& value)
+{
+  ACE_UINT64 lo, hi;
+  std::memcpy(&lo, bytes, 8);
+  std::memcpy(&hi, bytes + 8, 8);
+  const unsigned int sign = static_cast<unsigned int>(hi >> 63);
+  unsigned int exp = static_cast<unsigned int>(hi >> 48) & 0x7fff;
+  // The top 63 of the 112 fraction bits, and the 49 below them
+  ACE_UINT64 sig = ((hi & low48) << 15) | (lo >> 49);
+  const ACE_UINT64 rest = lo & ((ACE_UINT64_LITERAL(1) << 49) - 1);
+  const ACE_UINT64 half = ACE_UINT64_LITERAL(1) << 48;
+
+  if (exp == 0x7fff) {
+    // Inf/NaN: truncate the payload and quiet any NaN
+    if (sig || rest) {
+      sig |= x87_quiet_bit;
+    }
+    sig |= x87_integer_bit;
+  } else {
+    // Round to x87's 63 fraction bits, ties to even
+    if (rest > half || (rest == half && (sig & 1))) {
+      ++sig;
+    }
+    if (sig == x87_integer_bit) {
+      ++exp; // Rounding carried into the exponent
+    } else if (exp != 0) {
+      sig |= x87_integer_bit;
+    }
+  }
+
+  unsigned char* const dst = reinterpret_cast<unsigned char*>(&value);
+  std::memset(dst, 0, sizeof value);
+  std::memcpy(dst, &sig, 8);
+  dst[8] = static_cast<unsigned char>(exp & 0xff);
+  dst[9] = static_cast<unsigned char>((sign << 7) | ((exp >> 8) & 0x7f));
+}
+
+}
+#endif
+
+void longdouble_to_binary128(const ACE_CDR::LongDouble& value, char* bytes)
+{
+#ifdef OPENDDS_X87_LONG_DOUBLE
+  x87_to_binary128(value, bytes);
+#else
+  std::memcpy(bytes, &value, float128_cdr_size);
+#endif
+}
+
+void binary128_to_longdouble(const char* bytes, ACE_CDR::LongDouble& value)
+{
+#ifdef OPENDDS_X87_LONG_DOUBLE
+  binary128_to_x87(bytes, value);
+#else
+  std::memcpy(&value, bytes, float128_cdr_size);
+#endif
+}
 
 String endianness_to_string(Endianness endianness)
 {
@@ -131,6 +222,7 @@ Serializer::Serializer(ACE_Message_Block* chain, const Encoding& enc)
   , rpos_(0)
   , read_limit_((std::numeric_limits<size_t>::max)())
   , wpos_(0)
+  , nesting_depth_(0)
 {
   encoding(enc);
   reset_alignment();
@@ -146,6 +238,7 @@ Serializer::Serializer(ACE_Message_Block* chain, Encoding::Kind kind,
   , rpos_(0)
   , read_limit_((std::numeric_limits<size_t>::max)())
   , wpos_(0)
+  , nesting_depth_(0)
 {
   encoding(Encoding(kind, endianness));
   reset_alignment();
@@ -161,6 +254,7 @@ Serializer::Serializer(ACE_Message_Block* chain,
   , rpos_(0)
   , read_limit_((std::numeric_limits<size_t>::max)())
   , wpos_(0)
+  , nesting_depth_(0)
 {
   encoding(Encoding(kind, swap_bytes));
   reset_alignment();
@@ -168,6 +262,31 @@ Serializer::Serializer(ACE_Message_Block* chain,
 
 Serializer::~Serializer()
 {
+}
+
+unsigned Serializer::max_nesting_depth_ = Serializer::DEFAULT_MAX_NESTING_DEPTH;
+
+unsigned Serializer::max_nesting_depth()
+{
+  return max_nesting_depth_;
+}
+
+void Serializer::max_nesting_depth(unsigned depth)
+{
+  max_nesting_depth_ = depth;
+}
+
+Serializer::ScopedNesting::ScopedNesting(Serializer& ser)
+  : ser_(ser)
+  , valid_(++ser.nesting_depth_ <= max_nesting_depth_ && ser.good_bit_)
+{
+  if (!valid_ && ser.good_bit_) {
+    ser.good_bit_ = false;
+    if (DCPS_debug_level >= 1) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) Serializer::ScopedNesting: "
+                 "input exceeds the maximum nesting depth of %u\n", max_nesting_depth_));
+    }
+  }
 }
 
 Serializer::ScopedReadLimit::ScopedReadLimit(Serializer& ser, size_t size,
@@ -617,7 +736,10 @@ bool Serializer::read_parameter_id(unsigned& id, size_t& size, bool& must_unders
       must_understand = pid & pid_must_understand;
     }
 
-    reset_alignment();
+    // The writer doesn't reset the origin after the list end
+    if (id != pid_list_end) {
+      reset_alignment();
+    }
   } else if (xcdr == Encoding::XCDR_VERSION_2) {
     ACE_CDR::ULong emheader;
     if (!(*this >> emheader)) {
@@ -663,6 +785,65 @@ bool Serializer::read_parameter_id(unsigned& id, size_t& size, bool& must_unders
 
 bool Serializer::write_parameter_id(const unsigned id, const size_t size, const bool must_understand)
 {
+  return write_parameter_id_i(id, size, must_understand, 0);
+}
+
+bool Serializer::write_parameter_id(const unsigned id, const size_t size, const bool must_understand,
+  ParameterLength& length)
+{
+  length.count = 0;
+  return write_parameter_id_i(id, size, must_understand, &length);
+}
+
+bool Serializer::write_length_bytes(ACE_CDR::ULong value, unsigned char count,
+  ParameterLength& length)
+{
+  // Write a byte at a time to record where each one is, even across blocks
+  const bool big = encoding().endianness() == ENDIAN_BIG;
+  const unsigned n = count;
+  for (unsigned i = 0; i < n; ++i) {
+    while (current_ && current_->space() == 0) {
+      if (encoding().alignment()) {
+        align_cont_w();
+      } else {
+        current_ = current_->cont();
+      }
+    }
+    if (!current_) {
+      good_bit_ = false;
+      return false;
+    }
+    length.bytes[i] = current_->wr_ptr();
+    const unsigned shift = 8 * (big ? n - 1 - i : i);
+    const char byte = static_cast<char>((value >> shift) & 0xff);
+    buffer_write(&byte, 1, false);
+  }
+  length.count = count;
+  return good_bit_;
+}
+
+bool Serializer::write_parameter_length(const ParameterLength& length)
+{
+  if (!length.count) {
+    return true;
+  }
+  const size_t size = wpos_ - length.start;
+  if (size > (length.count == uint16_cdr_size ? 0xffffu : 0xffffffffu)) {
+    good_bit_ = false;
+    return false;
+  }
+  const bool big = encoding().endianness() == ENDIAN_BIG;
+  const unsigned n = length.count;
+  for (unsigned i = 0; i < n; ++i) {
+    const unsigned shift = 8 * (big ? n - 1 - i : i);
+    *length.bytes[i] = static_cast<char>((size >> shift) & 0xff);
+  }
+  return true;
+}
+
+bool Serializer::write_parameter_id_i(const unsigned id, const size_t size, const bool must_understand,
+  ParameterLength* length)
+{
   if (static_cast<ACE_CDR::ULong>(id) > MEMBER_ID_MAX) {
     return false;
   }
@@ -685,19 +866,33 @@ bool Serializer::write_parameter_id(const unsigned id, const size_t size, const 
       return false;
     }
     const ACE_CDR::UShort pid_size = long_pid ? 8 : ACE_CDR::UShort(size);
-    if (!(*this << pid_size)) {
+    if (length && !long_pid) {
+      if (!write_length_bytes(pid_size, uint16_cdr_size, *length)) {
+        return false;
+      }
+    } else if (!(*this << pid_size)) {
       return false;
     }
 
     // If PID is long, write the extended/long part.
-    if (long_pid && (
-          !(*this << static_cast<ACE_CDR::ULong>(id |
-            (must_understand ? xcdr1_emheader_must_understand : 0))) ||
-          !(*this << static_cast<ACE_CDR::ULong>(size)))) {
-      return false;
+    if (long_pid) {
+      if (!(*this << static_cast<ACE_CDR::ULong>(id |
+            (must_understand ? xcdr1_emheader_must_understand : 0)))) {
+        return false;
+      }
+      if (length) {
+        if (!write_length_bytes(static_cast<ACE_CDR::ULong>(size), uint32_cdr_size, *length)) {
+          return false;
+        }
+      } else if (!(*this << static_cast<ACE_CDR::ULong>(size))) {
+        return false;
+      }
     }
 
     reset_alignment();
+    if (length) {
+      length->start = wpos_;
+    }
   } else if (xcdr == Encoding::XCDR_VERSION_2) {
     // Compute Length Code, write EM Header and NEXTINT
     const ACE_CDR::ULong lc = (size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : size == 8 ? 3 : 4);

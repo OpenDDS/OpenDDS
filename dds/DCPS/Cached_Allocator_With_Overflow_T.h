@@ -19,6 +19,8 @@
 #include <ace/Malloc_T.h>
 #include <ace/Message_Block.h>
 
+#include <limits>
+
 #if !defined (ACE_LACKS_PRAGMA_ONCE)
 # pragma once
 #endif /* ACE_LACKS_PRAGMA_ONCE */
@@ -64,7 +66,17 @@ public:
     // previous versions of ACE
     size_t chunk_size = sizeof(T);
     chunk_size = ACE_MALLOC_ROUNDUP(chunk_size, ACE_MALLOC_ALIGN);
-    begin_ = static_cast<unsigned char*> (ACE_Allocator::instance()->malloc(n_chunks * chunk_size));
+    begin_ = allocate_pool(n_chunks, chunk_size);
+
+    if (!begin_) {
+      end_ = 0;
+      if (n_chunks && log_level >= LogLevel::Warning) {
+        ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Cached_Allocator_With_Overflow: "
+                   "couldn't allocate a pool of %B %B byte chunks, using the heap instead\n",
+                   n_chunks, chunk_size));
+      }
+      return;
+    }
 
     // Remember end of the pool.
     end_ = begin_ + n_chunks * chunk_size;
@@ -96,8 +108,11 @@ public:
 
     void* const rtn = this->free_list_.remove();
     if (0 == rtn) {
-      heap_allocated_ += sizeof(T);
-      return ACE_Allocator::instance()->malloc(sizeof(T));
+      void* const heap = ACE_Allocator::instance()->malloc(sizeof(T));
+      if (heap) {
+        heap_allocated_ += sizeof(T);
+      }
+      return heap;
     }
 
     if (DCPS_debug_level >= 6 && this->available() % 512 == 0) {
@@ -157,6 +172,15 @@ public:
   size_t bytes_heap_allocated() const { return heap_allocated_.value(); }
 
 private:
+  /// Null if the pool size overflows or can't be allocated
+  static unsigned char* allocate_pool(size_t n_chunks, size_t chunk_size)
+  {
+    if (n_chunks == 0 || n_chunks > (std::numeric_limits<size_t>::max)() / chunk_size) {
+      return 0;
+    }
+    return static_cast<unsigned char*>(ACE_Allocator::instance()->malloc(n_chunks * chunk_size));
+  }
+
   /// Remember how we allocate the memory in the first place so
   /// we can clear things up later.
   unsigned char* begin_;

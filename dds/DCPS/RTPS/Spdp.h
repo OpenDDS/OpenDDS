@@ -26,6 +26,7 @@
 #include <dds/DCPS/ReactorTask.h>
 #include <dds/DCPS/ReactorEvent.h>
 #include <dds/DCPS/SporadicEvent.h>
+#include <dds/DCPS/ThreadStatusManager.h>
 #include <dds/DCPS/TimeTypes.h>
 
 #include <dds/DCPS/security/framework/SecurityConfig_rch.h>
@@ -584,7 +585,7 @@ private:
 #ifndef DDS_HAS_MINIMUM_BIT
     void thread_status_task();
     DCPS::PeriodicEvent_rch thread_status_event_;
-    DCPS::MonotonicTimePoint last_thread_status_harvest_;
+    DCPS::ThreadStatusManager::HarvestPosition last_thread_status_harvest_;
 #endif
     DCPS::RcHandle<DCPS::InternalDataReader<DCPS::NetworkInterfaceAddress> > network_interface_address_reader_;
 #if OPENDDS_CONFIG_SECURITY
@@ -666,12 +667,15 @@ private:
   void update_lease_expiration_i(DiscoveredParticipantIter iter,
                                  const DCPS::MonotonicTimePoint& now);
   void process_lease_expirations(const DCPS::MonotonicTimePoint& now);
-  TimeQueue lease_expirations_;
+
+  // Lease expirations are tracked lazily (see LeaseQueue), which keeps the
+  // per-SPDP-message cost of a lease renewal to O(1).
+  LeaseQueue lease_expirations_;
 
 #if OPENDDS_CONFIG_SECURITY
   DDS::Security::ExtendedBuiltinEndpointSet_t available_extended_builtin_endpoints_;
   Security::SecurityConfig_rch security_config_;
-  bool security_enabled_;
+  const bool security_enabled_;
 
   DCPS::SequenceNumber stateless_sequence_number_;
 

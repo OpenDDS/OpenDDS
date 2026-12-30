@@ -9,15 +9,16 @@
 #  include "Utils.h"
 
 #  include "DynamicDataImpl.h"
+#  include "DynamicDataXcdrReadImpl.h"
 
 #  include <dds/DCPS/debug.h>
 #  include <dds/DCPS/DCPS_Utils.h>
 #  include <dds/DCPS/SafetyProfileStreams.h>
+#  include <dds/DCPS/Serializer.h>
 
 #  include <ace/OS_NS_string.h>
 
 #  include <algorithm>
-#  include <cfloat>
 #  include <limits>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
@@ -27,6 +28,149 @@ namespace XTypes {
 using DCPS::retcode_to_string;
 using DCPS::LogLevel;
 using DCPS::log_level;
+
+namespace {
+  enum VisitState { NOT_VISITED, ON_STACK, DONE };
+
+  struct TypeNode {
+    TypeNode() : base(0), state(NOT_VISITED), level(0), depth(0) {}
+    // Types this type contains by value
+    OPENDDS_VECTOR(DDS::DynamicType_ptr) by_value;
+    // A struct's base type, whose members are at the same level as its own
+    DDS::DynamicType_ptr base;
+    VisitState state;
+    // 1 for structs, unions, and arrays, which the data readers count as a level
+    unsigned level;
+    unsigned depth;
+  };
+  typedef OPENDDS_MAP(DDS::DynamicType_ptr, TypeNode) TypeGraph;
+  typedef std::pair<TypeNode*, size_t> StackEntry;
+
+  bool add_edge(TypeNode& node, OPENDDS_VECTOR(DDS::DynamicType_ptr)& pending,
+                DDS::DynamicType_ptr target, bool by_value)
+  {
+    if (!target) {
+      return false;
+    }
+    pending.push_back(target);
+    if (by_value) {
+      node.by_value.push_back(target);
+    }
+    return true;
+  }
+
+  bool add_member_edges(TypeNode& node, OPENDDS_VECTOR(DDS::DynamicType_ptr)& pending,
+                        DDS::DynamicType_ptr type)
+  {
+    for (ACE_CDR::ULong i = 0; i < type->get_member_count(); ++i) {
+      DDS::DynamicTypeMember_var member;
+      DDS::MemberDescriptor_var md;
+      if (type->get_member_by_index(member, i) != DDS::RETCODE_OK ||
+          member->get_descriptor(md) != DDS::RETCODE_OK || !md ||
+          !add_edge(node, pending, md->type(), !md->is_optional())) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+bool dynamic_type_is_valid(DDS::DynamicType_ptr type)
+{
+  if (!type) {
+    return false;
+  }
+
+  // Visit every reachable type without recursion
+  TypeGraph graph;
+  OPENDDS_VECTOR(DDS::DynamicType_ptr) pending(1, type);
+  while (!pending.empty()) {
+    const DDS::DynamicType_ptr current = pending.back();
+    pending.pop_back();
+    if (graph.count(current)) {
+      continue;
+    }
+    TypeNode& node = graph[current];
+    DDS::TypeDescriptor_var td;
+    if (current->get_descriptor(td) != DDS::RETCODE_OK || !td) {
+      return false;
+    }
+    bool ok = true;
+    switch (td->kind()) {
+    case TK_ALIAS:
+      ok = add_edge(node, pending, td->base_type(), true);
+      break;
+    case TK_ARRAY:
+      node.level = 1;
+      ok = add_edge(node, pending, td->element_type(), true);
+      break;
+    case TK_SEQUENCE:
+      ok = add_edge(node, pending, td->element_type(), false);
+      break;
+    case TK_MAP:
+      ok = add_edge(node, pending, td->key_element_type(), false) &&
+        add_edge(node, pending, td->element_type(), false);
+      break;
+    case TK_STRUCTURE:
+      node.level = 1;
+      node.base = td->base_type();
+      ok = (!node.base || add_edge(node, pending, node.base, true)) &&
+        add_member_edges(node, pending, current);
+      break;
+    case TK_UNION:
+      node.level = 1;
+      ok = add_edge(node, pending, td->discriminator_type(), true) &&
+        add_member_edges(node, pending, current);
+      break;
+    }
+    if (!ok) {
+      return false;
+    }
+  }
+
+  // Types contained by value can't form a cycle, and their nesting is limited
+  const unsigned max_depth = DCPS::Serializer::max_nesting_depth();
+  for (TypeGraph::iterator start = graph.begin(); start != graph.end(); ++start) {
+    if (start->second.state != NOT_VISITED) {
+      continue;
+    }
+    OPENDDS_VECTOR(StackEntry) stack;
+    start->second.state = ON_STACK;
+    stack.push_back(std::make_pair(&start->second, size_t(0)));
+    while (!stack.empty()) {
+      TypeNode* const node = stack.back().first;
+      const size_t next = stack.back().second;
+      if (next < node->by_value.size()) {
+        ++stack.back().second;
+        TypeNode& child = graph[node->by_value[next]];
+        if (child.state == ON_STACK) {
+          return false;
+        }
+        if (child.state == NOT_VISITED) {
+          child.state = ON_STACK;
+          stack.push_back(std::make_pair(&child, size_t(0)));
+        }
+        continue;
+      }
+      unsigned members = 0;
+      // The base type, if any, is the first by-value edge
+      for (size_t i = node->base ? 1 : 0; i < node->by_value.size(); ++i) {
+        members = (std::max)(members, graph[node->by_value[i]].depth);
+      }
+      unsigned depth = node->level + members;
+      if (node->base) {
+        depth = (std::max)(depth, graph[node->base].depth);
+      }
+      if (depth > max_depth) {
+        return false;
+      }
+      node->depth = depth;
+      node->state = DONE;
+      stack.pop_back();
+    }
+  }
+  return true;
+}
 
 DDS::ReturnCode_t extensibility(DDS::DynamicType_ptr type, DCPS::Extensibility& ext)
 {
@@ -497,16 +641,34 @@ bool is_key(DDS::DynamicType_ptr type, const char* field)
   return false;
 }
 
-void canonicalize_float128_padding(ACE_CDR::LongDouble& value)
+DDS::ReturnCode_t get_float128_binary(DDS::DynamicData_ptr data, DCPS::Binary128& value, DDS::MemberId id)
 {
-#if ACE_SIZEOF_LONG_DOUBLE == 16 && LDBL_MANT_DIG == 64 && !defined(ACE_BIG_ENDIAN)
-  char* const bytes = reinterpret_cast<char*>(&value);
-  for (size_t i = 10; i != 16; ++i) {
-    bytes[i] = 0;
+  if (!data) {
+    return DDS::RETCODE_BAD_PARAMETER;
   }
-#else
-  ACE_UNUSED_ARG(value);
-#endif
+  if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
+    return impl->get_float128_binary(value, id);
+  }
+  if (DynamicDataXcdrReadImpl* const read_impl = dynamic_cast<DynamicDataXcdrReadImpl*>(data)) {
+    return read_impl->get_float128_binary(value, id);
+  }
+  ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+  const DDS::ReturnCode_t rc = data->get_float128_value(ld, id);
+  if (rc == DDS::RETCODE_OK) {
+    value = DCPS::to_binary128(ld);
+  }
+  return rc;
+}
+
+DDS::ReturnCode_t set_float128_binary(DDS::DynamicData_ptr data, DDS::MemberId id, const DCPS::Binary128& value)
+{
+  if (!data) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  if (DynamicDataImpl* const impl = dynamic_cast<DynamicDataImpl*>(data)) {
+    return impl->set_float128_binary(id, value);
+  }
+  return data->set_float128_value(id, DCPS::to_longdouble(value));
 }
 
 namespace {
@@ -522,28 +684,39 @@ namespace {
     }
   }
 
-  const char* float128_bytes(const ACE_CDR::LongDouble& value)
+  int compare_float128(const DCPS::Binary128& a, const DCPS::Binary128& b)
   {
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-    return reinterpret_cast<const char*>(&value);
+#ifdef OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+    int result;
+    cmp(result, DCPS::to_longdouble(a), DCPS::to_longdouble(b));
+    return result;
 #else
-    return value.ld;
-#endif
-  }
-
-  void float128_big_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
-  {
-    ACE_CDR::LongDouble canonical = value;
-    canonicalize_float128_padding(canonical);
-    const char* const src = float128_bytes(canonical);
-#if defined(ACE_BIG_ENDIAN)
-    ACE_OS::memcpy(bytes, src, 16);
-#else
-    for (size_t i = 0; i != 16; ++i) {
-      bytes[i] = src[15 - i];
+    // IEEE 754 totalOrder, except that +0 and -0 are equal as they are for float64
+    ACE_UINT64 words[2][2];
+    std::memcpy(words[0], a.bytes, sizeof a.bytes);
+    std::memcpy(words[1], b.bytes, sizeof b.bytes);
+#  ifdef ACE_BIG_ENDIAN
+    const size_t hi = 0, lo = 1;
+#  else
+    const size_t hi = 1, lo = 0;
+#  endif
+    const ACE_UINT64 sign = ACE_UINT64_LITERAL(1) << 63;
+    if (!(words[0][hi] & ~sign) && !words[0][lo] && !(words[1][hi] & ~sign) && !words[1][lo]) {
+      return 0;
     }
+    for (int i = 0; i < 2; ++i) {
+      if (words[i][hi] & sign) {
+        words[i][hi] = ~words[i][hi];
+        words[i][lo] = ~words[i][lo];
+      } else {
+        words[i][hi] |= sign;
+      }
+    }
+    if (words[0][hi] != words[1][hi]) {
+      return words[0][hi] < words[1][hi] ? -1 : 1;
+    }
+    return words[0][lo] < words[1][lo] ? -1 : words[0][lo] > words[1][lo] ? 1 : 0;
 #endif
-
   }
 
   bool get_type_descriptor(DDS::TypeDescriptor_var& descriptor, DDS::DynamicType_ptr type)
@@ -631,18 +804,13 @@ namespace {
       return left_rc == DDS::RETCODE_OK && right_rc == DDS::RETCODE_OK && left == right;
     }
     case TK_FLOAT128: {
-      ACE_CDR::LongDouble left = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-      ACE_CDR::LongDouble right = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-      left_rc = lhs->get_float128_value(left, lhs_id);
-      right_rc = rhs->get_float128_value(right, rhs_id);
+      DCPS::Binary128 left, right;
+      left_rc = get_float128_binary(lhs, left, lhs_id);
+      right_rc = get_float128_binary(rhs, right, rhs_id);
       if (left_rc != DDS::RETCODE_OK || right_rc != DDS::RETCODE_OK) {
         return false;
       }
-      char left_bytes[16];
-      char right_bytes[16];
-      float128_big_endian_bytes(left, left_bytes);
-      float128_big_endian_bytes(right, right_bytes);
-      return ACE_OS::memcmp(left_bytes, right_bytes, 16) == 0;
+      return left == right;
     }
     case TK_CHAR8: {
       CORBA::Char left = 0, right = 0;
@@ -856,10 +1024,14 @@ namespace {
     }
   }
 
+  DDS::ReturnCode_t compare_values(
+    int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter);
+
   DDS::ReturnCode_t member_compare(int& result,
     DDS::DynamicData_ptr a_data, DDS::MemberId a_id,
-    DDS::DynamicData_ptr b_data, DDS::MemberId b_id)
+    DDS::DynamicData_ptr b_data, DDS::MemberId b_id, Filter filter)
   {
+    result = 0;
     DDS::DynamicType_var a_type;
     DDS::ReturnCode_t rc = get_member_type(a_type, a_data, a_id);
     if (rc != DDS::RETCODE_OK) {
@@ -980,13 +1152,13 @@ namespace {
 
     case TK_FLOAT128:
       {
-        DDS::Float128 a_value;
-        a_rc = a_data->get_float128_value(a_value, a_id);
+        DCPS::Binary128 a_value;
+        a_rc = get_float128_binary(a_data, a_value, a_id);
         if (a_rc == DDS::RETCODE_OK) {
-          DDS::Float128 b_value;
-          b_rc = b_data->get_float128_value(b_value, b_id);
+          DCPS::Binary128 b_value;
+          b_rc = get_float128_binary(b_data, b_value, b_id);
           if (b_rc == DDS::RETCODE_OK) {
-            cmp(result, a_value, b_value);
+            result = compare_float128(a_value, b_value);
           }
         }
       }
@@ -1096,13 +1268,37 @@ namespace {
             case TK_ARRAY:
             case TK_SEQUENCE:
               {
+                DDS::TypeDescriptor_var td;
+                a_rc = b_rc = a_type->get_descriptor(td);
+                if (a_rc != DDS::RETCODE_OK) {
+                  break;
+                }
+                DDS::DynamicType_var elem_type = get_base_type(td->element_type());
+                const DDS::TypeKind elem_tk = elem_type->get_kind();
+                // Like the generated KeyLessThan, only a struct element's keys or a union's
+                // discriminator count toward a key
+                const bool aggregated = elem_tk == TK_STRUCTURE || elem_tk == TK_UNION;
+                const Filter elem_filter = (filter == Filter_Keys || filter == Filter_NestedKeys) ?
+                  Filter_NestedKeys : Filter_All;
+
                 const DDS::UInt32 a_count = a_value->get_item_count();
                 const DDS::UInt32 b_count = b_value->get_item_count();
                 const DDS::UInt32 count = std::min(a_count, b_count);
                 for (DDS::UInt32 i = 0; a_rc == DDS::RETCODE_OK && i < count && result == 0; ++i) {
-                  a_rc = b_rc = member_compare(result,
-                    a_value, a_value->get_member_id_at_index(i),
-                    b_value, b_value->get_member_id_at_index(i));
+                  const DDS::MemberId a_elem_id = a_value->get_member_id_at_index(i);
+                  const DDS::MemberId b_elem_id = b_value->get_member_id_at_index(i);
+                  if (aggregated) {
+                    DDS::DynamicData_var a_elem;
+                    DDS::DynamicData_var b_elem;
+                    a_rc = a_value->get_complex_value(a_elem, a_elem_id);
+                    b_rc = b_value->get_complex_value(b_elem, b_elem_id);
+                    if (a_rc == DDS::RETCODE_OK && b_rc == DDS::RETCODE_OK) {
+                      a_rc = b_rc = compare_values(result, a_elem, b_elem, elem_filter);
+                    }
+                  } else {
+                    a_rc = b_rc = member_compare(result,
+                      a_value, a_elem_id, b_value, b_elem_id, filter);
+                  }
                 }
                 if (result == 0 && a_count != b_count) {
                   result = count == a_count ? -1 : 1;
@@ -1151,6 +1347,56 @@ namespace {
 
     return DDS::RETCODE_OK;
   }
+
+  // Three-way comparison of the values selected by filter, in get_values() order
+  DDS::ReturnCode_t compare_values(
+    int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter)
+  {
+    DDS::DynamicType_var a_type = a->type();
+    MemberPathVec paths;
+    DDS::ReturnCode_t rc = get_values(a_type, paths, filter);
+    if (rc != DDS::RETCODE_OK) {
+      if (log_level >= LogLevel::Notice) {
+        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: get_keys failed: %C\n",
+          retcode_to_string(rc)));
+      }
+      return rc;
+    }
+
+    result = 0;
+    for (MemberPathVec::iterator it = paths.begin(); it != paths.end(); it++) {
+      DDS::DynamicData_var a_container;
+      DDS::MemberId a_member_id;
+      rc = it->get_member_from_data(a, a_container, a_member_id);
+      if (rc != DDS::RETCODE_OK) {
+        if (log_level >= LogLevel::Notice) {
+          ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
+            "get_member_from_data for a failed: %C\n",
+            retcode_to_string(rc)));
+        }
+        return rc;
+      }
+
+      DDS::DynamicData_var b_container;
+      DDS::MemberId b_member_id;
+      rc = it->get_member_from_data(b, b_container, b_member_id);
+      if (rc != DDS::RETCODE_OK) {
+        if (log_level >= LogLevel::Notice) {
+          ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
+            "get_member_from_data for b failed: %C\n",
+            retcode_to_string(rc)));
+        }
+        return rc;
+      }
+
+      rc = member_compare(result, a_container, a_member_id, b_container, b_member_id, filter);
+      if (rc != DDS::RETCODE_OK || result != 0) {
+        return rc;
+      }
+    }
+
+    return DDS::RETCODE_OK;
+  }
 }
 
 bool dynamic_data_equal(DDS::DynamicData_ptr lhs, DDS::DynamicData_ptr rhs)
@@ -1171,55 +1417,10 @@ bool dynamic_data_equal(DDS::DynamicData_ptr lhs, DDS::DynamicData_ptr rhs)
 DDS::ReturnCode_t less_than(
   bool& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, Filter filter)
 {
-  DDS::DynamicType_var a_type = a->type();
-  MemberPathVec paths;
-  DDS::ReturnCode_t rc = get_values(a_type, paths, filter);
-  if (rc != DDS::RETCODE_OK) {
-    if (log_level >= LogLevel::Notice) {
-      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: get_keys failed: %C\n",
-        retcode_to_string(rc)));
-    }
-    return rc;
-  }
-
-  result = false;
-  for (MemberPathVec::iterator it = paths.begin(); it != paths.end(); it++) {
-    DDS::DynamicData_var a_container;
-    DDS::MemberId a_member_id;
-    rc = it->get_member_from_data(a, a_container, a_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      if (log_level >= LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
-          "get_member_from_data for a failed: %C\n",
-          retcode_to_string(rc)));
-      }
-      return rc;
-    }
-
-    DDS::DynamicData_var b_container;
-    DDS::MemberId b_member_id;
-    rc = it->get_member_from_data(b, b_container, b_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      if (log_level >= LogLevel::Notice) {
-        ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: key_compare: "
-          "get_member_from_data for b failed: %C\n",
-          retcode_to_string(rc)));
-      }
-      return rc;
-    }
-
-    int compare = 0;
-    rc = member_compare(compare, a_container, a_member_id, b_container, b_member_id);
-    if (rc != DDS::RETCODE_OK) {
-      return rc;
-    }
-    if (compare != 0) {
-      result = compare < 0;
-      return DDS::RETCODE_OK;
-    }
-  }
-
-  return DDS::RETCODE_OK;
+  int compare = 0;
+  const DDS::ReturnCode_t rc = compare_values(compare, a, b, filter);
+  result = rc == DDS::RETCODE_OK && compare < 0;
+  return rc;
 }
 
 DDS::ReturnCode_t key_less_than(bool& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b)
@@ -1229,7 +1430,7 @@ DDS::ReturnCode_t key_less_than(bool& result, DDS::DynamicData_ptr a, DDS::Dynam
 
 DDS::ReturnCode_t compare_members(int& result, DDS::DynamicData_ptr a, DDS::DynamicData_ptr b, DDS::MemberId id)
 {
-  return member_compare(result, a, id, b, id);
+  return member_compare(result, a, id, b, id, Filter_All);
 }
 
 DDS::ReturnCode_t get_member_type(DDS::DynamicType_var& member_type,
@@ -1701,10 +1902,10 @@ DDS::ReturnCode_t copy_member(
 
   case TK_FLOAT128:
     {
-      DDS::Float128 value;
-      get_rc = src->get_float128_value(value, src_id);
+      DCPS::Binary128 value;
+      get_rc = get_float128_binary(src, value, src_id);
       if (get_rc == DDS::RETCODE_OK) {
-        set_rc = dest->set_float128_value(dest_id, value);
+        set_rc = set_float128_binary(dest, dest_id, value);
       }
     }
     break;
@@ -2236,7 +2437,11 @@ namespace { // helpers for XTypes::remove_enumerators (below)
 
     TypeIdentifier replace_object(const TypeIdentifier& typeId)
     {
-      TypeObject copy(lookup_.get_type_object(typeId));
+      TypeObject copy;
+      {
+        const TypeLookupService::Pin pin(&lookup_);
+        copy = lookup_.get_type_object(typeId);
+      }
       bool replaced = false;
 
       switch (copy.kind) {
@@ -2268,6 +2473,7 @@ TypeIdentifier remove_enumerators(const TypeIdentifier& top_level,
                                   TypeMap& type_map,
                                   TypeIdentifier* modified_enum)
 {
+  const TypeLookupService::Pin pin(&lookup);
   const TypeObject& to_enum_type = lookup.get_type_object(enum_type);
   if (to_enum_type.kind == TK_NONE) {
     return TypeIdentifier::None;

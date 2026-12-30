@@ -41,6 +41,29 @@ size_t ReceivedDataSample::data_length() const
   return len;
 }
 
+bool ReceivedDataSample::truncate(size_t length)
+{
+  const size_t current_length = data_length();
+  if (length > current_length) {
+    return false;
+  }
+  if (!length) {
+    clear();
+    return true;
+  }
+  size_t excess = current_length - length;
+  while (excess) {
+    MessageBlock& last = blocks_.back();
+    if (last.len() > excess) {
+      last.unwrite(excess);
+      break;
+    }
+    excess -= last.len();
+    blocks_.pop_back();
+  }
+  return true;
+}
+
 namespace {
   ACE_Message_Block* make_mb(ACE_Allocator* mb_alloc)
   {

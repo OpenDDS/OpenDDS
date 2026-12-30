@@ -58,6 +58,16 @@ public:
     return bound_;
   }
 
+  bool operator==(const SerializedSizeBound& other) const
+  {
+    return bounded_ == other.bounded_ && (!bounded_ || bound_ == other.bound_);
+  }
+
+  bool operator!=(const SerializedSizeBound& other) const
+  {
+    return !(*this == other);
+  }
+
   OPENDDS_STRING to_string() const
   {
     return bounded_ ? to_dds_string(bound_) : "<unbounded>";
@@ -149,6 +159,7 @@ protected:
 #endif
 
   static const ACE_CDR::Long TYPE_INFO_DEPENDENT_COUNT_NOT_PROVIDED;
+  static const ACE_CDR::ULong TYPE_INFO_MAX_DEPENDENT_TYPEIDS;
 
   void to_type_info_i(XTypes::TypeIdentifierWithDependencies& ti_with_deps,
                       const XTypes::TypeIdentifier& ti,

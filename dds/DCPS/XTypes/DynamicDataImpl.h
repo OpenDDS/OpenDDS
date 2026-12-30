@@ -93,6 +93,8 @@ public:
                                        DDS::MemberId id);
   DDS::ReturnCode_t set_float128_value(DDS::MemberId id,
                                        CORBA::LongDouble value);
+  DDS::ReturnCode_t get_float128_binary(DCPS::Binary128& value, DDS::MemberId id);
+  DDS::ReturnCode_t set_float128_binary(DDS::MemberId id, const DCPS::Binary128& value);
 
   DDS::ReturnCode_t get_char8_value(CORBA::Char& value,
                                     DDS::MemberId id);
@@ -241,7 +243,7 @@ private:
   bool read_basic_value(CORBA::ULongLong& value);
   bool read_basic_value(CORBA::Float& value);
   bool read_basic_value(CORBA::Double& value);
-  bool read_basic_value(CORBA::LongDouble& value);
+  bool read_basic_value(DCPS::Binary128& value);
   bool read_basic_value(ACE_OutputCDR::from_char& value);
   bool read_basic_value(ACE_OutputCDR::from_wchar& value);
   bool read_basic_value(ACE_OutputCDR::from_octet& value);
@@ -271,7 +273,7 @@ private:
   bool get_value_from_backing_store(CORBA::ULongLong& value, DDS::MemberId id);
   bool get_value_from_backing_store(CORBA::Float& value, DDS::MemberId id);
   bool get_value_from_backing_store(CORBA::Double& value, DDS::MemberId id);
-  bool get_value_from_backing_store(CORBA::LongDouble& value, DDS::MemberId id);
+  bool get_value_from_backing_store(DCPS::Binary128& value, DDS::MemberId id);
   bool get_value_from_backing_store(ACE_OutputCDR::from_octet& value, DDS::MemberId id);
   bool get_value_from_backing_store(char*& value, DDS::MemberId id);
   bool get_value_from_backing_store(CORBA::WChar*& value, DDS::MemberId id);
@@ -423,7 +425,7 @@ private:
   void set_default_basic_value(CORBA::ULongLong& value) const;
   void set_default_basic_value(CORBA::Float& value) const;
   void set_default_basic_value(CORBA::Double& value) const;
-  void set_default_basic_value(CORBA::LongDouble& value) const;
+  void set_default_basic_value(DCPS::Binary128& value) const;
   void set_default_basic_value(ACE_OutputCDR::from_char& value) const;
   void set_default_basic_value(ACE_OutputCDR::from_octet& value) const;
   void set_default_basic_value(const char*& value) const;
@@ -482,7 +484,7 @@ private:
     SingleValue(CORBA::ULongLong uint64);
     SingleValue(CORBA::Float float32);
     SingleValue(CORBA::Double float64);
-    SingleValue(CORBA::LongDouble float128);
+    SingleValue(const DCPS::Binary128& float128);
     SingleValue(ACE_OutputCDR::from_char from_char);
     SingleValue(ACE_OutputCDR::from_octet from_octet);
     SingleValue(ACE_OutputCDR::from_boolean from_bool);
@@ -520,7 +522,7 @@ private:
       CORBA::ULongLong uint64_;
       CORBA::Float float32_;
       CORBA::Double float64_;
-      CORBA::LongDouble float128_;
+      DCPS::Binary128 float128_;
       unsigned char char8_[sizeof(ACE_OutputCDR::from_char)];
       unsigned char byte_[sizeof(ACE_OutputCDR::from_octet)];
       unsigned char boolean_[sizeof(ACE_OutputCDR::from_boolean)];

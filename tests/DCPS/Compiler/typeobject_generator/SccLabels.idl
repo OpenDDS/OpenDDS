@@ -1,0 +1,41 @@
+// Recursive types whose anonymous members' ids sort differently than their names
+
+module SccLabels {
+  @final
+  struct Rev {
+    sequence<Rev> zeta;
+    sequence<Rev, 5> alpha;
+  };
+
+  struct Arr;
+  typedef sequence<Arr> ArrSeq;
+
+  @final
+  struct Arr {
+    ArrSeq items[2];
+  };
+
+  union Uni switch (short) {
+  case 1:
+    sequence<Uni> zeta;
+  case 2:
+    sequence<Uni, 3> alpha;
+  };
+
+  @mutable @autoid(HASH)
+  struct Hashed {
+    sequence<Hashed> b_member;
+    sequence<Hashed, 2> a_member;
+    sequence<Hashed, 4> c_member;
+  };
+
+  struct Tree;
+  typedef sequence<Tree> TreeSeq;
+
+  @appendable
+  struct Tree {
+    TreeSeq zeta;
+    TreeSeq mid[2];
+    sequence<Tree> alpha;
+  };
+};

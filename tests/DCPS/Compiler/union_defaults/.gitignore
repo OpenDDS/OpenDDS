@@ -12,3 +12,8 @@ union_defaultsTypeSupportImpl.cpp
 union_defaultsTypeSupportImpl.h
 union_defaultsTypeSupportS.cpp
 union_defaultsTypeSupportS.h
+all_but_one_*C.*
+all_but_one_*S.*
+all_but_one_*TypeSupport*
+eight_bit_unionsC.*
+eight_bit_unionsTypeSupport*

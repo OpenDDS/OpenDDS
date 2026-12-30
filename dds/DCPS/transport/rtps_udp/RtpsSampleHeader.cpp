@@ -275,6 +275,10 @@ bool
 RtpsSampleHeader::into_received_data_sample(ReceivedDataSample& rds)
 {
   using namespace OpenDDS::RTPS;
+  // The sample ends with its submessage, not with the datagram.
+  if (!rds.truncate(message_length())) {
+    return false;
+  }
   DataSampleHeader& opendds = rds.header_;
 
   switch (submessage_._d()) {
@@ -347,9 +351,8 @@ RtpsSampleHeader::into_received_data_sample(ReceivedDataSample& rds)
 
     process_iqos(opendds, rtps.inlineQos);
 
-    const CORBA::ULong lastFragInSubmsg =
-      rtps.fragmentStartingNum.value - 1 + rtps.fragmentsInSubmessage;
-    if (lastFragInSubmsg * rtps.fragmentSize < rtps.sampleSize) {
+    const FragmentNumber lastFragInSubmsg = last_fragment(rtps);
+    if (lastFragInSubmsg * rtps.fragmentSize < static_cast<FragmentNumber>(rtps.sampleSize)) {
       opendds.more_fragments_ = true;
     }
     break;
@@ -805,7 +808,10 @@ RtpsSampleHeader::split(const ACE_Message_Block& orig, size_t size,
 
 FragmentNumber RtpsSampleHeader::last_fragment(const RTPS::DataFragSubmessage& df)
 {
-  return df.fragmentStartingNum.value + df.fragmentsInSubmessage - 1;
+  // fragmentStartingNum and fragmentsInSubmessage come off the wire, so widen
+  // to FragmentNumber before adding to keep the sum from wrapping.
+  return static_cast<FragmentNumber>(df.fragmentStartingNum.value) +
+    df.fragmentsInSubmessage - 1;
 }
 
 ACE_UINT32 RtpsSampleHeader::total_fragments(const RTPS::DataFragSubmessage& df)

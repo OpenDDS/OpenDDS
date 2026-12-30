@@ -69,6 +69,21 @@ public:
 
   Observer_rch get_observer(Observer::Event e);
 
+  /// Mark a never-enabled entity deleted; false while enable() is running.
+  bool set_deleted_unless_enabling();
+
+  /// Brackets enable() so a concurrent delete can't clean up the entity mid-enable.
+  class EnableScope {
+  public:
+    explicit EnableScope(EntityImpl& entity);
+    ~EnableScope();
+    /// False if the entity was already deleted.
+    bool ok() const { return ok_; }
+  private:
+    EntityImpl& entity_;
+    bool ok_;
+  };
+
 protected:
   DDS::ReturnCode_t set_enabled();
 
@@ -99,6 +114,9 @@ private:
   Observer::Event events_;
 
   mutable ACE_Thread_Mutex lock_;
+
+  ACE_Thread_Mutex enable_lock_;
+  unsigned enabling_;
 
   DDS::InstanceHandle_t instance_handle_;
   WeakRcHandle<DomainParticipantImpl> participant_for_instance_handle_;

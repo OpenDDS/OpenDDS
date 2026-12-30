@@ -98,6 +98,7 @@ Each predicate is a logical expression taking one of two forms:
 
   * ``RelOp`` is a relational operator from the list: ``=``, ``>``, ``>=``, ``<``, ``<=``, ``<>``, and ``like``.
     ``like`` is a wildcard match using ``%`` to match any number of characters and _ to match a single character.
+    OpenDDS also supports :ref:`character classes <content_subscription_profile--filter-expression-extensions>` in ``like`` patterns.
 
   * Examples of this form of predicate include: ``a = 'z'``, ``b <> 'str'``, ``c < d``, ``e = 'enumerator'``, ``f >= 3.14e3``, ``27 > g``, ``h <> i``, ``j.k.l like %0``
 
@@ -106,6 +107,32 @@ Each predicate is a logical expression taking one of two forms:
 * * In this form, argument 1 must be a field reference and arguments 2 and 3 must each be a literal value or parameter placeholder.
 
 Any number of predicates can be combined through the use of parenthesis and the Boolean operators ``AND``, ``OR``, and ``NOT`` to form a filter expression.
+
+With the IDL-to-C++11 mapping, if evaluating a filter expression reaches an ``@optional`` member that the sample doesn't have, the sample doesn't match the expression, even under ``NOT``.
+``AND`` and ``OR`` evaluate their left side first, and only evaluate their right side if it can change the result.
+So for a sample with ``b`` equal to 20 and no ``a``, ``b = 20 OR a = 3`` matches, but ``a = 3 OR b = 20`` and ``NOT (a = 3)`` don't.
+With generated type support, if evaluation reaches a part of the expression that can't be evaluated for another reason, like a field name that doesn't exist, the sample doesn't match either, and OpenDDS logs a warning the first time.
+
+.. _content_subscription_profile--filter-expression-extensions:
+
+Filter Expression Extensions
+============================
+
+OpenDDS extends the filter expression grammar with:
+
+* Function calls, such as ``MOD(a, 3) = 0``.
+
+* Comparisons between two parameter placeholders.
+
+* Character classes in ``like`` patterns, written as in :ref:`fnmatch-exprs`: ``[abc]`` matches one of ``a``, ``b`` or ``c``, ``[a-c]`` matches one character in that range, ``[!abc]`` or ``[^abc]`` matches any other character, and ``[[:digit:]]`` matches a digit.
+  ``%`` and ``_`` are plain characters inside a class, ``\`` is always a plain character in a ``like`` pattern, and a ``[`` with no closing ``]`` is a plain character.
+
+A content-filtered topic whose filter expression uses one of these has the filter class name ``OPENDDSSQL`` instead of ``DDSSQL``.
+Data writers from other DDS implementations don't apply an ``OPENDDSSQL`` filter, so the OpenDDS data reader does all of the filtering.
+A character class in an expression parameter, or in a field used as the pattern, isn't known when the content-filtered topic is created, so its filter class name stays ``DDSSQL`` and other implementations' data writers treat the ``[`` as a plain character.
+OpenDDS logs a warning when such a parameter is set and the filter class name is ``DDSSQL``, unless :cfg:prop:`DCPSWarnLikeCharacterClasses` is ``0``.
+
+When an OpenDDS data writer applies a ``DDSSQL`` filter for another implementation's data reader, ``like`` patterns have no character classes, as the specification requires.
 
 .. _content_subscription_profile--expression-parameters:
 

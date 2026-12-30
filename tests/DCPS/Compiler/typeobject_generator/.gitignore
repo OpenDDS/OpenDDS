@@ -12,3 +12,16 @@ TypeObjectTestTypeSupportImpl.cpp
 TypeObjectTestTypeSupportImpl.h
 TypeObjectTestTypeSupportS.cpp
 TypeObjectTestTypeSupportS.h
+SccLabelsC.cpp
+SccLabelsC.h
+SccLabelsC.inl
+SccLabelsS.cpp
+SccLabelsS.h
+SccLabelsTypeSupport.idl
+SccLabelsTypeSupportC.cpp
+SccLabelsTypeSupportC.h
+SccLabelsTypeSupportC.inl
+SccLabelsTypeSupportImpl.cpp
+SccLabelsTypeSupportImpl.h
+SccLabelsTypeSupportS.cpp
+SccLabelsTypeSupportS.h

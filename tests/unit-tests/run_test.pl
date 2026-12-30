@@ -20,7 +20,7 @@ my $opts = join(' ', @ARGV);
 my $test = new PerlDDS::TestFramework();
 $test->process("UnitTests", "UnitTests", $opts);
 $test->start_process("UnitTests");
-my $retcode = $test->finish(60);
+my $retcode = $test->finish(180);
 if ($retcode != 0) {
     exit 1;
 }

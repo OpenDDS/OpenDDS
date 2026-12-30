@@ -5,8 +5,7 @@
 
 #include "dds/DCPS/Definitions.h"
 
-#ifndef DDS_HAS_WCHAR
-#ifndef DDS_HAS_MINIMUM_BIT
+#if !defined ACE_USES_WCHAR && !defined DDS_HAS_MINIMUM_BIT
 
 #include <gtest/gtest.h>
 
@@ -1028,5 +1027,4 @@ TEST(dds_FACE_config_QosSettings, test_set_datareader_reader_data_lifecycle_auto
   EXPECT_TRUE(1000 == qos.reader_data_lifecycle.autopurge_disposed_samples_delay.nanosec);
 }
 
-#endif
 #endif

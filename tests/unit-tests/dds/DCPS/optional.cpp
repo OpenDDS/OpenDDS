@@ -59,6 +59,7 @@ TEST(dds_DCPS_optional, default_ctor)
   EXPECT_FALSE(x);
   EXPECT_EQ(IntCounter::count, 0);
   EXPECT_THROW(x.value(), std::runtime_error);
+  EXPECT_THROW(x.value(), bad_optional_access);
 }
 
 TEST(dds_DCPS_optional, value_ctor)

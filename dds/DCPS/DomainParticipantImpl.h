@@ -6,6 +6,7 @@
 #ifndef OPENDDS_DCPS_DOMAIN_PARTICIPANT_IMPL_H
 #define OPENDDS_DCPS_DOMAIN_PARTICIPANT_IMPL_H
 
+#include "Atomic.h"
 #include "ConditionVariable.h"
 #include "Definitions.h"
 #include "DisjointSequence.h"
@@ -593,7 +594,8 @@ private:
 
   private:
     TimeDuration interval_;
-    bool recalculate_interval_;
+    // Set without lock_ so deleting a writer doesn't wait for dispatch()
+    Atomic<bool> recalculate_interval_;
     MonotonicTimePoint last_liveliness_check_;
     bool scheduled_;
     ACE_Thread_Mutex lock_;

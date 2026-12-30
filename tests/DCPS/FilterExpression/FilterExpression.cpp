@@ -63,7 +63,7 @@ ACE_Message_Block* serialize(const OpenDDS::DCPS::Encoding& enc, const T& sample
 using OpenDDS::DCPS::TypeSupportImpl;
 template <size_t N, typename T>
 bool doEvalTest(const char* (&input)[N], bool expected, const T& sample, const DDS::StringSeq& params,
-                TypeSupportImpl& tsStatic, TypeSupportImpl& tsDynamic)
+                TypeSupportImpl& tsStatic, TypeSupportImpl& tsDynamic, bool like_char_classes = true)
 {
   ACE_UNUSED_ARG(tsStatic);
   ACE_UNUSED_ARG(tsDynamic);
@@ -73,7 +73,7 @@ bool doEvalTest(const char* (&input)[N], bool expected, const T& sample, const D
   for (size_t i = 0; i < N; ++i) {
     try {
       FilterEvaluator fe(input[i], false);
-      const bool result = fe.eval(sample, params);
+      const bool result = fe.eval(sample, params, like_char_classes);
       if (result != expected) pass = false;
       std::cout << input[i] << " => " << result << std::endl;
     } catch (const std::exception& e) {
@@ -83,7 +83,7 @@ bool doEvalTest(const char* (&input)[N], bool expected, const T& sample, const D
     try {
       Message_Block_Ptr amb(serialize(enc_xcdr2, sample));
       FilterEvaluator fe(input[i], false);
-      const bool result = fe.eval(amb.get(), enc_xcdr2, tsStatic, params);
+      const bool result = fe.eval(amb.get(), enc_xcdr2, tsStatic, params, like_char_classes);
       if (result != expected) pass = false;
       std::cout << input[i] << " =xcdr=> " << result << std::endl;
     } catch (const std::exception& e) {
@@ -95,7 +95,7 @@ bool doEvalTest(const char* (&input)[N], bool expected, const T& sample, const D
       DDS::DynamicData_var dynamic = copy(sample, dyntype);
       OpenDDS::XTypes::DynamicSample dsample(dynamic);
       FilterEvaluator fe(input[i], false);
-      const bool result = fe.eval(dsample, params);
+      const bool result = fe.eval(dsample, params, like_char_classes);
       if (result != expected) pass = false;
       std::cout << input[i] << " =dynamic=> " << result << std::endl;
     } catch (const std::exception& e) {
@@ -105,7 +105,7 @@ bool doEvalTest(const char* (&input)[N], bool expected, const T& sample, const D
     try {
       Message_Block_Ptr amb(serialize(enc_xcdr2, sample));
       FilterEvaluator fe(input[i], false);
-      const bool result = fe.eval(amb.get(), enc_xcdr2, tsDynamic, params);
+      const bool result = fe.eval(amb.get(), enc_xcdr2, tsDynamic, params, like_char_classes);
       if (result != expected) pass = false;
       std::cout << input[i] << " =dynamic/xcdr=> " << result << std::endl;
     } catch (const std::exception& e) {
@@ -136,6 +136,10 @@ bool testEval() {
     params[0] = "3";
 
     static const char* filters_pass[] = {"name LIKE 'Ad%'",
+                                         "name LIKE 'A_am'",
+                                         "name LIKE '[A]%'",
+                                         "name LIKE '[!x]dam'",
+                                         "name LIKE '[A-C]d%'",
                                          "durability.kind = 'PERSISTENT_DURABILITY_QOS'",
                                          "durability_service.history_depth > %0",
                                          "durability_service.service_cleanup_delay.sec = 0 AND durability_service.service_cleanup_delay.nanosec >= 10",
@@ -144,6 +148,9 @@ bool testEval() {
     };
 
     static const char* filters_fail[] = {"name LIKE 'ZZ%'",
+                                         "name LIKE '[!A]%'",
+                                         "name LIKE '[!x%'",
+                                         "name LIKE 'A\\dam'",
                                          "durability.kind = 'TRANSIENT_DURABILITY_QOS'",
                                          "durability_service.history_depth < %0",
                                          "durability_service.service_cleanup_delay.sec = 0 AND durability_service.service_cleanup_delay.nanosec BETWEEN 3 AND 5",
@@ -155,12 +162,76 @@ bool testEval() {
     DummyTypeSupport tsDyn;
     bool ok = doEvalTest(filters_pass, true, sample, params, tsStat, tsDyn);
     ok &= doEvalTest(filters_fail, false, sample, params, tsStat, tsDyn);
+
+    // Without the character class extension, '[' is a plain character
+    static const char* filters_spec_pass[] = {"name LIKE 'A_a%'"};
+    static const char* filters_spec_fail[] = {"name LIKE '[A]%'"};
+    ok &= doEvalTest(filters_spec_pass, true, sample, params, tsStat, tsDyn, false);
+    ok &= doEvalTest(filters_spec_fail, false, sample, params, tsStat, tsDyn, false);
+
+    // A filter that uses a parameter the subscriber didn't provide must be
+    // rejected instead of reading past the end of the parameter sequence
+    static const char* missing_params[] = {"durability_service.history_depth > %1",
+                                           "durability_service.history_depth > %99",
+                                           "MOD(durability_service.history_depth,%1) = 0"};
+    static const OpenDDS::DCPS::Encoding enc_xcdr2(OpenDDS::DCPS::Encoding::KIND_XCDR2);
+    for (size_t i = 0; i < sizeof missing_params / sizeof missing_params[0]; ++i) {
+      try {
+        OpenDDS::DCPS::FilterEvaluator fe(missing_params[i], false);
+        const bool result = fe.eval(sample, params);
+        std::cout << "ERROR: " << missing_params[i] << " was evaluated with "
+                  << params.length() << " expression parameter(s) => " << result << std::endl;
+        ok = false;
+      } catch (const std::exception& e) {
+        std::cout << missing_params[i] << " => exception " << e.what() << std::endl;
+      }
+      // The writer evaluates serialized samples
+      try {
+        OpenDDS::DCPS::Message_Block_Ptr amb(serialize(enc_xcdr2, sample));
+        OpenDDS::DCPS::FilterEvaluator fe(missing_params[i], false);
+        const bool result = fe.eval(amb.get(), enc_xcdr2, tsStat, params);
+        std::cout << "ERROR: " << missing_params[i] << " was evaluated (xcdr) with "
+                  << params.length() << " expression parameter(s) => " << result << std::endl;
+        ok = false;
+      } catch (const std::exception& e) {
+        std::cout << missing_params[i] << " =xcdr=> exception " << e.what() << std::endl;
+      }
+    }
+
     return ok;
 
   } catch (const CORBA::BAD_PARAM&) {
     return false;
   }
 
+}
+
+bool testLikeCharClasses()
+{
+  using OpenDDS::DCPS::FilterEvaluator;
+  bool ok = FilterEvaluator("name LIKE '[A]%'", false).usesExtendedGrammar();
+  ok &= !FilterEvaluator("name LIKE 'A%'", false).usesExtendedGrammar();
+  ok &= !FilterEvaluator("name LIKE '[A%'", false).usesExtendedGrammar();
+
+  const FilterEvaluator param("name LIKE %0", false);
+  ok &= !param.usesExtendedGrammar();
+  DDS::StringSeq params;
+  params.length(1);
+  params[0] = "[A]%";
+  ok &= param.like_param_has_char_class(params);
+  params[0] = "A%";
+  ok &= !param.like_param_has_char_class(params);
+
+  // % and _ are plain inside a class
+  using OpenDDS::DCPS::Value;
+  ok &= Value("_x").like(Value("[_%]x"), true);
+  ok &= !Value("ax").like(Value("[_%]x"), true);
+  ok &= Value("_x").like(Value("_x"), false);
+  ok &= Value("[x").like(Value("[x"), true);
+  if (!ok) {
+    std::cout << "testLikeCharClasses failed" << std::endl;
+  }
+  return ok;
 }
 
 // parsing test helpers
@@ -218,6 +289,43 @@ bool testParsing() {
     ok = false;
   } catch (const std::exception& e) {
     std::cout << e.what() << std::endl;
+  }
+
+  // Expressions nested beyond DCPSMaxNestingDepth are rejected before parsing
+  const unsigned max_depth = Serializer::max_nesting_depth();
+  std::string parens = "x = 1";
+  std::string chain = "x = 1";
+  std::string digit_chain = "x = 1";
+  for (unsigned i = 0; i <= max_depth; ++i) {
+    parens = "(" + parens + ")";
+    chain += " AND x = 1";
+    digit_chain += "AND x = %0";
+  }
+  const std::string too_deep[] = {parens, chain, "x = ''' AND " + chain, digit_chain};
+  for (size_t i = 0; i < sizeof too_deep / sizeof too_deep[0]; ++i) {
+    try {
+      FilterEvaluator eval(too_deep[i].c_str(), false);
+      std::cout << "ERROR: expression " << i << " exceeding the nesting limit was accepted" << std::endl;
+      ok = false;
+    } catch (const std::exception&) {
+    }
+  }
+  try {
+    FilterEvaluator eval(parens.substr(1, parens.size() - 2).c_str(), false);
+  } catch (const std::exception& e) {
+    std::cout << "ERROR: expression within the nesting limit was rejected: " << e.what() << std::endl;
+    ok = false;
+  }
+
+  // A long argument list must not overflow the stack when the parse tree is deleted
+  std::string call = "f(1";
+  for (int i = 0; i < 200000; ++i) {
+    call += ",1";
+  }
+  call += ") = 1";
+  try {
+    FilterEvaluator eval(call.c_str(), false);
+  } catch (const std::exception&) {
   }
 
   const char* inttests[] = {"3", "+4", "-5", "1348907505135", "0x135135",
@@ -321,6 +429,7 @@ int ACE_TMAIN(int argc, ACE_TCHAR* argv[])
 
   bool ok = testParsing();
   ok &= testEval();
+  ok &= testLikeCharClasses();
 
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

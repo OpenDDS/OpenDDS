@@ -630,7 +630,7 @@ bool ts_generator::gen_union(AST_Union* node, UTL_ScopedName* name,
                       << "  if (lhs._d() != rhs._d()) return false;\n";
     if (generateSwitchForUnion(node, "lhs._d()", generateEqual, branches, discriminator, "", "", "", false, false)) {
       be_global->impl_ <<
-        "  return false;\n";
+        "  return true;\n";
     }
     be_global->impl_ << "}\n";
     be_global->impl_ << "bool operator!=(const " << nm << "& lhs, const " << nm << "& rhs) { return !(lhs == rhs); }\n";

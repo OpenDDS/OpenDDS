@@ -368,6 +368,108 @@ TypeIdentifier makeTypeIdentifier(const TypeObject& type_object, const DCPS::Enc
   return ti;
 }
 
+namespace {
+  void zero_scc_refs(TypeIdentifier& ti, const StronglyConnectedComponentId& scc)
+  {
+    switch (ti.kind()) {
+    case TI_PLAIN_SEQUENCE_SMALL:
+      zero_scc_refs(*ti.seq_sdefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_SEQUENCE_LARGE:
+      zero_scc_refs(*ti.seq_ldefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_ARRAY_SMALL:
+      zero_scc_refs(*ti.array_sdefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_ARRAY_LARGE:
+      zero_scc_refs(*ti.array_ldefn().element_identifier, scc);
+      break;
+    case TI_PLAIN_MAP_SMALL:
+      zero_scc_refs(*ti.map_sdefn().element_identifier, scc);
+      zero_scc_refs(*ti.map_sdefn().key_identifier, scc);
+      break;
+    case TI_PLAIN_MAP_LARGE:
+      zero_scc_refs(*ti.map_ldefn().element_identifier, scc);
+      zero_scc_refs(*ti.map_ldefn().key_identifier, scc);
+      break;
+    case TI_STRONGLY_CONNECTED_COMPONENT:
+      {
+        StronglyConnectedComponentId& ref = ti.sc_component_id();
+        if (ref.sc_component_id.kind == scc.sc_component_id.kind &&
+            std::memcmp(ref.sc_component_id.hash, scc.sc_component_id.hash, sizeof(EquivalenceHash)) == 0 &&
+            ref.scc_length == scc.scc_length) {
+          std::memset(ref.sc_component_id.hash, 0, sizeof(EquivalenceHash));
+        }
+      }
+      break;
+    }
+  }
+
+  template <typename T>
+  void zero_scc_refs_in_members(T& members, const StronglyConnectedComponentId& scc)
+  {
+    for (ACE_CDR::ULong i = 0; i < members.length(); ++i) {
+      zero_scc_refs(members[i].common.member_type_id, scc);
+    }
+  }
+
+  template <typename T>
+  void zero_scc_refs_in_type(T& type, const StronglyConnectedComponentId& scc)
+  {
+    switch (type.kind) {
+    case TK_ALIAS:
+      zero_scc_refs(type.alias_type.body.common.related_type, scc);
+      break;
+    case TK_ANNOTATION:
+      zero_scc_refs_in_members(type.annotation_type.member_seq, scc);
+      break;
+    case TK_STRUCTURE:
+      zero_scc_refs(type.struct_type.header.base_type, scc);
+      zero_scc_refs_in_members(type.struct_type.member_seq, scc);
+      break;
+    case TK_UNION:
+      zero_scc_refs(type.union_type.discriminator.common.type_id, scc);
+      for (ACE_CDR::ULong i = 0; i < type.union_type.member_seq.length(); ++i) {
+        zero_scc_refs(type.union_type.member_seq[i].common.type_id, scc);
+      }
+      break;
+    case TK_SEQUENCE:
+      zero_scc_refs(type.sequence_type.element.common.type, scc);
+      break;
+    case TK_ARRAY:
+      zero_scc_refs(type.array_type.element.common.type, scc);
+      break;
+    case TK_MAP:
+      zero_scc_refs(type.map_type.key.common.type, scc);
+      zero_scc_refs(type.map_type.element.common.type, scc);
+      break;
+    }
+  }
+}
+
+void make_scc_hash(EquivalenceHash& hash, const StronglyConnectedComponentId& scc,
+                   const TypeObjectSeq& members, const DCPS::Encoding* encoding_option)
+{
+  TypeObjectSeq zeroed(members);
+  for (ACE_CDR::ULong i = 0; i < zeroed.length(); ++i) {
+    TypeObject& to = zeroed[i];
+    if (to.kind == EK_MINIMAL) {
+      zero_scc_refs_in_type(to.minimal, scc);
+    } else if (to.kind == EK_COMPLETE) {
+      zero_scc_refs_in_type(to.complete, scc);
+    }
+  }
+
+  const Encoding& encoding = encoding_option ? *encoding_option : get_typeobject_encoding();
+  ACE_Message_Block buff(serialized_size(encoding, zeroed));
+  DCPS::Serializer ser(&buff, encoding);
+  ser << zeroed;
+
+  unsigned char result[16];
+  DCPS::MD5Hash(result, buff.rd_ptr(), buff.length());
+  std::memcpy(hash, result, sizeof(EquivalenceHash));
+}
+
 AnnotationParameterValue::AnnotationParameterValue(ACE_CDR::Octet kind)
   : kind_(kind)
   , active_(0)
@@ -574,50 +676,60 @@ TypeIdentifier make_scc_id_or_default(const TypeIdentifier& tid)
 const TypeMap TypeMapBuilder::EmptyMap;
 
 namespace {
+  // Identifiers found so far, and TypeObjects whose references haven't been walked.
+  // Walking each TypeObject from a list instead of recursing keeps long chains off the stack.
+  struct DependencyWalk {
+    explicit DependencyWalk(TypeIdentifierSet& id_set)
+      : ids(id_set)
+    {}
+    TypeIdentifierSet& ids;
+    OPENDDS_VECTOR(const TypeObject*) pending;
+  };
+
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   void compute_dependencies_j(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const Sequence<T>& type,
-                              TypeIdentifierSet& dependencies);
+                              DependencyWalk& dependencies);
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonAliasBody& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.related_type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAliasBody& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAliasType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.body, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const AppliedAnnotation& ann,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, ann.annotation_typeid, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const OPENDDS_OPTIONAL_NS::optional<AppliedAnnotationSeq>& ann_seq,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     if (ann_seq) {
       compute_dependencies_i(type_map, ann_seq.value(), dependencies);
@@ -626,21 +738,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteTypeDetail& type_detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type_detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasBody& body,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, body.common, dependencies);
     compute_dependencies_i(type_map, body.ann_custom, dependencies);
@@ -648,7 +760,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAliasType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.body, dependencies);
@@ -656,63 +768,63 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalAnnotationType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_seq, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAnnotationParameter& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteAnnotationType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_seq, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructHeader& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.base_type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonStructMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.member_type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalStructType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -720,7 +832,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.base_type, dependencies);
     compute_dependencies_i(type_map, header.detail, dependencies);
@@ -728,14 +840,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteMemberDetail& detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructMember& member,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, member.common, dependencies);
     compute_dependencies_i(type_map, member.detail, dependencies);
@@ -743,7 +855,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteStructType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -751,35 +863,35 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type_id, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalUnionType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.discriminator, dependencies);
     compute_dependencies_i(type_map, type.member_seq, dependencies);
@@ -787,14 +899,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteDiscriminatorMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
     compute_dependencies_i(type_map, type.ann_custom, dependencies);
@@ -802,7 +914,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionMember& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
     compute_dependencies_i(type_map, type.detail, dependencies);
@@ -810,7 +922,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteUnionType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.discriminator, dependencies);
@@ -819,28 +931,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalBitsetType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitsetHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitfield& field,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, field.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitsetType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.field_seq, dependencies);
@@ -848,28 +960,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CommonCollectionElement& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.type, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalCollectionElement& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.common, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalSequenceType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.element, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteCollectionHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     if (header.detail) {
       compute_dependencies_i(type_map, header.detail.value(), dependencies);
@@ -878,14 +990,14 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteElementDetail& detail,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, detail.ann_custom, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteCollectionElement& element,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, element.common, dependencies);
     compute_dependencies_i(type_map, element.detail, dependencies);
@@ -893,7 +1005,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteSequenceType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -901,21 +1013,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalArrayType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.element, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteArrayHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteArrayType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -923,7 +1035,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const MinimalMapType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.key, dependencies);
     compute_dependencies_i(type_map, type.element, dependencies);
@@ -931,7 +1043,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteMapType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.key, dependencies);
@@ -940,28 +1052,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalEnumeratedType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedHeader& header,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, header.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedLiteral& literal,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, literal.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteEnumeratedType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.literal_seq, dependencies);
@@ -969,21 +1081,21 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const MinimalBitmaskType&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Doesn't have any dependencies.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitflag& bitflag,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, bitflag.detail, dependencies);
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const CompleteBitmaskType& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, type.flag_seq, dependencies);
@@ -992,7 +1104,7 @@ namespace {
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const T& type_object, // MinimalTypeObject, CompleteTypeObject
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_object.kind) {
     case TK_ALIAS:
@@ -1030,7 +1142,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeObject& type_object,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_object.kind) {
     case EK_COMPLETE:
@@ -1044,28 +1156,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap&,
                               const StringSTypeDefn&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap&,
                               const StringLTypeDefn&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap&,
                               const PlainCollectionHeader&,
-                              TypeIdentifierSet&)
+                              DependencyWalk&)
   {
     // Do nothing.
   }
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainSequenceSElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1073,7 +1185,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainSequenceLElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1081,7 +1193,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainArraySElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1089,7 +1201,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainArrayLElemDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1097,7 +1209,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainMapSTypeDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1106,7 +1218,7 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const PlainMapLTypeDefn& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     compute_dependencies_i(type_map, type.header, dependencies);
     compute_dependencies_i(type_map, *type.element_identifier, dependencies);
@@ -1115,23 +1227,28 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const StronglyConnectedComponentId& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     // An SCCId (identifies the entire component.)
+    // Walk the members in the map instead of trusting scc_length, which may be remote input.
     TypeIdentifier scc_id(TI_STRONGLY_CONNECTED_COMPONENT, type);
-    for (ACE_CDR::Long i = 1; i <= scc_id.sc_component_id().scc_length; ++i) {
-      scc_id.sc_component_id().scc_index = i;
-      TypeMap::const_iterator pos = type_map.find(scc_id);
-      if (pos != type_map.end()) {
-        compute_dependencies_i(type_map, pos->second, dependencies);
+    scc_id.sc_component_id().scc_index = 1;
+    for (TypeMap::const_iterator pos = type_map.lower_bound(scc_id);
+         pos != type_map.end() && pos->first.kind() == TI_STRONGLY_CONNECTED_COMPONENT; ++pos) {
+      const StronglyConnectedComponentId& member = pos->first.sc_component_id();
+      if (member.sc_component_id.kind != type.sc_component_id.kind ||
+          std::memcmp(member.sc_component_id.hash, type.sc_component_id.hash, sizeof(EquivalenceHash)) != 0 ||
+          member.scc_length != type.scc_length) {
+        break;
       }
+      dependencies.pending.push_back(&pos->second);
     }
   }
 
   template <typename T>
   void compute_dependencies_i(const TypeMap& type_map,
                               const Sequence<T>& type,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     for (typename Sequence<T>::const_iterator pos = type.begin(), limit = type.end(); pos != limit; ++pos) {
       compute_dependencies_i(type_map, *pos, dependencies);
@@ -1140,16 +1257,16 @@ namespace {
 
   void compute_dependencies_i(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     const TypeIdentifier scc_id = make_scc_id_or_default(type_identifier);
 
-    if (dependencies.count(scc_id) != 0) {
+    if (dependencies.ids.count(scc_id) != 0) {
       return;
     }
 
     if (scc_id.kind() != TK_NONE) {
-      dependencies.insert(scc_id);
+      dependencies.ids.insert(scc_id);
     }
 
     compute_dependencies_j(type_map, scc_id, dependencies);
@@ -1157,7 +1274,7 @@ namespace {
 
   void compute_dependencies_j(const TypeMap& type_map,
                               const TypeIdentifier& type_identifier,
-                              TypeIdentifierSet& dependencies)
+                              DependencyWalk& dependencies)
   {
     switch (type_identifier.kind()) {
     case TI_STRING8_SMALL:
@@ -1194,7 +1311,7 @@ namespace {
       {
         TypeMap::const_iterator pos = type_map.find(type_identifier);
         if (pos != type_map.end()) {
-          compute_dependencies_i(type_map, pos->second, dependencies);
+          dependencies.pending.push_back(&pos->second);
         }
         break;
       }
@@ -1206,7 +1323,13 @@ void compute_dependencies(const TypeMap& type_map,
                           const TypeIdentifier& type_identifier,
                           TypeIdentifierSet& dependencies)
 {
-  compute_dependencies_j(type_map, type_identifier, dependencies);
+  DependencyWalk walk(dependencies);
+  compute_dependencies_j(type_map, type_identifier, walk);
+  while (!walk.pending.empty()) {
+    const TypeObject* const type_object = walk.pending.back();
+    walk.pending.pop_back();
+    compute_dependencies_i(type_map, *type_object, walk);
+  }
 }
 
 bool write_empty_xcdr2_nonfinal(DCPS::Serializer& strm)
@@ -1493,6 +1616,10 @@ bool operator<<(Serializer& strm, const NestedKeyOnly<const XTypes::TypeIdentifi
 
 bool operator>>(Serializer& strm, XTypes::TypeIdentifier& uni)
 {
+  const Serializer::ScopedNesting nesting(strm);
+  if (!nesting.valid()) {
+    return false;
+  }
   ACE_CDR::Octet k;
   if (!(strm >> ACE_InputCDR::to_octet(k))) {
     return false;
@@ -1581,6 +1708,9 @@ bool operator>>(Serializer& strm, XTypes::LBoundSeq& seq)
   if (!(strm >> length)) {
     return false;
   }
+  if (!strm.check_size(length, uint32_cdr_size)) {
+    return false;
+  }
   seq.length(length);
   if (length == 0) {
     return true;
@@ -1617,6 +1747,9 @@ bool operator>>(Serializer& strm, XTypes::SBoundSeq& seq)
   if (!(strm >> length)) {
     return false;
   }
+  if (!strm.check_size(length, 1u)) {
+    return false;
+  }
   seq.length(length);
   if (length == 0) {
     return true;
@@ -1651,6 +1784,9 @@ bool operator>>(Serializer& strm, XTypes::UnionCaseLabelSeq& seq)
 {
   ACE_CDR::ULong length;
   if (!(strm >> length)) {
+    return false;
+  }
+  if (!strm.check_size(length, int32_cdr_size)) {
     return false;
   }
   seq.length(length);

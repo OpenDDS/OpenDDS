@@ -16,12 +16,14 @@
 #include "Utils.h"
 
 #include <dds/DCPS/RapidJsonWrapper.h>
+#include <dds/DCPS/Serializer.h>
 #include <dds/DCPS/debug.h>
 
 #include <ace/Basic_Types.h>
 #include <ace/Log_Msg.h>
 #include <ace/OS_NS_string.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -318,31 +320,7 @@ int hex_nibble(char c)
   return -1;
 }
 
-char* float128_bytes(ACE_CDR::LongDouble& value)
-{
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-  return reinterpret_cast<char*>(&value);
-#else
-  return value.ld;
-#endif
-}
-
-void float128_big_endian_bytes(const ACE_CDR::LongDouble& value, char bytes[16])
-{
-  ACE_CDR::LongDouble canonical = value;
-  canonicalize_float128_padding(canonical);
-  const char* const src = float128_bytes(canonical);
-#if defined(ACE_BIG_ENDIAN)
-  ACE_OS::memcpy(bytes, src, 16);
-#else
-  for (size_t i = 0; i != 16; ++i) {
-    bytes[i] = src[15 - i];
-  }
-#endif
-
-}
-
-bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
+bool parse_hex_float128(const char* text, DCPS::Binary128& value)
 {
   if (!text) {
     return false;
@@ -354,36 +332,30 @@ bool parse_hex_float128(const char* text, ACE_CDR::LongDouble& value)
     return false;
   }
 
-  char bytes[16];
   for (size_t i = 0; i != 16; ++i) {
     const int high = hex_nibble(text[i * 2]);
     const int low = hex_nibble(text[i * 2 + 1]);
     if (high < 0 || low < 0) {
       return false;
     }
-    bytes[i] = static_cast<char>((high << 4) | low);
+    value.bytes[i] = static_cast<char>((high << 4) | low);
   }
-
-  char* const dest = float128_bytes(value);
-#if defined(ACE_BIG_ENDIAN)
-  ACE_OS::memcpy(dest, bytes, 16);
-#else
-  for (size_t i = 0; i != 16; ++i) {
-    dest[i] = bytes[15 - i];
-  }
+#ifdef ACE_BIG_ENDIAN
+  std::reverse(value.bytes, value.bytes + 16);
 #endif
   return true;
 }
 
-std::string float128_to_hex(const ACE_CDR::LongDouble& value)
+std::string float128_to_hex(DCPS::Binary128 value)
 {
   static const char hex[] = "0123456789abcdef";
-  char bytes[16];
-  float128_big_endian_bytes(value, bytes);
+#ifdef ACE_BIG_ENDIAN
+  std::reverse(value.bytes, value.bytes + 16);
+#endif
   std::string output("0x");
   output.reserve(34);
   for (size_t i = 0; i != 16; ++i) {
-    const unsigned char byte = static_cast<unsigned char>(bytes[i]);
+    const unsigned char byte = static_cast<unsigned char>(value.bytes[i]);
     output += hex[byte >> 4];
     output += hex[byte & 0x0f];
   }
@@ -392,31 +364,21 @@ std::string float128_to_hex(const ACE_CDR::LongDouble& value)
 
 bool set_float128_from_json(DDS::DynamicData_ptr data, DDS::MemberId id, const JsonValue& value)
 {
-  ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-  if (value.IsString()) {
-    if (!parse_hex_float128(value.GetString(), ld)) {
-      double numeric = 0;
-      if (!json_to_double(value, numeric)) {
-        return false;
-      }
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-      ld = static_cast<ACE_CDR::LongDouble>(numeric);
-#else
-      ld.assign(numeric);
-#endif
-    }
-  } else {
+  DCPS::Binary128 binary;
+  if (!value.IsString() || !parse_hex_float128(value.GetString(), binary)) {
     double numeric = 0;
     if (!json_to_double(value, numeric)) {
       return false;
     }
+    ACE_CDR::LongDouble ld = ACE_CDR_LONG_DOUBLE_INITIALIZER;
 #if ACE_SIZEOF_LONG_DOUBLE == 16
     ld = static_cast<ACE_CDR::LongDouble>(numeric);
 #else
     ld.assign(numeric);
 #endif
+    binary = DCPS::to_binary128(ld);
   }
-  return data->set_float128_value(id, ld) == DDS::RETCODE_OK;
+  return set_float128_binary(data, id, binary) == DDS::RETCODE_OK;
 }
 
 DDS::ReturnCode_t set_bitmask_value(
@@ -614,11 +576,43 @@ bool discriminator_variant_key(
   }
 }
 
+struct PopulateContext : DynamicDataJsonOptions {
+  explicit PopulateContext(const DynamicDataJsonOptions& options)
+    : DynamicDataJsonOptions(options)
+    , depth(0)
+  {}
+
+  /// Number of structs, unions, and collections being populated
+  mutable unsigned depth;
+};
+
+class ScopedPopulateDepth {
+public:
+  ScopedPopulateDepth(const PopulateContext& context, const std::string& path)
+    : context_(context)
+    , valid_(++context.depth <= DCPS::Serializer::max_nesting_depth())
+  {
+    if (!valid_ && DCPS::log_level >= DCPS::LogLevel::Error) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: dynamic_data_json: "
+        "exceeded the maximum nesting depth of %u at %C\n",
+        DCPS::Serializer::max_nesting_depth(), path.c_str()));
+    }
+  }
+
+  ~ScopedPopulateDepth() { --context_.depth; }
+
+  bool valid() const { return valid_; }
+
+private:
+  const PopulateContext& context_;
+  const bool valid_;
+};
+
 DDS::ReturnCode_t populate_value(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path);
 
 DDS::ReturnCode_t populate_member(
@@ -626,7 +620,7 @@ DDS::ReturnCode_t populate_member(
   DDS::MemberId id,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   DDS::DynamicType_var base = get_base_type(type);
@@ -757,10 +751,14 @@ DDS::ReturnCode_t populate_structure(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsObject()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -805,7 +803,7 @@ DDS::ReturnCode_t populate_union_with_discriminator(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path,
   JsonValue::ConstMemberIterator discriminator)
 {
@@ -891,7 +889,7 @@ DDS::ReturnCode_t populate_union_active_member(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   JsonValue::ConstMemberIterator branch = value.MemberEnd();
@@ -916,10 +914,14 @@ DDS::ReturnCode_t populate_union(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsObject()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -938,10 +940,14 @@ DDS::ReturnCode_t populate_collection(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsArray()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -979,10 +985,14 @@ DDS::ReturnCode_t populate_map(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   if (!value.IsArray()) {
+    return DDS::RETCODE_BAD_PARAMETER;
+  }
+  const ScopedPopulateDepth depth(options, path);
+  if (!depth.valid()) {
     return DDS::RETCODE_BAD_PARAMETER;
   }
 
@@ -1048,7 +1058,7 @@ DDS::ReturnCode_t populate_value(
   DDS::DynamicData_ptr data,
   DDS::DynamicType_ptr type,
   const JsonValue& value,
-  const DynamicDataJsonOptions& options,
+  const PopulateContext& options,
   const std::string& path)
 {
   DDS::DynamicType_var base = get_base_type(type);
@@ -1159,8 +1169,8 @@ bool write_scalar_value(
     return true;
   }
   case TK_FLOAT128: {
-    ACE_CDR::LongDouble v = ACE_CDR_LONG_DOUBLE_INITIALIZER;
-    if (data->get_float128_value(v, id) != DDS::RETCODE_OK) {
+    DCPS::Binary128 v;
+    if (get_float128_binary(data, v, id) != DDS::RETCODE_OK) {
       return false;
     }
     const std::string hex = float128_to_hex(v);
@@ -1416,7 +1426,8 @@ DDS::ReturnCode_t dynamic_data_from_json(
   }
 
   JsonDocument document;
-  document.Parse(json);
+  // Iterative parsing doesn't recurse for nested JSON values
+  document.Parse<rapidjson::kParseIterativeFlag>(json);
   if (document.HasParseError()) {
     report_error("failed to parse JSON at offset " + dynamic_data_json_value_to_string(document.GetErrorOffset()));
     return DDS::RETCODE_BAD_PARAMETER;
@@ -1424,7 +1435,8 @@ DDS::ReturnCode_t dynamic_data_from_json(
 
   DDS::DynamicType_var type = data->type();
   DDS::DynamicType_var base = get_base_type(type);
-  DDS::ReturnCode_t rc = populate_value(data, base, document, options, "$");
+  const PopulateContext context(options);
+  DDS::ReturnCode_t rc = populate_value(data, base, document, context, "$");
   if (rc != DDS::RETCODE_OK) {
     report_error("failed to populate DynamicData for " + type_name(base));
   }

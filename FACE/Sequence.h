@@ -197,52 +197,36 @@ namespace FaceTypes {
 
     static bool equal(ConstElement lhs, ConstElement rhs)
     {
+      if (!lhs || !rhs) {
+        return lhs == rhs;
+      }
       return 0 == StringTraits<CharT>::cmp(lhs, rhs);
     }
   };
 
-  /// Helpers for arrays: extent<> is based on C++11 <type_traits>
-  // Doesn't support arrays of unknown bound -- all bounds are known for IDL arrays
-  // The value of extent<T, N> for array type T and constant N is the number of elements
-  // in dimension N (N defaults to 0 and goes from 0 to the array's rank - 1)
+  /// Helpers for arrays
   namespace ArrayTraits {
 
-    template <typename T, unsigned N = 0>
-    struct extent {
-      static const std::size_t value = 0;
-    };
-
-    template <typename E, std::size_t I>
-    struct extent<E[I], 0> {
-      static const std::size_t value = I;
-    };
-
-    template <typename E, std::size_t I, unsigned N>
-    struct extent<E[I], N> : extent<E, N - 1> {};
-
-
-    // For arbitrary type T, generate a static member function callabale as
+    // For arbitrary type T, generate a static member function callable as
     // "bool value(T, T)" that compares two objects which may be arrays.
-    template <typename T, std::size_t = extent<T>::value>
+    template <typename T>
     struct equal {
-      // The primary template is used when T is not an array.
-      // Partial specializations (below) take precendence when T is an array.
       static bool value(const T& lhs, const T& rhs) { return lhs == rhs; }
     };
 
-    template <typename E, std::size_t I, std::size_t N>
-    struct equal<E[N], I> {
+    // Loop at runtime so instantiation depth is the array's rank, not its size.
+    template <typename E, std::size_t N>
+    struct equal<E[N]> {
       typedef E T[N];
       static bool value(const T& lhs, const T& rhs)
       {
-        return equal<T, I - 1>::value(lhs, rhs) && equal<E>::value(lhs[I - 1], rhs[I - 1]);
+        for (std::size_t i = 0; i < N; ++i) {
+          if (!equal<E>::value(lhs[i], rhs[i])) {
+            return false;
+          }
+        }
+        return true;
       }
-    };
-
-    template <typename E, std::size_t N>
-    struct equal<E[N], 0> {
-      typedef E T[N];
-      static bool value(const T&, const T&) { return true; }
     };
 
   }

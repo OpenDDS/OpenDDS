@@ -1,11 +1,7 @@
 .. news-prs: 5293
 
 .. news-start-section: Fixes
-- Fixed parsing of comma-separated ``StringList`` config values (e.g.
-  ``transports`` in a ``[config/…]`` section) so that whitespace around each
-  element is trimmed.
-  ``transports=net1, net2`` now resolves ``net2`` instead of failing with
-  "The inst ( net2) in [config/…] section is undefined."
-  See `GitHub issue #1470 <https://github.com/OpenDDS/OpenDDS/issues/1470>`__.
+- Fixed :ghissue:`whitespace around the elements of comma-separated config values <1470>` being treated as part of each element.
+  For example, ``transports=net1, net2`` in a ``[config/…]`` section now finds ``net2`` instead of failing with "The inst ( net2) in [config/…] section is undefined."
 
 .. news-end-section

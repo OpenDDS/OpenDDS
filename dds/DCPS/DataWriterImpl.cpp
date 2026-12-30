@@ -46,6 +46,7 @@
 
 #include <ace/Reactor.h>
 
+#include <cstring>
 #include <stdexcept>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
@@ -243,13 +244,22 @@ DataWriterImpl::add_association(const ReaderAssociation& reader,
     return;
   }
 
+  bool opendds_reader = true;
+#ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
+  if (publisher_content_filter_ && *reader.filterExpression.in()) {
+    Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
+    opendds_reader = !disco || disco->is_opendds(domain_id_, dp_id_, reader.readerId);
+  }
+#endif
+
   {
     ACE_GUARD(ACE_Thread_Mutex, reader_info_guard, this->reader_info_lock_);
     reader_info_.insert(std::make_pair(reader.readerId,
                                        ReaderInfo(reader.filterClassName,
                                                   publisher_content_filter_ ? reader.filterExpression.in() : "",
                                                   reader.exprParams, participant_servant_,
-                                                  reader.readerQos.durability.kind > DDS::VOLATILE_DURABILITY_QOS)));
+                                                  reader.readerQos.durability.kind > DDS::VOLATILE_DURABILITY_QOS,
+                                                  opendds_reader)));
   }
 
   if (DCPS_debug_level > 4) {
@@ -340,10 +350,12 @@ DataWriterImpl::ReaderInfo::ReaderInfo(const char* filterClassName,
                                        const char* filter,
                                        const DDS::StringSeq& params,
                                        WeakRcHandle<DomainParticipantImpl> participant,
-                                       bool durable)
+                                       bool durable,
+                                       bool opendds_reader)
 #ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
   : participant_(participant)
-  , filter_class_name_(filterClassName)
+  // DDSSQL from an OpenDDS reader can use the OPENDDSSQL extension of LIKE character classes
+  , filter_class_name_(opendds_reader && std::strcmp(filterClassName, "DDSSQL") == 0 ? "OPENDDSSQL" : filterClassName)
   , filter_(filter)
   , expression_params_(params)
   , expected_sequence_(SequenceNumber::SEQUENCENUMBER_UNKNOWN())
@@ -362,6 +374,7 @@ DataWriterImpl::ReaderInfo::ReaderInfo(const char* filterClassName,
   ACE_UNUSED_ARG(filter);
   ACE_UNUSED_ARG(params);
   ACE_UNUSED_ARG(participant);
+  ACE_UNUSED_ARG(opendds_reader);
 }
 #endif // OPENDDS_NO_CONTENT_FILTERED_TOPIC
 
@@ -1097,6 +1110,10 @@ DataWriterImpl::send_request_ack()
 DDS::ReturnCode_t
 DataWriterImpl::wait_for_acknowledgments(const DDS::Duration_t& max_wait)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   if (this->qos_.reliability.kind != DDS::RELIABLE_RELIABILITY_QOS)
     return DDS::RETCODE_OK;
 
@@ -1198,13 +1215,18 @@ DataWriterImpl::get_publication_matched_status(
 DDS::ReturnCode_t
 DataWriterImpl::assert_liveliness()
 {
-  ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
+  // Liveliness QoS can't change once enabled
   switch (this->qos_.liveliness.kind) {
   case DDS::AUTOMATIC_LIVELINESS_QOS:
     // Do nothing.
     break;
   case DDS::MANUAL_BY_PARTICIPANT_LIVELINESS_QOS:
     {
+      // Not under lock_, since the participant takes every writer's lock_
       RcHandle<DomainParticipantImpl> participant = this->participant_servant_.lock();
       if (participant) {
         return participant->assert_liveliness();
@@ -1212,8 +1234,11 @@ DataWriterImpl::assert_liveliness()
     }
     break;
   case DDS::MANUAL_BY_TOPIC_LIVELINESS_QOS:
-    if (!send_liveliness(MonotonicTimePoint::now())) {
-      return DDS::RETCODE_ERROR;
+    {
+      ACE_Guard<ACE_Recursive_Thread_Mutex> guard(lock_);
+      if (!send_liveliness(MonotonicTimePoint::now())) {
+        return DDS::RETCODE_ERROR;
+      }
     }
     break;
   }
@@ -1328,6 +1353,11 @@ DataWriterImpl::enable()
   // effect.
   // - Calling enable on an Entity whose factory is not enabled will fail
   // and return PRECONDITION_NOT_MET.
+
+  const EnableScope enable_scope(*this);
+  if (!enable_scope.ok()) {
+    return DDS::RETCODE_ALREADY_DELETED;
+  }
 
   if (this->is_enabled()) {
     return DDS::RETCODE_OK;
@@ -2343,10 +2373,10 @@ DataWriterImpl::filter_out(const DataSampleElement& elt,
     }
     try {
       return !evaluator.eval(elt.get_sample()->cont(), encoding_mode_.encoding(),
-                             *type_support_, expression_params);
+                             *type_support_, expression_params, filterClassName != "DDSSQL");
     } catch (const std::runtime_error&) {
-      // if the eval fails, the throws will do the logging
-      // return false here so that the sample is not filtered
+      // A filter that can't be evaluated (such as one with an out-of-range
+      // parameter) doesn't filter out the sample.
       return false;
     }
   } else {
@@ -2900,14 +2930,18 @@ DDS::ReturnCode_t DataWriterImpl::setup_serialization()
     }
   } else if (DCPS_debug_level >= 2) {
     ACE_DEBUG((LM_DEBUG, "(%P|%t) DataWriterImpl::setup_serialization: "
-      "sample size is unbounded, not using data allocator, "
-      "always allocating from heap\n"));
+      "sample size is unbounded or its bound is over %B bytes, not using data allocator, "
+      "always allocating from heap\n", max_preallocated_sample_bound));
   }
   return DDS::RETCODE_OK;
 }
 
 DDS::ReturnCode_t DataWriterImpl::get_key_value(Sample_rch& sample, DDS::InstanceHandle_t handle)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
   const InstanceHandlesToValues::iterator it = instance_handles_to_values_.find(handle);
   if (it == instance_handles_to_values_.end()) {
@@ -2919,6 +2953,10 @@ DDS::ReturnCode_t DataWriterImpl::get_key_value(Sample_rch& sample, DDS::Instanc
 
 DDS::InstanceHandle_t DataWriterImpl::lookup_instance(const Sample& sample)
 {
+  if (!enabled_) {
+    return DDS::HANDLE_NIL;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
   const InstanceValuesToHandles::iterator it = find_instance(sample);
   return it == instance_values_to_handles_.end() ? DDS::HANDLE_NIL : it->second;
@@ -2942,6 +2980,10 @@ DDS::ReturnCode_t DataWriterImpl::unregister_instance_w_timestamp(
   DDS::InstanceHandle_t instance_handle,
   const DDS::Time_t& timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   const DDS::ReturnCode_t rc = instance_must_exist(
     "unregister_instance_w_timestamp", sample, instance_handle, /* remove = */ true);
   if (rc != DDS::RETCODE_OK) {
@@ -2955,6 +2997,10 @@ DDS::ReturnCode_t DataWriterImpl::dispose_w_timestamp(
   DDS::InstanceHandle_t instance_handle,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
 #if OPENDDS_CONFIG_SECURITY && OPENDDS_HAS_DYNAMIC_DATA_ADAPTER
   DDS::DynamicData_var dynamic_data = sample.get_dynamic_data(dynamic_type_);
   DDS::Security::SecurityException ex;
@@ -3089,6 +3135,10 @@ DDS::ReturnCode_t DataWriterImpl::get_or_create_instance_handle(
   const Sample& sample,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, get_lock(), DDS::RETCODE_ERROR);
 
   handle = lookup_instance(sample);
@@ -3183,6 +3233,10 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
   DDS::InstanceHandle_t handle,
   const DDS::Time_t& source_timestamp)
 {
+  if (!enabled_) {
+    return DDS::RETCODE_NOT_ENABLED;
+  }
+
   // This operation assumes the provided handle is valid. The handle provided
   // will not be verified.
 
@@ -3215,8 +3269,13 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
         if (!filter_out.ptr()) {
           filter_out = new OpenDDS::DCPS::GUIDSeq;
         }
-        if (!sample.eval(*ri.eval_, ri.expression_params_)) {
-          push_back(filter_out.inout(), iter->first);
+        try {
+          if (!sample.eval(*ri.eval_, ri.expression_params_, ri.filter_class_name_ != "DDSSQL")) {
+            push_back(filter_out.inout(), iter->first);
+          }
+        } catch (const std::runtime_error&) {
+          // A filter that can't be evaluated (such as one with an out-of-range
+          // parameter) doesn't filter out the sample.
         }
       }
     }

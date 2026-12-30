@@ -64,7 +64,11 @@ DDS::ReturnCode_t DynamicTypeImpl::get_member_by_name(DDS::DynamicTypeMember_ptr
 #if OPENDDS_CONFIG_IDL_MAP
 DDS::ReturnCode_t DynamicTypeImpl::get_all_members_by_name(DDS::DynamicTypeMembersByName& members)
 {
-  members = members_by_name_;
+  members.clear();
+  for (DynamicTypeMembersByName::const_iterator it = members_by_name_.begin();
+       it != members_by_name_.end(); ++it) {
+    members.insert(std::make_pair(it->first.c_str(), it->second));
+  }
   return DDS::RETCODE_OK;
 }
 #else
@@ -188,21 +192,19 @@ void DynamicTypeImpl::clear()
 
 DDS::DynamicType_var get_base_type(DDS::DynamicType_ptr type)
 {
-  if (!type) {
-    return 0;
-  }
-
+  // Bound the walk, since a remote alias cycle yields a cyclic DynamicType
   DDS::DynamicType_var t = DDS::DynamicType::_duplicate(type);
-  if (t->get_kind() != TK_ALIAS) {
-    return t;
+  for (size_t i = 0; t && i <= MAX_ALIAS_CHAIN_LENGTH; ++i) {
+    if (t->get_kind() != TK_ALIAS) {
+      return t;
+    }
+    DDS::TypeDescriptor_var descriptor;
+    if (t->get_descriptor(descriptor) != DDS::RETCODE_OK) {
+      return 0;
+    }
+    t = DDS::DynamicType::_duplicate(descriptor->base_type());
   }
-
-  DDS::TypeDescriptor_var descriptor;
-  if (t->get_descriptor(descriptor) != DDS::RETCODE_OK) {
-    return 0;
-  }
-
-  return get_base_type(descriptor->base_type());
+  return 0;
 }
 
 bool test_equality(DDS::DynamicType_ptr lhs, DDS::DynamicType_ptr rhs, DynamicTypePtrPairSeen& dt_ptr_pair)

@@ -720,6 +720,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
     const EndpointSecurityAttributes default_sec_attr = get_handle_registry()->default_endpoint_security_attributes();
 
     NativeCryptoHandle h = DDS::HANDLE_NIL;
+    bool registered = true;
 
     const DDS::PartitionQosPolicy& default_part_qos = TheServiceParticipant->initial_PartitionQosPolicy();
     const DDS::Security::DataTagQosPolicy default_data_tag_qos; // default is empty sequence
@@ -747,6 +748,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_volatile_message_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t pvms_writer = participant_volatile_message_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(pvms_writer, h, dw_sec_attr);
@@ -762,6 +764,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_volatile_message_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t pvms_reader = participant_volatile_message_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(pvms_reader, h, dr_sec_attr);
@@ -782,6 +785,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_message_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t pms_writer = participant_message_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(pms_writer, h, dw_sec_attr);
@@ -797,6 +801,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_message_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t pms_reader = participant_message_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(pms_reader, h, dr_sec_attr);
@@ -817,6 +822,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       publications_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = publications_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -832,6 +838,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       publications_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = publications_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
@@ -852,6 +859,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       subscriptions_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ss_writer = subscriptions_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ss_writer, h, dw_sec_attr);
@@ -867,6 +875,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       subscriptions_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ss_reader = subscriptions_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ss_reader, h, dr_sec_attr);
@@ -887,6 +896,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       dcps_participant_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t dps_writer = dcps_participant_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(dps_writer, h, dw_sec_attr);
@@ -902,6 +912,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       dcps_participant_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t dps_reader = dcps_participant_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(dps_reader, h, dr_sec_attr);
@@ -922,6 +933,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_request_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = type_lookup_request_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -937,6 +949,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_request_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = type_lookup_request_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
@@ -957,6 +970,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_reply_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = type_lookup_reply_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -972,9 +986,16 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_reply_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = type_lookup_reply_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
+    }
+    if (!registered) {
+      ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::init_security: ")
+        ACE_TEXT("Unable to get crypto handles for the built-in secure endpoints. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"), ex.code, ex.minor_code, ex.message.in()));
+      return DDS::Security::RETCODE_NOT_ALLOWED_BY_SECURITY;
     }
 
   } else {
@@ -1645,6 +1666,18 @@ Sedp::disassociate(DiscoveredParticipant& participant)
 
   remove_entities_belonging_to(discovered_publications_, part, false, pubs_to_remove_from_bit);
   remove_entities_belonging_to(discovered_subscriptions_, part, true, subs_to_remove_from_bit);
+  if (type_lookup_service_) {
+    type_lookup_service_->remove_participant(part);
+  }
+  // Drop requests to this participant so a late reply can't cache types for it again
+  for (OrigSeqNumberMap::iterator it = orig_seq_numbers_.begin(); it != orig_seq_numbers_.end();) {
+    if (it->second.participant == part) {
+      cleanup_type_lookup_data(it->second.participant, it->second.type_id, it->second.secure);
+      orig_seq_numbers_.erase(it++);
+    } else {
+      ++it;
+    }
+  }
 
   for (OPENDDS_VECTOR(DiscoveredPublication)::iterator it = pubs_to_remove_from_bit.begin(); it != pubs_to_remove_from_bit.end(); ++it) {
     remove_from_bit_i(*it);
@@ -3901,7 +3934,8 @@ bool Sedp::TypeLookupReplyWriter::send_type_lookup_reply(
   return success;
 }
 
-bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
+Sedp::TypeLookupRequestReader::RequestResult
+Sedp::TypeLookupRequestReader::process_type_lookup_request(
   Serializer& ser, XTypes::TypeLookup_Reply& type_lookup_reply)
 {
   XTypes::TypeLookup_Request type_lookup_request;
@@ -3910,7 +3944,7 @@ bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::TypeLookupRequestReader::process_type_lookup_request: ")
                  ACE_TEXT("failed to deserialize type lookup request\n")));
     }
-    return false;
+    return REQUEST_FAILED;
   }
 
   if (DCPS::DCPS_debug_level >= 8) {
@@ -3925,18 +3959,42 @@ bool Sedp::TypeLookupRequestReader::process_type_lookup_request(
     log_progress("receive type lookup request", get_guid(), remote, sedp_.spdp_.get_participant_discovered_at(remote));
   }
 
-  if (OPENDDS_STRING(type_lookup_request.header.instanceName) != instance_name_) {
-    return true;
+  const TypeLookupInstanceMatch match =
+    match_type_lookup_instance_name(type_lookup_request.header.instanceName, get_guid().guidPrefix);
+  if (match == TYPE_LOOKUP_INSTANCE_OTHER) {
+    if (DCPS::DCPS_debug_level >= 8) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) Sedp::TypeLookupRequestReader::process_type_lookup_request: "
+        "ignoring request for instance %C\n", type_lookup_request.header.instanceName.in()));
+    }
+    return REQUEST_IGNORED;
   }
 
+  // A request for the unknown GUID goes to every participant, so only those with the types answer
+  const bool any = match == TYPE_LOOKUP_INSTANCE_ANY;
   switch (type_lookup_request.data._d()) {
   case XTypes::TypeLookup_getTypes_HashId:
-    return process_get_types_request(type_lookup_request, type_lookup_reply);
+    if (process_get_types_request(type_lookup_request, type_lookup_reply)) {
+      return REQUEST_REPLY;
+    }
+    return any ? REQUEST_IGNORED : REQUEST_FAILED;
   case XTypes::TypeLookup_getDependencies_HashId:
-    return process_get_dependencies_request(type_lookup_request, type_lookup_reply);
-  default:
-    return false;
+    if (any && !has_any_type(type_lookup_request.data.getTypeDependencies().type_ids)) {
+      return REQUEST_IGNORED;
+    }
+    return process_get_dependencies_request(type_lookup_request, type_lookup_reply) ?
+      REQUEST_REPLY : REQUEST_FAILED;
   }
+  return REQUEST_FAILED;
+}
+
+bool Sedp::TypeLookupRequestReader::has_any_type(const XTypes::TypeIdentifierSeq& type_ids) const
+{
+  for (CORBA::ULong i = 0; i < type_ids.length(); ++i) {
+    if (sedp_.type_lookup_service_->type_object_in_cache(type_ids[i])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool Sedp::TypeLookupRequestReader::process_get_types_request(
@@ -4049,6 +4107,17 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
       seq_num.getValue()));
   }
 
+  if (DCPS::make_part_guid(request_id.writer_guid) != sedp_.participant_id_) {
+    // Replies can reach us when a peer sends them to every participant
+    if (DCPS::log_level >= DCPS::LogLevel::Debug) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Sedp::TypeLookupReplyReader::process_type_lookup_reply: "
+        "ignoring reply from %C to a request from %C\n",
+        DCPS::LogGuid(sample.header_.publication_id_).c_str(),
+        DCPS::LogGuid(request_id.writer_guid).c_str()));
+    }
+    return true;
+  }
+
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, sedp_.lock_, false);
   if (DCPS::transport_debug.log_progress) {
     log_progress("receive type lookup reply", get_guid(), sample.header_.publication_id_, sedp_.spdp_.get_participant_discovered_at(sample.header_.publication_id_));
@@ -4062,11 +4131,22 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
     return false;
   }
 
-  bool success;
   const ACE_CDR::Long kind = type_lookup_reply._cxx_return._d();
+  const TypeIdOrigSeqNumber& orig = seq_num_it->second;
+  if (DCPS::make_part_guid(sample.header_.publication_id_) != orig.participant ||
+      is_discovery_protected != orig.secure || kind != orig.kind) {
+    if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp::TypeLookupReplyReader::process_type_lookup_reply: "
+                 "reply from %C doesn't match request seq %q\n",
+                 DCPS::LogGuid(sample.header_.publication_id_).c_str(), seq_num.getValue()));
+    }
+    return false;
+  }
+
+  bool success;
   switch (kind) {
   case XTypes::TypeLookup_getTypes_HashId:
-    success = process_get_types_reply(type_lookup_reply);
+    success = process_get_types_reply(type_lookup_reply, orig.type_id, orig.participant);
     break;
   case XTypes::TypeLookup_getDependencies_HashId:
     success = process_get_dependencies_reply(sample, type_lookup_reply, seq_num, is_discovery_protected);
@@ -4092,7 +4172,8 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
     cleanup(sample.header_.publication_id_, seq_num_it->second.type_id);
     sedp_.orig_seq_numbers_.erase(seq_num);
 
-    if (success) {
+    // A rejected reply still ends the wait, so the type check or get_dynamic_type fails now
+    {
       MatchingDataIter it;
       for (it = sedp_.matching_data_buffer_.begin(); it != sedp_.matching_data_buffer_.end(); ++it) {
         const DCPS::SequenceNumber& seqnum_minimal = it->second.rpc_seqnum_minimal;
@@ -4105,9 +4186,9 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
           }
 
           if (it->first.type_obj_req_cond) {
-            it->first.type_obj_req_cond->done(DDS::RETCODE_OK);
+            it->first.type_obj_req_cond->done(success ? DDS::RETCODE_OK : DDS::RETCODE_ERROR);
             sedp_.matching_data_buffer_.erase(it);
-            return true;
+            return success;
           } else if (it->second.got_minimal && it->second.got_complete) {
             // All remote type objects are obtained, continue the matching process
             const GUID_t writer = it->first.writer();
@@ -4115,7 +4196,7 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
             sedp_.matching_data_buffer_.erase(it);
             UsedEndpoints ue;
             sedp_.match_continue(ue, writer, reader);
-            return true;
+            return success;
           }
           break;
         }
@@ -4134,7 +4215,9 @@ bool Sedp::TypeLookupReplyReader::process_type_lookup_reply(
   return success;
 }
 
-bool Sedp::TypeLookupReplyReader::process_get_types_reply(const XTypes::TypeLookup_Reply& reply)
+bool Sedp::TypeLookupReplyReader::process_get_types_reply(const XTypes::TypeLookup_Reply& reply,
+                                                         const XTypes::TypeIdentifier& type_id,
+                                                         const GUID_t& participant)
 {
   if (DCPS::DCPS_debug_level > 8) {
     ACE_DEBUG((LM_DEBUG, "(%P|%t) Sedp::TypeLookupReplyReader::process_get_types_reply\n"));
@@ -4157,17 +4240,17 @@ bool Sedp::TypeLookupReplyReader::process_get_types_reply(const XTypes::TypeLook
     return false;
   }
 
-  sedp_.type_lookup_service_->add_type_objects_to_cache(reply._cxx_return.getType().result().types);
+  sedp_.type_lookup_service_->add_type_objects_to_cache(reply._cxx_return.getType().result().types, participant);
 
   if (reply._cxx_return.getType().result().complete_to_minimal.length() != 0) {
     if (DCPS::DCPS_debug_level >= 4) {
       ACE_DEBUG((LM_DEBUG, "(%P|%t) Sedp::TypeLookupReplyReader::process_get_types_reply: "
                  "received reply with non-empty complete to minimal map\n"));
     }
-    sedp_.type_lookup_service_->update_type_identifier_map(reply._cxx_return.getType().result().complete_to_minimal);
+    sedp_.type_lookup_service_->add_remote_type_identifier_map(reply._cxx_return.getType().result().complete_to_minimal);
   }
 
-  return true;
+  return sedp_.type_lookup_service_->type_object_in_cache(type_id);
 }
 
 bool Sedp::TypeLookupReplyReader::process_get_dependencies_reply(
@@ -4206,8 +4289,10 @@ bool Sedp::TypeLookupReplyReader::process_get_dependencies_reply(
   dependencies_[part_guid][remote_ti].first = data.continuation_point;
 
   // Update internal data
-  sedp_.orig_seq_numbers_.insert(std::make_pair(++sedp_.type_lookup_service_sequence_number_,
-                                                sedp_.orig_seq_numbers_[seq_num]));
+  TypeIdOrigSeqNumber& next = sedp_.orig_seq_numbers_[++sedp_.type_lookup_service_sequence_number_];
+  next = sedp_.orig_seq_numbers_[seq_num];
+  next.kind = data.continuation_point.length() == 0 ?
+    XTypes::TypeLookup_getTypes_HashId : XTypes::TypeLookup_getDependencies_HashId;
   sedp_.orig_seq_numbers_.erase(seq_num);
 
   if (data.continuation_point.length() == 0) { // Get all type objects
@@ -4706,10 +4791,18 @@ Sedp::TypeLookupRequestReader::data_received_i(const DCPS::ReceivedDataSample& s
   }
 
   XTypes::TypeLookup_Reply type_lookup_reply;
-  if (!process_type_lookup_request(ser, type_lookup_reply)) {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::TypeLookupRequestReader::data_received_i: ")
-      ACE_TEXT("failed to take type lookup request\n")));
+  switch (process_type_lookup_request(ser, type_lookup_reply)) {
+  case REQUEST_FAILED:
+    // A peer can cause this at will, so it's only a warning
+    if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: Sedp::TypeLookupRequestReader::data_received_i: ")
+        ACE_TEXT("failed to take type lookup request\n")));
+    }
     return;
+  case REQUEST_IGNORED:
+    return;
+  case REQUEST_REPLY:
+    break;
   }
 
 #if OPENDDS_CONFIG_SECURITY
@@ -6537,6 +6630,7 @@ bool Sedp::add_publication(
                    ACE_TEXT("Unable to get local datawriter crypto handle. ")
                    ACE_TEXT("Security Exception[%d.%d]: %C\n"),
                    ex.code, ex.minor_code, ex.message.in()));
+        return false;
       }
 
       get_handle_registry()->insert_local_datawriter_crypto_handle(rid, handle, pb.security_attribs_);
@@ -6693,6 +6787,7 @@ bool Sedp::add_subscription(
                    ACE_TEXT("Unable to get local datareader crypto handle. ")
                    ACE_TEXT("Security Exception[%d.%d]: %C\n"),
                    ex.code, ex.minor_code, ex.message.in()));
+        return false;
       }
 
       get_handle_registry()->insert_local_datareader_crypto_handle(rid, handle, sb.security_attribs_);
@@ -7709,23 +7804,6 @@ void Sedp::match_continue(UsedEndpoints& ue,
     const XTypes::TypeIdentifier& reader_type_id =
       reader_type_info->minimal.typeid_with_size.type_id;
     if (writer_type_id.kind() != XTypes::TK_NONE && reader_type_id.kind() != XTypes::TK_NONE) {
-      if (!writer_local || !reader_local) {
-        DCPS::Encoding::Kind encoding_kind;
-        if (tempDwQos.representation.value.length() > 0 &&
-            DCPS::repr_to_encoding_kind(tempDwQos.representation.value[0], encoding_kind) &&
-            encoding_kind == DCPS::Encoding::KIND_XCDR1) {
-          const XTypes::TypeFlag extensibility_mask = XTypes::IS_APPENDABLE;
-          if (type_lookup_service_->extensibility(extensibility_mask, writer_type_id)) {
-            if (OpenDDS::DCPS::DCPS_debug_level) {
-              ACE_DEBUG((LM_WARNING, "(%P|%t) WARNING: "
-                "Sedp::match_continue: "
-                "Encountered unsupported combination of XCDR1 encoding and appendable "
-                "extensibility\n"));
-            }
-          }
-        }
-      }
-
       XTypes::TypeConsistencyAttributes type_consistency;
       type_consistency.ignore_sequence_bounds = drQos->type_consistency.ignore_sequence_bounds;
       type_consistency.ignore_string_bounds = drQos->type_consistency.ignore_string_bounds;
@@ -8037,11 +8115,15 @@ void Sedp::get_remote_type_objects(const XTypes::TypeIdentifierWithDependencies&
   }
 #endif
   orig_req_data.time_started = md.time_added_to_map;
-  orig_seq_numbers_.insert(std::make_pair(orig_seqnum, orig_req_data));
 
   XTypes::TypeIdentifierSeq type_ids;
-  if (tid_with_deps.dependent_typeid_count == -1 ||
-      tid_with_deps.dependent_typeids.length() < (CORBA::ULong)tid_with_deps.dependent_typeid_count) {
+  const bool get_dependencies = tid_with_deps.dependent_typeid_count == -1 ||
+    tid_with_deps.dependent_typeids.length() < (CORBA::ULong)tid_with_deps.dependent_typeid_count;
+  orig_req_data.kind = get_dependencies ?
+    XTypes::TypeLookup_getDependencies_HashId : XTypes::TypeLookup_getTypes_HashId;
+  orig_seq_numbers_.insert(std::make_pair(orig_seqnum, orig_req_data));
+
+  if (get_dependencies) {
     type_ids.append(make_scc_id_or_default(tid_with_deps.typeid_with_size.type_id));
 
     // Get dependencies of the topic type. TypeObjects of both topic type and

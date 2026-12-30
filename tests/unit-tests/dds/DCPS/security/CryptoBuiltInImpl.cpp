@@ -11,9 +11,12 @@
 #include "dds/DCPS/Serializer.h"
 #include "dds/DCPS/RTPS/MessageTypes.h"
 
+#include <ace/Log_Msg.h>
 #include <ace/Message_Block.h>
 
 #include "gtest/gtest.h"
+
+#include <openssl/rand.h>
 
 #include <cstring>
 #include <string>
@@ -1196,4 +1199,563 @@ TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
   EXPECT_STREQ("CryptoContent length out of bounds", ex.message.in());
 }
 
+namespace {
+
+// SEC_PREFIX header (4) + CryptoHeader (20) + submessageId and flags (2).
+const unsigned int BodyOctetsToNextOffset = 26;
+const unsigned int BodyContentOffset = 28;
+
+void regr_tamper_u16(DDS::OctetSeq& buf, unsigned int offset, unsigned short value)
+{
+  buf[offset] = static_cast<CORBA::Octet>(value >> 8);
+  buf[offset + 1] = static_cast<CORBA::Octet>(value);
+}
+
+// Decodes a copy of encoded with the given body octetsToNext and logical length.
+// The copy is backed by zeroed storage large enough that reads past the logical
+// end (up to 64 KiB) stay in bounds and are deterministic.
+bool regr_decode_padded(DDS::Security::CryptoTransform& crypto, DDS::Security::DatawriterCryptoHandle dwch,
+                        const DDS::OctetSeq& encoded, unsigned short octetsToNext,
+                        unsigned int length, DDS::OctetSeq& plain, DDS::Security::SecurityException& ex)
+{
+  std::vector<CORBA::Octet> storage(encoded.length() + 0x10000 + 64);
+  std::memcpy(&storage[0], encoded.get_buffer(), encoded.length());
+  storage[BodyOctetsToNextOffset] = static_cast<CORBA::Octet>(octetsToNext >> 8);
+  storage[BodyOctetsToNextOffset + 1] = static_cast<CORBA::Octet>(octetsToNext);
+  const DDS::OctetSeq view(static_cast<CORBA::ULong>(storage.size()), length, &storage[0], false);
+  return crypto.decode_datawriter_submessage(plain, view, DDS::HANDLE_NIL, dwch, ex);
+}
+
+}
+
+TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
+       decode_datawriter_submessage_SubmessageLength)
+{
+  using namespace DDS::Security;
+  CryptoKeyFactory& kef = dynamic_cast<CryptoKeyFactory&>(get_inst());
+  DDS::PropertySeq no_properties;
+
+  // A submessage with a big-endian octetsToNextHeader of 28.
+  init_buffer(32, 5);
+  get_buffer()[0] = 0x80;
+  get_buffer()[1] = 0;
+  get_buffer()[2] = 0;
+  get_buffer()[3] = 28;
+
+  const PluginEndpointSecurityAttributesMask masks[] = {
+    PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED, // AES-GCM
+    0 // GMAC only
+  };
+  for (size_t i = 0; i < sizeof masks / sizeof masks[0]; ++i) {
+    SCOPED_TRACE(i ? "GMAC" : "AES-GCM");
+    EndpointSecurityAttributes esa = {{false, false, false, false}, true, false, false, masks[i], no_properties};
+    SecurityException ex;
+    const DatawriterCryptoHandle dwch = kef.register_local_datawriter(0, no_properties, esa, ex);
+
+    DatareaderCryptoHandleSeq no_readers;
+    CORBA::Long idx = 0;
+    DDS::OctetSeq encoded;
+    ASSERT_TRUE(get_inst().encode_datawriter_submessage(encoded, get_buffer(), dwch, no_readers, idx, ex));
+    const unsigned short octetsToNext =
+      static_cast<unsigned short>(encoded[BodyOctetsToNextOffset] << 8 | encoded[BodyOctetsToNextOffset + 1]);
+    const unsigned int postfixOffset = BodyContentOffset + octetsToNext;
+    const unsigned int remaining = encoded.length() - BodyContentOffset;
+    ASSERT_LT(postfixOffset, encoded.length());
+
+    // octetsToNext lands exactly on SEC_POSTFIX.
+    {
+      DDS::OctetSeq plain;
+      SecurityException ex2;
+      EXPECT_TRUE(get_inst().decode_datawriter_submessage(plain, encoded, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_EQ(get_buffer(), plain);
+    }
+
+    // 0 would mean the submessage extends to the end, leaving no SEC_POSTFIX.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u16(tampered, BodyOctetsToNextOffset, 0);
+      SecurityException ex2;
+      EXPECT_FALSE(get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_STREQ("Submessage length out of bounds", ex2.message.in());
+    }
+
+    // Exactly the remaining bytes is within bounds, but leaves no SEC_POSTFIX.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u16(tampered, BodyOctetsToNextOffset, static_cast<unsigned short>(remaining));
+      SecurityException ex2;
+      // The expected SEC_POSTFIX failure logs an error, which test runs treat as a failure.
+      const u_long mask = ACE_LOG_MSG->priority_mask(ACE_Log_Msg::PROCESS);
+      ACE_LOG_MSG->priority_mask(mask & ~LM_ERROR, ACE_Log_Msg::PROCESS);
+      const bool decoded = get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2);
+      ACE_LOG_MSG->priority_mask(mask, ACE_Log_Msg::PROCESS);
+      EXPECT_FALSE(decoded);
+      EXPECT_STRNE("Submessage length out of bounds", ex2.message.in());
+    }
+
+    const unsigned short over[] = {static_cast<unsigned short>(remaining + 1), 0xFFFF};
+    for (size_t j = 0; j < sizeof over / sizeof over[0]; ++j) {
+      DDS::OctetSeq plain;
+      SecurityException ex2;
+      EXPECT_FALSE(regr_decode_padded(get_inst(), dwch, encoded, over[j], encoded.length(), plain, ex2))
+        << "octetsToNext " << over[j];
+      EXPECT_STREQ("Submessage length out of bounds", ex2.message.in()) << "octetsToNext " << over[j];
+    }
+
+    // Original octetsToNext, but the input ends 4 bytes before SEC_POSTFIX.
+    {
+      DDS::OctetSeq plain;
+      SecurityException ex2;
+      EXPECT_FALSE(regr_decode_padded(get_inst(), dwch, encoded, octetsToNext, postfixOffset - 4, plain, ex2));
+      EXPECT_STREQ("Submessage length out of bounds", ex2.message.in());
+    }
+
+    if (masks[i] != PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED) {
+      continue;
+    }
+
+    // A CryptoContent length that fits in the input but not in the SEC_BODY.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u32(tampered, BodyContentOffset, octetsToNext - 3u);
+      SecurityException ex2;
+      EXPECT_FALSE(get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_STREQ("CryptoContent length out of bounds", ex2.message.in());
+    }
+
+    // A 2-byte SEC_BODY followed by a SEC_POSTFIX that parses; bytes 30-31 are both
+    // the low half of the CryptoContent length (4) and the SEC_POSTFIX id and flags.
+    {
+      DDS::OctetSeq tampered(encoded), plain;
+      regr_tamper_u16(tampered, BodyOctetsToNextOffset, 2);
+      regr_tamper_u32(tampered, BodyContentOffset, 4);
+      std::memset(tampered.get_buffer() + BodyContentOffset + 4, 0, 22); // length, MAC, no receiver MACs
+      SecurityException ex2;
+      EXPECT_FALSE(get_inst().decode_datawriter_submessage(plain, tampered, DDS::HANDLE_NIL, dwch, ex2));
+      EXPECT_STREQ("CryptoContent length out of bounds", ex2.message.in());
+    }
+  }
+}
+
+namespace {
+
+// RTPS Header (20) + SRTPS_PREFIX header (4) + CryptoHeader (20) + SEC_BODY header (4).
+const unsigned int RtpsCryptoContentLengthOffset = 48;
+
+}
+
+TEST_F(dds_DCPS_security_CryptoBuiltInImpl_CryptoTransformTest,
+       decode_rtps_message_CryptoContentLength)
+{
+  using namespace DDS::Security;
+  CryptoKeyFactory& kef = dynamic_cast<CryptoKeyFactory&>(get_inst());
+
+  DDS::PropertySeq no_properties;
+  ParticipantSecurityAttributes psa = {false, false, true, false, false,
+                                       PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_RTPS_ENCRYPTED, no_properties};
+  SecurityException ex;
+  // Decode only needs the sender's own key, so reuse this handle on both sides.
+  const ParticipantCryptoHandle pch = kef.register_local_participant(1, 1, no_properties, psa, ex);
+  ASSERT_NE(DDS::HANDLE_NIL, pch);
+
+  // RTPS Header followed by one 13-byte submessage, so the SEC_BODY needs padding.
+  init_buffer(33, 3);
+  const CORBA::Octet header[] = {'R', 'T', 'P', 'S', 2, 5, 1, 15};
+  std::memcpy(get_buffer().get_buffer(), header, sizeof header);
+  const CORBA::Octet submessage[] = {0x80, 0, 0, 9};
+  std::memcpy(get_buffer().get_buffer() + 20, submessage, sizeof submessage);
+
+  ParticipantCryptoHandleSeq receivers;
+  receivers.length(1);
+  receivers[0] = pch;
+  CORBA::Long idx = 0;
+  DDS::OctetSeq encoded;
+  ASSERT_TRUE(get_inst().encode_rtps_message(encoded, get_buffer(), pch, receivers, idx, ex));
+  ASSERT_GT(encoded.length(), RtpsCryptoContentLengthOffset + 4);
+  const unsigned int submessageLength = encoded[RtpsCryptoContentLengthOffset - 2] << 8
+    | encoded[RtpsCryptoContentLengthOffset - 1];
+  // The ciphertext (plaintext plus a 4-byte INFO_SRC header) is shorter than the padded SEC_BODY allows.
+  ASSERT_LT(get_buffer().length() + 4u, submessageLength - 4u);
+
+  {
+    DDS::OctetSeq plain;
+    SecurityException ex2;
+    EXPECT_TRUE(get_inst().decode_rtps_message(plain, encoded, pch, pch, ex2));
+    EXPECT_EQ(get_buffer(), plain);
+  }
+
+  // The largest length that fits in the padded SEC_BODY is within bounds.
+  {
+    DDS::OctetSeq tampered(encoded), plain;
+    regr_tamper_u32(tampered, RtpsCryptoContentLengthOffset, submessageLength - 4);
+    SecurityException ex2;
+    get_inst().decode_rtps_message(plain, tampered, pch, pch, ex2);
+    EXPECT_STRNE("CryptoContent length out of bounds", ex2.message.in());
+  }
+
+  // Lengths that don't fit in the SEC_BODY are rejected, up to the 32-bit maximum.
+  const unsigned int rejected[] = {submessageLength - 3, 0xFFFFFFFBu,
+                                   0xFFFFFFFCu, 0xFFFFFFFDu, 0xFFFFFFFEu, 0xFFFFFFFFu};
+  for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; ++i) {
+    DDS::OctetSeq tampered(encoded), plain;
+    regr_tamper_u32(tampered, RtpsCryptoContentLengthOffset, rejected[i]);
+    SecurityException ex2;
+    EXPECT_FALSE(get_inst().decode_rtps_message(plain, tampered, pch, pch, ex2))
+      << "length 0x" << std::hex << rejected[i];
+    EXPECT_STREQ("CryptoContent length out of bounds", ex2.message.in())
+      << "length 0x" << std::hex << rejected[i];
+  }
+}
+
+
+#ifndef OPENSSL_NO_DEPRECATED_3_0
+
+namespace {
+
+// Access the private overrides through the public base interfaces.
+DDS::Security::CryptoKeyFactory& rf_factory(CryptoBuiltInImpl& c) { return c; }
+DDS::Security::CryptoKeyExchange& rf_exchange(CryptoBuiltInImpl& c) { return c; }
+DDS::Security::CryptoTransform& rf_transform(CryptoBuiltInImpl& c) { return c; }
+
+// The Nth call to RAND_bytes after construction (failing_call) returns result
+// and leaves the buffer untouched. Other calls go to the saved method.
+class RandomFailure {
+public:
+  RandomFailure(int failing_call, int result)
+  : saved_(RAND_get_rand_method())
+  {
+    failing_ = *saved_;
+    failing_.bytes = &RandomFailure::bytes;
+    call_count_ = 0;
+    failing_call_ = failing_call;
+    result_ = result;
+    saved_method_ = saved_;
+    RAND_set_rand_method(&failing_);
+  }
+
+  ~RandomFailure()
+  {
+    RAND_set_rand_method(saved_);
+  }
+
+  bool happened() const
+  {
+    return call_count_ >= failing_call_;
+  }
+
+private:
+  RandomFailure(const RandomFailure&);
+  RandomFailure& operator=(const RandomFailure&);
+
+  static int bytes(unsigned char* buf, int num)
+  {
+    ++call_count_;
+    if (call_count_ == failing_call_) {
+      return result_;
+    }
+    return saved_method_->bytes(buf, num);
+  }
+
+  const RAND_METHOD* const saved_;
+  RAND_METHOD failing_;
+
+  static int call_count_;
+  static int failing_call_;
+  static int result_;
+  static const RAND_METHOD* saved_method_;
+};
+
+int RandomFailure::call_count_ = 0;
+int RandomFailure::failing_call_ = 0;
+int RandomFailure::result_ = 0;
+const RAND_METHOD* RandomFailure::saved_method_ = 0;
+
+DDS::Security::ParticipantCryptoHandle rf_register_participant(CryptoBuiltInImpl& crypto,
+                                                              DDS::Security::SecurityException& ex)
+{
+  DDS::PropertySeq no_props;
+  const DDS::Security::ParticipantSecurityAttributes psa = {
+    false, false, true, false, false,
+    DDS::Security::PLUGIN_PARTICIPANT_SECURITY_ATTRIBUTES_FLAG_IS_RTPS_ENCRYPTED, no_props};
+  return rf_factory(crypto).register_local_participant(1, 1, no_props, psa, ex);
+}
+
+DDS::Security::DatawriterCryptoHandle rf_register_writer(CryptoBuiltInImpl& crypto,
+                                                        DDS::Security::ParticipantCryptoHandle participant,
+                                                        DDS::Security::PluginEndpointSecurityAttributesMask mask,
+                                                        bool payload,
+                                                        DDS::Security::SecurityException& ex)
+{
+  DDS::PropertySeq no_props;
+  const DDS::Security::EndpointSecurityAttributes esa = {
+    {false, false, false, false}, true, payload, false, mask, no_props};
+  return rf_factory(crypto).register_local_datawriter(participant, no_props, esa, ex);
+}
+
+DDS::Security::DatareaderCryptoHandle rf_register_reader(CryptoBuiltInImpl& crypto,
+                                                        DDS::Security::ParticipantCryptoHandle participant,
+                                                        DDS::Security::PluginEndpointSecurityAttributesMask mask,
+                                                        DDS::Security::SecurityException& ex)
+{
+  DDS::PropertySeq no_props;
+  const DDS::Security::EndpointSecurityAttributes esa = {
+    {false, false, false, false}, true, false, false, mask, no_props};
+  return rf_factory(crypto).register_local_datareader(participant, no_props, esa, ex);
+}
+
+bool rf_encode(CryptoBuiltInImpl& crypto, DDS::OctetSeq& encoded, const DDS::OctetSeq& plain,
+               DDS::Security::DatawriterCryptoHandle writer, DDS::Security::SecurityException& ex)
+{
+  DDS::Security::DatareaderCryptoHandleSeq no_readers;
+  CORBA::Long index = 0;
+  return rf_transform(crypto).encode_datawriter_submessage(encoded, plain, writer, no_readers, index, ex);
+}
+
+// A valid submessage: SEC_BODY id, flags 0, 16-bit big-endian length minus 4.
+DDS::OctetSeq rf_submessage(unsigned int length)
+{
+  DDS::OctetSeq buf;
+  buf.length(length);
+  for (unsigned int i = 4; i < length; ++i) {
+    buf[i] = static_cast<CORBA::Octet>(i * 7 + 3);
+  }
+  buf[0] = 0x80;
+  buf[1] = 0;
+  buf[2] = static_cast<CORBA::Octet>((length - 4) >> 8);
+  buf[3] = static_cast<CORBA::Octet>((length - 4) & 0xFF);
+  return buf;
+}
+
+bool rf_same(const DDS::OctetSeq& a, const DDS::OctetSeq& b)
+{
+  if (a.length() != b.length()) {
+    return false;
+  }
+  for (unsigned int i = 0; i < a.length(); ++i) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void rf_expect_failure(const DDS::Security::SecurityException& ex)
+{
+  EXPECT_EQ(-1, ex.code);
+  EXPECT_TRUE(ex.message.in() != 0 && ex.message.in()[0] != '\0');
+}
+
+// All handles share one key table, so skip the participant that was registered successfully.
+void rf_expect_no_tokens(CryptoBuiltInImpl& crypto, DDS::Security::ParticipantCryptoHandle registered)
+{
+  DDS::OctetSeq plain;
+  plain.length(4);
+  for (int h = 1; h <= 8; ++h) {
+    if (h == registered) {
+      continue;
+    }
+    EXPECT_FALSE(rf_exchange(crypto).have_local_participant_crypto_tokens(h, 99)) << h;
+    EXPECT_FALSE(rf_exchange(crypto).have_local_datawriter_crypto_tokens(h, 99)) << h;
+    EXPECT_FALSE(rf_exchange(crypto).have_local_datareader_crypto_tokens(h, 99)) << h;
+    DDS::OctetSeq encoded, no_qos;
+    DDS::Security::SecurityException ex = {"", 0, 0};
+    EXPECT_FALSE(rf_transform(crypto).encode_serialized_payload(encoded, no_qos, plain, h, ex)) << h;
+  }
+}
+
+} // namespace
+
+TEST(dds_DCPS_security_CryptoBuiltInImpl_RandomFailure, Register)
+{
+  const DDS::Security::PluginEndpointSecurityAttributesMask submessage =
+    DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED;
+  const DDS::Security::PluginEndpointSecurityAttributesMask sub_and_payload = submessage |
+    DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_PAYLOAD_ENCRYPTED;
+  const int results[] = {0, -1};
+  for (size_t r = 0; r < sizeof results / sizeof results[0]; ++r) {
+    const int result = results[r];
+
+    // Participant
+    {
+      CryptoBuiltInImpl crypto;
+      for (int call = 1; call <= 2; ++call) {
+        SCOPED_TRACE(::testing::Message() << "call " << call << " result " << result);
+        DDS::Security::SecurityException ex = {"", 0, 0};
+        {
+          RandomFailure guard(call, result);
+          EXPECT_EQ(DDS::HANDLE_NIL, rf_register_participant(crypto, ex));
+          EXPECT_TRUE(guard.happened());
+        }
+        rf_expect_failure(ex);
+      }
+      rf_expect_no_tokens(crypto, DDS::HANDLE_NIL);
+      DDS::Security::SecurityException ex = {"", 0, 0};
+      const DDS::Security::ParticipantCryptoHandle ph = rf_register_participant(crypto, ex);
+      EXPECT_NE(DDS::HANDLE_NIL, ph);
+      EXPECT_TRUE(rf_exchange(crypto).have_local_participant_crypto_tokens(ph, 99));
+    }
+
+    // Datawriter
+    {
+      CryptoBuiltInImpl crypto;
+      DDS::Security::SecurityException reg_ex = {"", 0, 0};
+      const DDS::Security::ParticipantCryptoHandle ph = rf_register_participant(crypto, reg_ex);
+      ASSERT_NE(DDS::HANDLE_NIL, ph);
+      for (int call = 1; call <= 4; ++call) {
+        SCOPED_TRACE(::testing::Message() << "call " << call << " result " << result);
+        DDS::Security::SecurityException ex = {"", 0, 0};
+        {
+          RandomFailure guard(call, result);
+          EXPECT_EQ(DDS::HANDLE_NIL, rf_register_writer(crypto, ph, sub_and_payload, true, ex));
+          EXPECT_TRUE(guard.happened());
+        }
+        rf_expect_failure(ex);
+      }
+      rf_expect_no_tokens(crypto, ph);
+      DDS::Security::SecurityException ex = {"", 0, 0};
+      const DDS::Security::DatawriterCryptoHandle dw =
+        rf_register_writer(crypto, ph, sub_and_payload, true, ex);
+      EXPECT_NE(DDS::HANDLE_NIL, dw);
+      EXPECT_TRUE(rf_exchange(crypto).have_local_datawriter_crypto_tokens(dw, 99));
+    }
+
+    // Datareader
+    {
+      CryptoBuiltInImpl crypto;
+      DDS::Security::SecurityException reg_ex = {"", 0, 0};
+      const DDS::Security::ParticipantCryptoHandle ph = rf_register_participant(crypto, reg_ex);
+      ASSERT_NE(DDS::HANDLE_NIL, ph);
+      for (int call = 1; call <= 2; ++call) {
+        SCOPED_TRACE(::testing::Message() << "call " << call << " result " << result);
+        DDS::Security::SecurityException ex = {"", 0, 0};
+        {
+          RandomFailure guard(call, result);
+          EXPECT_EQ(DDS::HANDLE_NIL, rf_register_reader(crypto, ph, submessage, ex));
+          EXPECT_TRUE(guard.happened());
+        }
+        rf_expect_failure(ex);
+      }
+      rf_expect_no_tokens(crypto, ph);
+      DDS::Security::SecurityException ex = {"", 0, 0};
+      const DDS::Security::DatareaderCryptoHandle dr = rf_register_reader(crypto, ph, submessage, ex);
+      EXPECT_NE(DDS::HANDLE_NIL, dr);
+      EXPECT_TRUE(rf_exchange(crypto).have_local_datareader_crypto_tokens(dr, 99));
+    }
+  }
+}
+
+TEST(dds_DCPS_security_CryptoBuiltInImpl_RandomFailure, CreateKey)
+{
+  const DDS::Security::PluginEndpointSecurityAttributesMask masks[] = {
+    DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED, 0};
+  const int results[] = {0, -1};
+  for (size_t m = 0; m < sizeof masks / sizeof masks[0]; ++m) {
+    for (size_t r = 0; r < sizeof results / sizeof results[0]; ++r) {
+      for (int call = 1; call <= 2; ++call) {
+        SCOPED_TRACE(::testing::Message() << "mask " << masks[m] << " call " << call
+                     << " result " << results[r]);
+        CryptoBuiltInImpl crypto;
+        DDS::Security::SecurityException reg_ex = {"", 0, 0};
+        const DDS::Security::ParticipantCryptoHandle ph = rf_register_participant(crypto, reg_ex);
+        ASSERT_NE(DDS::HANDLE_NIL, ph);
+        const DDS::Security::DatawriterCryptoHandle dw =
+          rf_register_writer(crypto, ph, masks[m], false, reg_ex);
+        ASSERT_NE(DDS::HANDLE_NIL, dw);
+        const DDS::OctetSeq plain = rf_submessage(28);
+
+        // The first key creation fails under the guard.
+        DDS::OctetSeq encoded;
+        {
+          DDS::Security::SecurityException ex = {"", 0, 0};
+          RandomFailure guard(call, results[r]);
+          EXPECT_FALSE(rf_encode(crypto, encoded, plain, dw, ex));
+          EXPECT_TRUE(guard.happened());
+          rf_expect_failure(ex);
+        }
+        EXPECT_EQ(0u, encoded.length());
+
+        // A second attempt with the key still missing fails as well.
+        {
+          DDS::OctetSeq again;
+          DDS::Security::SecurityException ex = {"", 0, 0};
+          RandomFailure guard(1, results[r]);
+          EXPECT_FALSE(rf_encode(crypto, again, plain, dw, ex));
+          EXPECT_TRUE(guard.happened());
+          rf_expect_failure(ex);
+        }
+
+        // Without a guard the key is created and the submessage round trips.
+        DDS::OctetSeq good;
+        DDS::Security::SecurityException ex = {"", 0, 0};
+        ASSERT_TRUE(rf_encode(crypto, good, plain, dw, ex));
+        DDS::OctetSeq decoded;
+        DDS::Security::SecurityException dex = {"", 0, 0};
+        ASSERT_TRUE(rf_transform(crypto).decode_datawriter_submessage(decoded, good, DDS::HANDLE_NIL, dw, dex));
+        EXPECT_TRUE(rf_same(plain, decoded));
+      }
+    }
+  }
+}
+
+TEST(dds_DCPS_security_CryptoBuiltInImpl_RandomFailure, NextId)
+{
+  const DDS::Security::PluginEndpointSecurityAttributesMask masks[] = {
+    DDS::Security::PLUGIN_ENDPOINT_SECURITY_ATTRIBUTES_FLAG_IS_SUBMESSAGE_ENCRYPTED, 0};
+  const int results[] = {0, -1};
+  for (size_t m = 0; m < sizeof masks / sizeof masks[0]; ++m) {
+    for (size_t r = 0; r < sizeof results / sizeof results[0]; ++r) {
+      SCOPED_TRACE(::testing::Message() << "mask " << masks[m] << " result " << results[r]);
+      CryptoBuiltInImpl crypto;
+      DDS::Security::SecurityException reg_ex = {"", 0, 0};
+      const DDS::Security::ParticipantCryptoHandle ph = rf_register_participant(crypto, reg_ex);
+      ASSERT_NE(DDS::HANDLE_NIL, ph);
+      const DDS::Security::DatawriterCryptoHandle dw =
+        rf_register_writer(crypto, ph, masks[m], false, reg_ex);
+      ASSERT_NE(DDS::HANDLE_NIL, dw);
+
+      // 1088 blocks: the second encode needs a new key (next_id).
+      const DDS::OctetSeq big_msg = rf_submessage(17408);
+      const DDS::OctetSeq small_msg = rf_submessage(32);
+      DDS::OctetSeq first;
+      DDS::Security::SecurityException ex = {"", 0, 0};
+      ASSERT_TRUE(rf_encode(crypto, first, big_msg, dw, ex));
+
+      {
+        DDS::OctetSeq out;
+        DDS::Security::SecurityException gex = {"", 0, 0};
+        RandomFailure guard(1, results[r]);
+        EXPECT_FALSE(rf_encode(crypto, out, big_msg, dw, gex));
+        EXPECT_TRUE(guard.happened());
+        rf_expect_failure(gex);
+      }
+
+      // The old key must not be reused after the failed next_id.
+      {
+        DDS::OctetSeq out;
+        DDS::Security::SecurityException gex = {"", 0, 0};
+        RandomFailure guard(1, results[r]);
+        EXPECT_FALSE(rf_encode(crypto, out, small_msg, dw, gex));
+        EXPECT_TRUE(guard.happened());
+        rf_expect_failure(gex);
+      }
+
+      DDS::OctetSeq last;
+      DDS::Security::SecurityException ex2 = {"", 0, 0};
+      ASSERT_TRUE(rf_encode(crypto, last, small_msg, dw, ex2));
+
+      DDS::OctetSeq plain_first, plain_last;
+      DDS::Security::SecurityException dex = {"", 0, 0};
+      ASSERT_TRUE(rf_transform(crypto).decode_datawriter_submessage(plain_first, first, DDS::HANDLE_NIL, dw, dex));
+      EXPECT_TRUE(rf_same(big_msg, plain_first));
+      ASSERT_TRUE(rf_transform(crypto).decode_datawriter_submessage(plain_last, last, DDS::HANDLE_NIL, dw, dex));
+      EXPECT_TRUE(rf_same(small_msg, plain_last));
+
+      ASSERT_GE(first.length(), 24u);
+      ASSERT_GE(last.length(), 24u);
+      EXPECT_NE(0, std::memcmp(&first[12], &last[12], 12));
+    }
+  }
+}
+
+#endif
 #endif

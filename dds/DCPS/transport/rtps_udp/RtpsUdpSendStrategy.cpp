@@ -13,6 +13,7 @@
 #include <dds/DdsDcpsGuidTypeSupportImpl.h>
 #include <dds/OpenDDSConfigWrapper.h>
 
+#include <dds/DCPS/debug.h>
 #include <dds/DCPS/LogAddr.h>
 #include <dds/DCPS/Serializer.h>
 
@@ -307,7 +308,7 @@ RtpsUdpSendStrategy::send_single_i(const iovec iov[], int n,
   for (int i = 0; i < n; ++i) {
     if (size_t(iter - buffer + iov[i].iov_len) > UDP_MAX_MESSAGE_SIZE) {
       ACE_ERROR((LM_ERROR, "(%P|%t) RtpsUdpSendStrategy::send_single_i() - "
-                 "message too large at index %d size %d\n", i, iov[i].iov_len));
+                 "message too large at index %d size %B\n", i, size_t(iov[i].iov_len)));
       return -1;
     }
     std::memcpy(iter, iov[i].iov_base, iov[i].iov_len);
@@ -373,7 +374,7 @@ RtpsUdpSendStrategy::security_config() const
   return link_->security_config();
 }
 
-void
+bool
 RtpsUdpSendStrategy::encode_payload(const GUID_t& pub_id,
                                     Message_Block_Ptr& payload,
                                     RTPS::SubmessageSeq& submessages)
@@ -384,7 +385,7 @@ RtpsUdpSendStrategy::encode_payload(const GUID_t& pub_id,
     link_->security_config()->get_crypto_transform();
 
   if (writer_crypto_handle == DDS::HANDLE_NIL || !crypto) {
-    return;
+    return true;
   }
 
   const DDS::OctetSeq plain = toSeq(payload.get());
@@ -437,7 +438,15 @@ RtpsUdpSendStrategy::encode_payload(const GUID_t& pub_id,
       VDBG_LVL((LM_WARNING, "(%P|%t) RtpsUdpSendStrategy::encode_payload "
                 "extra_inline_qos not enough bytes for ParameterList\n"), 2);
     }
+  } else {
+    if (log_level >= LogLevel::Error) {
+      ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: RtpsUdpSendStrategy::encode_payload: "
+                 "plugin failed to encode payload from handle %d (%C) [%d.%d]: %C\n",
+                 writer_crypto_handle, LogGuid(pub_id).c_str(), ex.code, ex.minor_code, ex.message.in()));
+    }
+    return false;
   }
+  return true;
 }
 
 ACE_Message_Block*

@@ -5,6 +5,9 @@ on:
     branches-ignore:
       - 'dependabot/**'
       - 'workflows/**'
+      # Release branches only move to tested release commits
+      - 'v[0-9]+'
+      - 'v[0-9]+.[0-9]+'
     paths:
       - '**'
       # Don't run this workflow if the only files that changed are the

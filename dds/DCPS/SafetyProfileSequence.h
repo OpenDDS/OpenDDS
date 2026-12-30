@@ -105,6 +105,7 @@ namespace SafetyProfile {
     static void move_n(T* in, seq_size_type n, T* out) { copy_n(in, n, out); }
     static void reset_n(T*, seq_size_type) {}
     static T* destroy(T* buffer, seq_size_type) { return buffer; }
+    static bool equal(const T& lhs, const T& rhs) { return lhs == rhs; }
   };
 
   /// Element Policy for sequence elements that are IDL "variable-length" types
@@ -122,6 +123,7 @@ namespace SafetyProfile {
     static void move_n(T* in, seq_size_type n, T* out);
     static void reset_n(T* buffer, seq_size_type n);
     static T* destroy(T* buffer, seq_size_type n);
+    static bool equal(const T& lhs, const T& rhs) { return lhs == rhs; }
   };
 
   /// Element Policy for sequences of strings.
@@ -211,7 +213,42 @@ namespace SafetyProfile {
     static void move_n(CharT** in, seq_size_type n, CharT** out);
     static void reset_n(CharT**, seq_size_type);
     static CharT** destroy(CharT** buffer, seq_size_type n);
+
+    static bool equal(ConstElement lhs, ConstElement rhs)
+    {
+      if (!lhs || !rhs) {
+        return lhs == rhs;
+      }
+      return 0 == StringTraits<CharT>::cmp(lhs, rhs);
+    }
   };
+
+  /// Helpers for arrays
+  namespace ArrayTraits {
+
+    // For arbitrary type T, generate a static member function callable as
+    // "bool value(T, T)" that compares two objects which may be arrays.
+    template <typename T>
+    struct equal {
+      static bool value(const T& lhs, const T& rhs) { return lhs == rhs; }
+    };
+
+    // Loop at runtime so instantiation depth is the array's rank, not its size.
+    template <typename E, std::size_t N>
+    struct equal<E[N]> {
+      typedef E T[N];
+      static bool value(const T& lhs, const T& rhs)
+      {
+        for (std::size_t i = 0; i < N; ++i) {
+          if (!equal<E>::value(lhs[i], rhs[i])) {
+            return false;
+          }
+        }
+        return true;
+      }
+    };
+
+  }
 
   /// Element Policy for sequences of arrays.
   /// Currently arrays of fixed-length and variable-length elements are both
@@ -231,6 +268,10 @@ namespace SafetyProfile {
     static void move_n(T* in, seq_size_type n, T* out) { copy_n(in, n, out); }
     static void reset_n(T* buffer, seq_size_type n);
     static T* destroy(T* buffer, seq_size_type n);
+    static bool equal(ConstElement lhs, ConstElement rhs)
+    {
+      return ArrayTraits::equal<T>::value(lhs, rhs);
+    }
   };
 
   /// Generic base class for all IDL-defined sequences accepted by opendds_idl.
@@ -675,7 +716,7 @@ namespace SafetyProfile {
       return false;
     }
     for (size_type i = 0; i < sz; ++i) {
-      if (!((*this)[i] == rhs[i])) {
+      if (!Elts::equal((*this)[i], rhs[i])) {
         return false;
       }
     }

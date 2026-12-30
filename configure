@@ -2038,7 +2038,7 @@ if ($opts{'openssl'} && $opts{'openssl'} ne 'skip_version_check') {
     if (/^\s*#\s*define\s*OPENSSL_VERSION_TEXT\s*"([^"]*)"/) {
       my $ver = $1;
       print "OpenSSL version detected: \"$ver\"\n" if $opts{'verbose'};
-      if ($ver =~ /OpenSSL[\W]+1\.1/ || $ver =~ /OpenSSL[\W]+3\./) {
+      if ($ver =~ /OpenSSL[\W]+(\d+)\.(\d+)/ && ($1 > 1 || ($1 == 1 && $2 >= 1))) {
         print "OpenSSL 1.1+ MPC feature enabled\n" if $opts{'verbose'};
         $features{'openssl11'} = 1;
       }

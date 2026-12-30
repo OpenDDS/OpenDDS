@@ -1,13 +1,14 @@
 .. news-prs: 5315
 .. news-start-section: Additions
 .. news-start-section: RtpsRelay
-- Added the ``-ActivityLogLevel`` option to control the verbosity of RtpsRelay activity logging.
-  The levels range from no activity logging through expiration and refresh processing, with each level including
-  the lower levels.
+- Added :option:`RtpsRelay -ActivityLogLevel` to choose how much RtpsRelay activity is logged, from none (0) to expiration and refresh processing (4).
+  The default is 1, so the RtpsRelay now logs client lifecycle events by default.
+  Set it to 0 to log no activity, as before.
+.. news-end-section
+.. news-end-section
 
-  - The existing ``-LogActivity`` option is deprecated but remains supported for compatibility. When both options are
-    specified, ``-ActivityLogLevel`` takes precedence.
-  - The default activity log level is 1 (log lifecycle events) whereas the default for ``-LogActivity`` is 0 (disabled).
-
+.. news-start-section: Deprecations
+.. news-start-section: RtpsRelay
+- :option:`RtpsRelay -LogActivity` is deprecated in favor of :option:`RtpsRelay -ActivityLogLevel`, which takes precedence when both are given.
 .. news-end-section
 .. news-end-section

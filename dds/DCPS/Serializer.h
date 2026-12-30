@@ -40,8 +40,22 @@
 #include <ace/CDR_Base.h>
 #include <ace/CDR_Stream.h>
 
+#include <cfloat>
+#include <cstring>
 #include <limits>
 #include <string>
+
+// OPENDDS_X87_LONG_DOUBLE: ACE_CDR::LongDouble is x87 extended precision, converted to and from binary128 (CDR float128)
+// OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE: ACE_CDR::LongDouble is IBM double-double, which is sent unconverted
+#if LDBL_MANT_DIG == 64 && !defined ACE_BIG_ENDIAN
+#  if !defined NONNATIVE_LONGDOUBLE || !defined ACE_CDR_IMPLEMENT_WITH_NATIVE_DOUBLE
+#    define OPENDDS_X87_LONG_DOUBLE
+#  elif ACE_CDR_IMPLEMENT_WITH_NATIVE_DOUBLE != 1
+#    define OPENDDS_X87_LONG_DOUBLE
+#  endif
+#elif LDBL_MANT_DIG == 106 && ACE_SIZEOF_LONG_DOUBLE == 16
+#  define OPENDDS_DOUBLE_DOUBLE_LONG_DOUBLE
+#endif
 
 ACE_BEGIN_VERSIONED_NAMESPACE_DECL
 class ACE_Message_Block;
@@ -103,10 +117,43 @@ const size_t float128_cdr_size = 16;
 const size_t char8_cdr_size = 1;
 const size_t char16_cdr_size = 2;
 const size_t xcdr1_pid_alignment = 4;
+const size_t xcdr1_max_align = 8;
 
 /// Align "value" by "by" if it's not already
 OpenDDS_Dcps_Export
 void align(size_t& value, size_t by);
+
+/// Convert to and from IEEE 754 binary128 (the CDR float128 format) in host byte order
+OpenDDS_Dcps_Export
+void longdouble_to_binary128(const ACE_CDR::LongDouble& value, char* bytes);
+
+OpenDDS_Dcps_Export
+void binary128_to_longdouble(const char* bytes, ACE_CDR::LongDouble& value);
+
+/// The CDR bytes of a float128 in host byte order (binary128, except with IBM double-double),
+/// which keep precision ACE_CDR::LongDouble may lack
+struct Binary128 {
+  char bytes[float128_cdr_size];
+};
+
+inline Binary128 to_binary128(const ACE_CDR::LongDouble& value)
+{
+  Binary128 result;
+  longdouble_to_binary128(value, result.bytes);
+  return result;
+}
+
+inline ACE_CDR::LongDouble to_longdouble(const Binary128& value)
+{
+  ACE_CDR::LongDouble result = ACE_CDR_LONG_DOUBLE_INITIALIZER;
+  binary128_to_longdouble(value.bytes, result);
+  return result;
+}
+
+inline bool operator==(const Binary128& a, const Binary128& b)
+{
+  return std::memcmp(a.bytes, b.bytes, float128_cdr_size) == 0;
+}
 
 /**
  * Represents the serialization rules. Used to construct a
@@ -485,6 +532,8 @@ public:
   friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, ACE_CDR::LongDouble x);
   friend OpenDDS_Dcps_Export
+  bool operator<<(Serializer& s, const Binary128& x);
+  friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, const ACE_CDR::Char* x);
   friend OpenDDS_Dcps_Export
   bool operator<<(Serializer& s, const ACE_CDR::WChar* x);
@@ -559,6 +608,8 @@ public:
   bool operator>>(Serializer& s, ACE_CDR::Double& x);
   friend OpenDDS_Dcps_Export
   bool operator>>(Serializer& s, ACE_CDR::LongDouble& x);
+  friend OpenDDS_Dcps_Export
+  bool operator>>(Serializer& s, Binary128& x);
   friend OpenDDS_Dcps_Export
   bool operator>>(Serializer& s, ACE_CDR::Char*& x);
   friend OpenDDS_Dcps_Export
@@ -640,6 +691,29 @@ public:
    * Returns true if successful.
    */
   bool write_parameter_id(const unsigned id, size_t size, bool must_understand = false);
+
+  /// Where an XCDR1 parameter length was written, so it can be set later
+  struct ParameterLength {
+    ParameterLength() : count(0), start(0)
+    {
+      for (size_t i = 0; i < uint32_cdr_size; ++i) {
+        bytes[i] = 0;
+      }
+    }
+    char* bytes[uint32_cdr_size];
+    unsigned char count;
+    size_t start;
+  };
+
+  /**
+   * Like write_parameter_id, but for XCDR1 size only has to be an upper bound
+   * and write_parameter_length must be called after writing the value.
+   */
+  bool write_parameter_id(unsigned id, size_t size, bool must_understand,
+    ParameterLength& length);
+
+  /// Set an XCDR1 parameter length to the size of what was written since
+  bool write_parameter_length(const ParameterLength& length);
 
   /**
    * Write the parameter ID that marks the end of XCDR1 parameter lists.
@@ -761,6 +835,38 @@ public:
     bool finished_;
   };
 
+  /// Default for max_nesting_depth(), see DCPSMaxNestingDepth
+  static const unsigned DEFAULT_MAX_NESTING_DEPTH = 256;
+
+  /// Process-wide limit on nested reads, enforced by ScopedNesting
+  static unsigned max_nesting_depth();
+  static void max_nesting_depth(unsigned depth);
+
+  /// Number of ScopedNesting objects currently active on this stream
+  unsigned nesting_depth() const { return nesting_depth_; }
+
+  /// Start counting from @a depth, for a stream that continues a nested read
+  void nesting_depth(unsigned depth) { nesting_depth_ = depth; }
+
+  /**
+   * Count one level of a nested (possibly recursive) read.  If that exceeds
+   * max_nesting_depth(), the stream's good bit is cleared and valid() is false.
+   */
+  class OpenDDS_Dcps_Export ScopedNesting {
+  public:
+    explicit ScopedNesting(Serializer& ser);
+    ~ScopedNesting() { --ser_.nesting_depth_; }
+
+    bool valid() const { return valid_; }
+
+  private:
+    ScopedNesting(const ScopedNesting&);
+    ScopedNesting& operator=(const ScopedNesting&);
+
+    Serializer& ser_;
+    bool valid_;
+  };
+
   template <typename T>
   bool peek_helper(ACE_Message_Block* const block, size_t bytes, T& t)
   {
@@ -841,6 +947,11 @@ private:
   void write_array(const char* x, size_t size, ACE_CDR::ULong length, bool swap);
   ///@}
 
+  bool write_parameter_id_i(unsigned id, size_t size, bool must_understand,
+    ParameterLength* length);
+  bool write_length_bytes(ACE_CDR::ULong value, unsigned char count,
+    ParameterLength& length);
+
   /// Efficient straight copy for quad words and shorter.  This is
   /// an instance method to match the swapcpy semantics.
   void smemcpy(char* to, const char* from, size_t n);
@@ -898,6 +1009,11 @@ private:
 
   /// Logical writing position of the stream.
   size_t wpos_;
+
+  /// Current depth of nested reads, see ScopedNesting.
+  unsigned nesting_depth_;
+
+  static unsigned max_nesting_depth_;
 
   /// Buffer that is copied for zero padding
   static const char ALIGN_PAD[Encoding::ALIGN_MAX];
@@ -996,6 +1112,10 @@ OpenDDS_Dcps_Export
 bool primitive_serialized_size(
   const Encoding& encoding, size_t& size, const ACE_CDR::LongDouble& value,
   size_t count = 1);
+OpenDDS_Dcps_Export
+bool primitive_serialized_size(
+  const Encoding& encoding, size_t& size, const Binary128& value,
+  size_t count = 1);
 
 // predefined type method disambiguators.
 OpenDDS_Dcps_Export
@@ -1063,6 +1183,12 @@ OpenDDS_Dcps_Export
 void serialized_size_list_end_parameter_id(
   const Encoding& encoding, size_t& size, size_t& running_size,
   bool previous_header_extended);
+
+/// An XCDR1 optional member of a final or appendable type: its header, then
+/// value_size bytes measured from after the header (0 if absent)
+OpenDDS_Dcps_Export
+void serialized_size_xcdr1_optional_member(
+  const Encoding& encoding, size_t& size, unsigned id, size_t value_size);
 
 } // namespace DCPS
 } // namespace OpenDDS

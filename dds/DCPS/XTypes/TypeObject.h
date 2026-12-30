@@ -114,6 +114,9 @@ namespace XTypes {
     const_iterator end() const { return members.end(); }
   };
 
+  /// Longest alias chain resolved before treating it as cyclic
+  const size_t MAX_ALIAS_CHAIN_LENGTH = 64;
+
   // Based on dds-xtypes_typeobject.idl
 
   // The types in this file shall be serialized with XCDR encoding version 2
@@ -3272,6 +3275,12 @@ namespace XTypes {
   OpenDDS_Dcps_Export
   TypeIdentifier makeTypeIdentifier(const TypeObject& type_object,
                                     const DCPS::Encoding* encoding_option = 0);
+
+  /// Hash of a strongly connected component's members, in scc_index order, as opendds_idl
+  /// computes it: references to the component (same kind, hash, and length) count as zero.
+  OpenDDS_Dcps_Export
+  void make_scc_hash(EquivalenceHash& hash, const StronglyConnectedComponentId& scc,
+                     const TypeObjectSeq& members, const DCPS::Encoding* encoding_option = 0);
 
   template <typename T>
   void serialize_type_info(const TypeInformation& type_info, T& seq,

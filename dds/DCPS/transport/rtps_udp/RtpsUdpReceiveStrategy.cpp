@@ -123,12 +123,8 @@ RtpsUdpReceiveStrategy::handle_input(ACE_HANDLE fd)
   cur_rb->wr_ptr(bytes_remaining_unsigned);
 
   if (bytes_remaining == 0) {
-    if (gracefully_disconnected_) {
-      return -1;
-    } else {
-      relink();
-      return -1;
-    }
+    // An empty datagram: unlike a stream, a UDP socket has no end of file
+    return 0;
   }
 
   if (!pdu_remaining_) {
@@ -166,7 +162,7 @@ RtpsUdpReceiveStrategy::handle_input(ACE_HANDLE fd)
       if (message_length > bytes_remaining_unsigned) {
         return 0;
       }
-      ReceivedDataSample rds = data_sample_header_.message_length() ? ReceivedDataSample(*cur_rb) : ReceivedDataSample();
+      ReceivedDataSample rds = message_length ? ReceivedDataSample(*cur_rb) : ReceivedDataSample();
       if (data_sample_header_.into_received_data_sample(rds)) {
 
         if (data_sample_header_.more_fragments() || receive_transport_header_.last_fragment()) {

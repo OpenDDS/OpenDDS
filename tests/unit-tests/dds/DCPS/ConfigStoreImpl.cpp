@@ -431,7 +431,7 @@ TEST(dds_DCPS_ConfigStoreImpl, get_NetworkAddress)
     }
   }
 
-#if ACE_HAS_IPV6
+#ifdef ACE_HAS_IPV6
   {
     const NetworkAddress default_value("::");
     EXPECT_EQ(store.get("key6", default_value, ConfigStoreImpl::Format_No_Port, ConfigStoreImpl::Kind_IPV6), default_value);
@@ -521,7 +521,7 @@ TEST(dds_DCPS_ConfigStoreImpl, get_NetworkAddressSet)
     }
   }
 
-#if ACE_HAS_IPV6
+#ifdef ACE_HAS_IPV6
   {
     NetworkAddressSet default_value;
     default_value.insert(NetworkAddress("::"));
@@ -686,6 +686,11 @@ TEST(dds_DCPS_ConfigStoreImpl, get_section_values)
 
   const ConfigStoreImpl::StringMap sm = config_store.get_section_values("MYPREFIX_MY_SECTION");
   EXPECT_EQ(sm, expected_sm);
+
+  // A section whose name extends this one's isn't part of it
+  config_store.set("MYPREFIX_MY_SECTION2", "@my_section2");
+  config_store.set("MYPREFIX_MY_SECTION2_KEY", "value");
+  EXPECT_EQ(config_store.get_section_values("MYPREFIX_MY_SECTION"), expected_sm);
 }
 
 TEST(dds_DCPS_ConfigStoreImpl, delete_section)

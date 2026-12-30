@@ -14,6 +14,8 @@
 #include <dds/DCPS/XTypes/DynamicDataImpl.h>
 #include <dds/DCPS/XTypes/DynamicDataFactory.h>
 #include <dds/DCPS/XTypes/DynamicDataXcdrReadImpl.h>
+#include <dds/DCPS/XTypes/DynamicSample.h>
+#include <dds/DCPS/Message_Block_Ptr.h>
 
 #include <gtest/gtest.h>
 
@@ -26,17 +28,11 @@ const DCPS::Encoding xcdr1(DCPS::Encoding::KIND_XCDR1, DCPS::ENDIAN_BIG);
 
 void set_float128_value(ACE_CDR::LongDouble& a)
 {
-#if defined(ACE_BIG_ENDIAN) && ACE_BIG_ENDIAN != 0
-  unsigned char value[] = { 0x3f,0xff,0,0,0,0,0,0,0,0,0,0,0,0,0,0 };
-#else
-  unsigned char value[] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0xff,0x3f };
-#endif
-
-#if ACE_SIZEOF_LONG_DOUBLE == 16
-  ACE_OS::memcpy((unsigned char*)&a, (unsigned char*)value, 16);
-#else
-  ACE_OS::memcpy((unsigned char*)a.ld, (unsigned char*)value, 16);
-#endif
+  // The float_128 wire bytes in this file are binary128 1.0, read as the Serializer would
+  char one[DCPS::float128_cdr_size] = {0};
+  one[DCPS::ENDIAN_NATIVE == DCPS::ENDIAN_BIG ? 0 : 15] = 0x3f;
+  one[DCPS::ENDIAN_NATIVE == DCPS::ENDIAN_BIG ? 1 : 14] = static_cast<char>(0xff);
+  DCPS::binary128_to_longdouble(one, a);
 }
 
 void check_float128(const ACE_CDR::LongDouble& a, const ACE_CDR::LongDouble& b)
@@ -963,7 +959,8 @@ TEST(dds_DCPS_XTypes_DynamicDataXcdrReadImpl, MutableUnionGeneratedSerialization
     ACE_Message_Block msg(size);
     DCPS::Serializer writer(&msg, encodings[i]);
     ASSERT_TRUE(writer << input);
-    ASSERT_EQ(size, msg.length());
+    // XCDR1 sizes are an upper bound
+    ASSERT_GE(size, msg.length());
 
     if (encodings[i].xcdr_version() == DCPS::Encoding::XCDR_VERSION_1) {
       ASSERT_GE(msg.length(), 4u);
@@ -3701,4 +3698,99 @@ TEST(dds_DCPS_XTypes_DynamicDataXcdrReadImpl, MapRoundTrip)
     }
   }
 }
+
+namespace {
+  DDS::DynamicType_var node_dynamic_type(XTypes::TypeLookupService& tls)
+  {
+    const XTypes::TypeIdentifier& ti = DCPS::getCompleteTypeIdentifier<DCPS::Node_xtag>();
+    const XTypes::TypeMap& type_map = DCPS::getCompleteTypeMap<DCPS::Node_xtag>();
+    tls.add(type_map.begin(), type_map.end());
+    return tls.complete_to_dynamic(type_map.find(ti)->second.complete, DCPS::GUID_t());
+  }
+
+  // Each level of the chain adds a nested Node and NodeSeq
+  void make_node_chain(Node& node, unsigned levels)
+  {
+    Node* current = &node;
+    for (unsigned i = 0; i < levels; ++i) {
+      current->value = i;
+      current->children.length(1);
+      current = &current->children[0];
+    }
+    current->value = levels;
+  }
+
+  struct NestingDepthResult {
+    bool generated;
+    bool dynamic;
+  };
+
+  NestingDepthResult read_node_chain(DDS::DynamicType_ptr type, unsigned levels)
+  {
+    Node node;
+    make_node_chain(node, levels);
+    ACE_Message_Block mb(DCPS::serialized_size(xcdr2, node));
+    DCPS::Serializer out(&mb, xcdr2);
+    EXPECT_TRUE(out << node);
+
+    NestingDepthResult result;
+    DCPS::Message_Block_Ptr generated_mb(mb.duplicate());
+    DCPS::Serializer generated_ser(generated_mb.get(), xcdr2);
+    Node generated_node;
+    result.generated = generated_ser >> generated_node;
+
+    DCPS::Message_Block_Ptr dynamic_mb(mb.duplicate());
+    DCPS::Serializer dynamic_ser(dynamic_mb.get(), xcdr2);
+    DDS::DynamicData_var data = DDS::DynamicDataFactory::get_instance()->create_data(type);
+    XTypes::DynamicSample sample(data);
+    result.dynamic = sample.deserialize(dynamic_ser);
+    return result;
+  }
+}
+
+TEST(dds_DCPS_XTypes_DynamicDataXcdrReadImpl, NestingDepthLimit)
+{
+  XTypes::TypeLookupService tls;
+  const DDS::DynamicType_var type = node_dynamic_type(tls);
+
+  const unsigned prev_max = DCPS::Serializer::max_nesting_depth();
+  // 9 levels need 20 (the top-level Node, then a NodeSeq and Node per level, then an empty NodeSeq)
+  DCPS::Serializer::max_nesting_depth(20);
+  const NestingDepthResult within = read_node_chain(type, 9);
+  EXPECT_TRUE(within.generated);
+  EXPECT_TRUE(within.dynamic);
+  const NestingDepthResult beyond = read_node_chain(type, 10);
+  EXPECT_FALSE(beyond.generated);
+  EXPECT_FALSE(beyond.dynamic);
+  DCPS::Serializer::max_nesting_depth(prev_max);
+}
+
+TEST(dds_DCPS_XTypes_DynamicDataXcdrReadImpl, ElementsInAnyOrder)
+{
+  XTypes::TypeLookupService tls;
+  const DDS::DynamicType_var type = node_dynamic_type(tls);
+
+  Node node;
+  node.value = 100;
+  node.children.length(5);
+  for (CORBA::ULong i = 0; i < node.children.length(); ++i) {
+    node.children[i].value = static_cast<CORBA::Long>(i * 10);
+  }
+  ACE_Message_Block mb(DCPS::serialized_size(xcdr2, node));
+  DCPS::Serializer out(&mb, xcdr2);
+  ASSERT_TRUE(out << node);
+
+  XTypes::DynamicDataXcdrReadImpl data(&mb, xcdr2, type);
+  DDS::DynamicData_var children;
+  ASSERT_EQ(DDS::RETCODE_OK, data.get_complex_value(children, 1));
+  const CORBA::ULong order[] = {3, 1, 4, 4, 0, 2, 3};
+  for (size_t i = 0; i < sizeof order / sizeof order[0]; ++i) {
+    DDS::DynamicData_var child;
+    ASSERT_EQ(DDS::RETCODE_OK, children->get_complex_value(child, order[i]));
+    CORBA::Long value = -1;
+    EXPECT_EQ(DDS::RETCODE_OK, child->get_int32_value(value, 0));
+    EXPECT_EQ(static_cast<CORBA::Long>(order[i] * 10), value);
+  }
+}
+
 #endif // OPENDDS_SAFETY_PROFILE

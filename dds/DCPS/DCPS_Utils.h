@@ -31,6 +31,11 @@ OpenDDS_Dcps_Export
 bool
 is_wildcard(const char *str);
 
+/// Match str against a POSIX fnmatch() pattern (see WildcardPattern)
+OpenDDS_Dcps_Export
+bool
+wild_match(const char* str, const char* pattern);
+
 /// Increments the count of occurrences of the incompatible policy
 ///  for the status
 OpenDDS_Dcps_Export

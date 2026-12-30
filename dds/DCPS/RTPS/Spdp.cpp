@@ -56,6 +56,11 @@ namespace {
   const Encoding encoding_plain_big(Encoding::KIND_XCDR1, ENDIAN_BIG);
   const Encoding encoding_plain_native(Encoding::KIND_XCDR1);
 
+  LeaseQueue::Entry& participant_lease(DiscoveredParticipant& participant)
+  {
+    return participant.lease_;
+  }
+
   bool disposed(const ParameterList& inlineQos)
   {
     for (CORBA::ULong i = 0; i < inlineQos.length(); ++i) {
@@ -411,7 +416,9 @@ Spdp::Spdp(DDS::DomainId_t domain,
     throw std::runtime_error("unable to retrieve participant security attributes");
   }
 
-  sedp_->init_security(identity_handle, perm_handle, crypto_handle);
+  if (sedp_->init_security(identity_handle, perm_handle, crypto_handle) != DDS::RETCODE_OK) {
+    throw std::runtime_error("unable to register built-in secure endpoints");
+  }
 }
 #endif
 
@@ -1119,7 +1126,11 @@ Spdp::data_received(const DataSubmessage& data,
                     const ParameterList& plist,
                     const DCPS::NetworkAddress& from)
 {
-  ACE_Guard<ACE_Thread_Mutex> guard(lock_);
+  // This function doesn't take lock_.  It reads only members that are set in
+  // the constructor (domain_, guid_, sedp_, check_source_ip_, security_enabled_)
+  // or are atomic (initialized_flag_, shutdown_flag_), and RtpsDiscoveryCore
+  // has its own lock.  handle_participant_data and process_participant_ice
+  // take lock_ and check initialized_flag_ and shutdown_flag_ again.
   if (!initialized_flag_ || shutdown_flag_) {
     return;
   }
@@ -1165,15 +1176,11 @@ Spdp::data_received(const DataSubmessage& data,
     return;
   }
 
-  const bool security_enabled = is_security_enabled();
-  guard.release();
-
-  if (!security_enabled) {
+  if (!is_security_enabled()) {
     process_participant_ice(plist, pdata, guid);
   }
 #elif !defined OPENDDS_SAFETY_PROFILE
   const bool from_relay = sedp_->core().from_relay(from);
-  guard.release();
 
   if (check_source_ip_ && msg_id == DCPS::SAMPLE_DATA && !from_relay && !ip_in_locator_list(from, pdata.participantProxy.metatrafficUnicastLocatorList)) {
     if (DCPS::DCPS_debug_level >= 8) {
@@ -1181,8 +1188,6 @@ Spdp::data_received(const DataSubmessage& data,
     }
     return;
   }
-#else
-  guard.release();
 #endif
 
   handle_participant_data(msg_id, pdata, now, to_opendds_seqnum(data.writerSN), from, false);
@@ -4048,40 +4053,24 @@ bool Spdp::participant_uses_rtps_duration_fraction(const DCPS::GUID_t& guid) con
 void
 Spdp::remove_lease_expiration_i(DiscoveredParticipantIter iter)
 {
-  for (std::pair<TimeQueue::iterator, TimeQueue::iterator> x = lease_expirations_.equal_range(iter->second.lease_expiration_);
-       x.first != x.second; ++x.first) {
-    if (x.first->second == iter->first) {
-      lease_expirations_.erase(x.first);
-      break;
-    }
-  }
+  lease_expirations_.remove(iter->second.lease_);
 }
 
 void
 Spdp::update_lease_expiration_i(DiscoveredParticipantIter iter,
                                 const DCPS::MonotonicTimePoint& now)
 {
-  remove_lease_expiration_i(iter);
-
   // Compute new expiration.
   const DCPS::TimeDuration d =
     rtps_duration_to_time_duration(iter->second.pdata_.leaseDuration,
                                    iter->second.pdata_.participantProxy.protocolVersion,
                                    iter->second.pdata_.participantProxy.vendorId);
 
-  iter->second.lease_expiration_ = now + d + lease_extension_;
-
-  // Insert.
-  const bool cancel = !lease_expirations_.empty() && iter->second.lease_expiration_ < lease_expirations_.begin()->first;
-  const bool schedule = lease_expirations_.empty() || iter->second.lease_expiration_ < lease_expirations_.begin()->first;
-
-  lease_expirations_.insert(std::make_pair(iter->second.lease_expiration_, iter->first));
-
-  if (cancel) {
-    tport_->lease_expiration_event_->cancel();
-  }
-  if (schedule) {
-    tport_->lease_expiration_event_->schedule(d);
+  LeaseQueue::Entry& lease = iter->second.lease_;
+  if (lease_expirations_.renew(lease, iter->first, now + d + lease_extension_, now)) {
+    // New participant, or its lease got shorter.
+    // SporadicEvent::schedule only moves the event earlier, never later.
+    tport_->lease_expiration_event_->schedule(lease.queue_time() - now);
   }
 }
 
@@ -4090,40 +4079,35 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
 {
   ACE_GUARD (ACE_Thread_Mutex, g, lock_);
 
-  // Process one at a time to keep the thread responsive.
-  const TimeQueue::iterator pos = lease_expirations_.begin();
-  if (pos != lease_expirations_.end() && pos->first <= now) {
-    DiscoveredParticipantIter part = participants_.find(pos->second);
-    // Pre-emptively erase so purge_discovered_participant will not modify lease_expirations_.
-    lease_expirations_.erase(pos);
-
-    if (part != participants_.end()) {
-      if (DCPS::DCPS_debug_level) {
-        ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Spdp::process_lease_expirations: "
-                   "participant %C exceeded lease duration, removing\n",
-                   DCPS::LogGuid(part->first).c_str()));
-      }
+  DiscoveredParticipantIter part = lease_expirations_.process_expirations(participants_, participant_lease, now);
+  const bool removed = part != participants_.end();
+  if (removed) {
+    if (DCPS::DCPS_debug_level) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) DEBUG: Spdp::process_lease_expirations: "
+                 "participant %C exceeded lease duration, removing\n",
+                 DCPS::LogGuid(part->first).c_str()));
+    }
 
 #if OPENDDS_CONFIG_SECURITY
-      DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
-      if (sedp_endpoint) {
-        stop_ice(sedp_endpoint, part->first, part->second.pdata_.participantProxy.availableBuiltinEndpoints,
-                 part->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
-      }
-      DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
-      if (spdp_endpoint) {
-        ice_agent_->stop_ice(spdp_endpoint, guid_, part->first);
-      }
-      purge_handshake_deadlines(part);
-#endif
-      purge_discovered_participant(part);
-      participants_.erase(part);
+    DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
+    if (sedp_endpoint) {
+      stop_ice(sedp_endpoint, part->first, part->second.pdata_.participantProxy.availableBuiltinEndpoints,
+               part->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
     }
+    DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
+    if (spdp_endpoint) {
+      ice_agent_->stop_ice(spdp_endpoint, guid_, part->first);
+    }
+    purge_handshake_deadlines(part);
+#endif
+    purge_discovered_participant(part);
+    participants_.erase(part);
   }
 
   if (!lease_expirations_.empty()) {
-    const TimeDuration duration = lease_expirations_.begin()->first - MonotonicTimePoint::now();
-    tport_->lease_expiration_event_->schedule(std::max(duration, minimum_cleanup_separation_));
+    const TimeDuration duration = lease_expirations_.next_due() - MonotonicTimePoint::now();
+    const TimeDuration& minimum_delay = removed ? minimum_cleanup_separation_ : TimeDuration::zero_value;
+    tport_->lease_expiration_event_->schedule(std::max(duration, minimum_delay));
   }
 }
 
@@ -4644,7 +4628,6 @@ void Spdp::SpdpTransport::thread_status_task()
   List removed;
   TheServiceParticipant->get_thread_status_manager().harvest(last_thread_status_harvest_, running, removed);
   const MonotonicTimePoint now = MonotonicTimePoint::now();
-  last_thread_status_harvest_ = now;
   for (List::const_iterator i = removed.begin(); i != removed.end(); ++i) {
     DCPS::InternalThreadBuiltinTopicData data;
     data.thread_id = i->bit_key().c_str();

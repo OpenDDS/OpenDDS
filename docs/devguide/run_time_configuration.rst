@@ -116,6 +116,12 @@ In this case, the ``MY_DISCOVERY`` instance of ``RTPS_DISCOVERY`` will have a ``
 
        :sec:`Customization`
 
+   * - :ref:`run_time_configuration--security-plugin-options`
+
+     - :sec:`security_plugin`
+
+       :sec:`security`
+
    * - Other
 
      - :sec:`ice`
@@ -548,6 +554,16 @@ For example:
 
       ``$file`` uses a transport configuration that includes all transport instances defined in the configuration file.
 
+  .. prop:: DCPSGlobalSecurityConfig=<name>
+    :default: Empty
+
+    When :prop:`DCPSSecurity` is enabled in a security-enabled build, factory
+    initialization loads the plugins selected by the named :sec:`security` section
+    and makes that configuration the process-wide default for Domain Participants.
+    This replaces any default the application set with ``TheSecurityRegistry->default_config(...)``
+    before creating the factory. OpenDDS warns and ignores this setting when security is disabled.
+    Calling ``TheSecurityRegistry->load_security_configuration()`` later doesn't change the default.
+
   .. prop:: DCPSInfoRepo=<objref>
     :default: ``file://repo.ior``
 
@@ -591,6 +607,24 @@ For example:
       See :ref:`debug log level <log-debug>`
 
     See :ref:`run_time_configuration--logging` for details.
+
+  .. prop:: DCPSMaxNestingDepth=<n>
+    :default: ``256``
+
+    The maximum depth of nested structs, unions, and collections read from a received sample, a ``TypeObject``, or JSON input for dynamic data.
+    Content filter and query expressions are limited to the same number of parentheses and ``AND``, ``OR``, and ``NOT`` operators.
+    Building a ``DynamicType`` from types received from a peer is limited to this many levels of type references (through members, elements, aliases, and base types), and the type is rejected if its structs, unions, and arrays are nested by value deeper than this.
+    Input that exceeds the limit is rejected, which prevents stack exhaustion from deeply nested or recursive data.
+    The readers count levels slightly differently (for example, generated code doesn't count collections of primitives), so data right at the limit may be accepted by one and rejected by another.
+    Increase it if an application uses deeper recursive data.
+
+  .. prop:: DCPSMaxTypeObjectsPerParticipant=<n>
+    :default: ``10000``
+
+    The maximum number of ``TypeObject``\s received through the TypeLookup service that are cached for each remote participant.
+    The limit applies to each participant separately, so the total grows with the number of participants.
+    A reply that would go over this is dropped, so ``0`` caches nothing from peers.
+    ``TypeObject``\s received from a participant are removed once every participant that sent them has been removed, unless the application got a ``DynamicType`` that uses them.
 
   .. prop:: DCPSMonitor=<boolean>
     :default: ``0``
@@ -675,6 +709,22 @@ For example:
       The default, correct encoding is used.
       Once all applications are using both OpenDDS 3.18 or later and ``ReadOldFormat``, then ``Normal`` can be used.
 
+  .. prop:: DCPSValidateTypeObjects=0|1
+    :default: ``1``
+
+    Only cache a ``TypeObject`` received through the TypeLookup service if hashing it gives the ``TypeIdentifier`` it was sent with.
+    The members of a strongly connected component are only cached together, after hashing all of them gives the component's ``TypeIdentifier``.
+    A mapping from a complete to a minimal ``TypeIdentifier`` is only cached if converting the complete ``TypeObject`` gives that minimal ``TypeIdentifier``.
+    A ``TypeObject`` or mapping that doesn't match is dropped, and a match waiting on it fails.
+    When :prop:`DCPSTypeObjectEncoding` isn't ``Normal``, hashes of the incorrect encoding are also accepted.
+    Setting this to ``0`` skips these hash checks, which might be needed for peers that compute ``TypeIdentifier``\s differently.
+    Incomplete strongly connected components are still dropped.
+
+  .. prop:: DCPSWarnLikeCharacterClasses=<boolean>
+    :default: ``1``
+
+    When the value is ``1``, setting an expression parameter that is used as a ``like`` pattern and has a :ref:`character class <content_subscription_profile--filter-expression-extensions>` logs a warning, since data writers from other DDS implementations treat the ``[`` as a plain character.
+
   .. prop:: ORBLogFile=<path>
     :default: Output to standard error stream on most platforms
 
@@ -698,7 +748,7 @@ For example:
       Verbose, in addition to "lite" has host name, PID, program name
 
   .. prop:: pool_size=<n_bytes>
-    :default: ``41943040`` bytes (40 MiB)
+    :default: ``16777216`` bytes (16 MiB)
 
     Size of :ref:`safety_profile` memory pool, in bytes.
 
@@ -2472,6 +2522,104 @@ The second implicit transport configuration is defined whenever an OpenDDS confi
 It is given the same name as the file being read and includes all the transport instances defined in that file, in the alphabetical order of their names.
 The user can most easily utilize this configuration by using the :val:`DCPSGlobalTransportConfig=$file` option in the same file.
 
+.. _run_time_configuration--security-plugin-options:
+
+External Security Plugins
+=========================
+
+OpenDDS Security plugins can be supplied by dynamic libraries implementing
+the C++ interfaces from ``DdsSecurityCore.idl``. The loader class is an
+``ACE_Service_Object`` whose ``init`` method registers a
+``SecurityPluginInst`` with ``TheSecurityRegistry``. The plugin name in the
+two sections below must match the name passed to ``register_plugin``.
+Build plugins against the same OpenDDS version and build configuration as the application.
+The plugin interfaces do not provide a stable ABI across builds.
+
+Treat all configuration sources as trusted input. Configuration files, ``OPENDDS_*``
+environment variables, ``-OpenDDS*`` and ``-DCPS*`` command-line arguments, and
+configuration APIs can select native code to load into the process.
+Plugin and loader names must be C identifiers. Library values
+may contain letters, digits, ``_``, ``-``, ``.``, ``+``, directory separators,
+and a Windows drive separator after the leading drive letter, but no whitespace
+or service-directive metacharacters.
+
+.. sec:: security_plugin/<plugin_name>
+
+  .. prop:: Library=<library>
+    :required:
+
+    Dynamic library name or path, without the platform-specific prefix or
+    suffix when using the platform loader search path.
+
+  .. prop:: Loader=<class_name>
+    :required:
+
+    Name of the ``ACE_Service_Object`` loader class. The library must export
+    its ACE factory using ``ACE_FACTORY_DEFINE``.
+
+.. sec:: security/<config_name>
+
+  Factory initialization applies this section only when :prop:`[common]DCPSGlobalSecurityConfig`
+  selects its case-sensitive name and security is enabled. Declaring a section alone
+  leaves the default configuration in place and does not load its plugins.
+  Applications can also request a configuration explicitly with ``TheSecurityRegistry->create_config(name)``.
+  When security is disabled, factory initialization doesn't read the ``[security]`` or ``[security_plugin]`` sections.
+  An application that enables security after creating the factory must call ``TheSecurityRegistry->load_security_configuration()`` before using these sections.
+  If a section changes and the sections are loaded again, its configuration is created again from the new values the next time it's requested.
+  If a section is removed, requesting its configuration fails.
+  Domain Participants already using the old configuration keep its plugins, and so does the process-wide default until it's set again.
+  Avoid section names that extend another section's name, such as ``a`` and ``aB``, because names are case-insensitive and ``aB`` is stored like ``a_b``:
+  properties of ``a`` named ``B`` or starting with ``B_`` are treated as belonging to ``aB``.
+
+  .. prop:: AuthConfig=<plugin_name>
+    :default: ``BuiltIn``
+
+    Plugin providing the Authentication interface.
+
+  .. prop:: AccessCtrlConfig=<plugin_name>
+    :default: ``BuiltIn``
+
+    Plugin providing the AccessControl interface.
+
+  .. prop:: CryptoConfig=<plugin_name>
+    :default: ``BuiltIn``
+
+    Plugin providing the CryptoKeyFactory, CryptoKeyExchange, and
+    CryptoTransform interfaces.
+
+  .. prop:: UtilityConfig=<plugin_name>
+    :default: ``BuiltIn``
+
+    Plugin providing OpenDDS's security Utility interface.
+
+  Applications can read other entries through ``SecurityConfig::get_properties()``.
+  The configuration store converts names to uppercase and punctuation to underscores.
+  OpenDDS does not forward these entries to plugins. Supply plugin properties
+  such as ``dds.sec.*`` through participant QoS to preserve their exact names.
+
+For example, an external authentication implementation can be combined with
+the built-in access-control and cryptography implementations:
+
+.. code-block:: ini
+
+    [common]
+    DCPSSecurity=1
+    DCPSGlobalSecurityConfig=pqsec
+
+    [security_plugin/PQSec]
+    Library=OpenDDS_PQSec
+    Loader=PQSecPluginLoader
+
+    [security/pqsec]
+    AuthConfig=PQSec
+    AccessCtrlConfig=BuiltIn
+    CryptoConfig=BuiltIn
+    UtilityConfig=BuiltIn
+
+For static builds, link each selected plugin into the application and register it
+before calling ``TheParticipantFactoryWithArgs`` or otherwise obtaining the participant factory.
+Factory initialization can then select the registered plugins through the same ``[security]`` section.
+
 .. _run_time_configuration--transport-instance-options:
 
 Transport Instance Properties
@@ -2786,12 +2934,12 @@ This transport has the following restrictions:
     The maximum number of milliseconds to wait before giving up on a repair response (reliable only).
 
   .. prop:: port_offset=<n>
-    :default: ``49152``
+    :default: ``7405``
 
     Used to set the port number when not specifying a group address.
     When a group address is specified, the port number within it is used.
     If no group address is specified, the port offset is used as a port number.
-    This value should not be set less than ``49152``.
+    Avoid ports in the operating system's ephemeral range (by default ``49152``-``65535`` on Windows and macOS and ``32768``-``60999`` on Linux), since they can be reserved or already in use.
 
   .. prop:: rcv_buffer_size=<n>
     :default: ``0`` (system default buffer size)
