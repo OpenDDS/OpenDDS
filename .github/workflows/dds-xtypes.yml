@@ -11,6 +11,10 @@ jobs:
 
   Linux:
     runs-on: ubuntu-22.04
+    env:
+      CONFIGURE_OPTIONS: --optimize --no-debug --static --no-inline --xerces3
+      OPENDDS_TARGETS: OpenDDS_Rtps_Udp OpenDDS_XTypes_Xml
+      APT_PACKAGES: libxerces-c-dev
     steps:
     - name: checkout OpenDDS
       uses: actions/checkout@v7
@@ -49,24 +53,24 @@ jobs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y libxerces-c-dev
+        sudo apt-get install -y $APT_PACKAGES
     - name: configure OpenDDS
       run: |
         cd OpenDDS
-        ./configure --optimize --no-debug --static --no-inline --xerces3
+        ./configure $CONFIGURE_OPTIONS
         tools/scripts/show_build_config.pl
     - uses: ammaraskar/gcc-problem-matcher@0.3.0
     - name: build OpenDDS
       shell: bash
       run: |
         cd OpenDDS
-        make -j4 OpenDDS_Rtps_Udp OpenDDS_XTypes_Xml
+        make -j4 $OPENDDS_TARGETS
     - name: build test_main
       shell: bash
       run: |
         . OpenDDS/setenv.sh
         cd dds-xtypes/src/cxx/opendds-cmake
-        cmake -S . -B build -DOpenDDS_DIR="$GITHUB_WORKSPACE/OpenDDS/cmake"
+        cmake -S . -B build -DOpenDDS_DIR="$DDS_ROOT/cmake"
         cmake --build build -- -j4
     - name: rename test_main artifact
       shell: bash
@@ -77,8 +81,17 @@ jobs:
         cp dds-xtypes/src/cxx/opendds-cmake/build/shape_main \
           dds-xtypes/src/cxx/opendds-cmake/build/${EXECUTABLE}
         echo "EXECUTABLE=$EXECUTABLE" >> $GITHUB_ENV
+    - name: write build record
+      shell: bash
+      run: |
+        OpenDDS/.github/workflows/write_interop_build_record.sh dds-xtypes src/cxx/opendds-cmake \
+          dds-xtypes/src/cxx/opendds-cmake/build/${EXECUTABLE} \
+          dds-xtypes/src/cxx/opendds-cmake/build/${EXECUTABLE}_build_record.md \
+          '-DOpenDDS_DIR="$DDS_ROOT/cmake"'
     - name: upload test_main artifact
       uses: actions/upload-artifact@v7
       with:
         name: ${{ env.EXECUTABLE }}
-        path: dds-xtypes/src/cxx/opendds-cmake/build/${{ env.EXECUTABLE }}
+        path: |
+          dds-xtypes/src/cxx/opendds-cmake/build/${{ env.EXECUTABLE }}
+          dds-xtypes/src/cxx/opendds-cmake/build/${{ env.EXECUTABLE }}_build_record.md

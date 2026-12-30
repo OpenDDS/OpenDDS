@@ -11,6 +11,9 @@ jobs:
 
   Linux:
     runs-on: ubuntu-22.04
+    env:
+      CONFIGURE_OPTIONS: --optimize --no-debug --static --no-inline
+      OPENDDS_TARGETS: OpenDDS_Rtps_Udp
     steps:
     - name: checkout OpenDDS
       uses: actions/checkout@v7
@@ -47,14 +50,14 @@ jobs:
     - name: configure OpenDDS
       run: |
         cd OpenDDS
-        ./configure --optimize --no-debug --static --no-inline
+        ./configure $CONFIGURE_OPTIONS
         tools/scripts/show_build_config.pl
     - uses: ammaraskar/gcc-problem-matcher@0.3.0
     - name: build OpenDDS
       shell: bash
       run: |
         cd OpenDDS
-        make -j4 OpenDDS_Rtps_Udp
+        make -j4 $OPENDDS_TARGETS
     - name: build shape_main
       shell: bash
       run: |
@@ -67,10 +70,20 @@ jobs:
       run: |
         OPENDDS_VERSION=$(sed -n 's/^#define OPENDDS_VERSION "\(.*\)"/\1/p' OpenDDS/dds/Version.h)
         echo "OPENDDS_VERSION=$OPENDDS_VERSION" >> $GITHUB_ENV
+        EXECUTABLE=opendds-${OPENDDS_VERSION}_shape_main_linux
         cp dds-rtps/srcCxx/opendds-cmake/build/shape_main \
-          dds-rtps/srcCxx/opendds-cmake/build/opendds-${OPENDDS_VERSION}_shape_main_linux
+          dds-rtps/srcCxx/opendds-cmake/build/${EXECUTABLE}
+        echo "EXECUTABLE=$EXECUTABLE" >> $GITHUB_ENV
+    - name: write build record
+      shell: bash
+      run: |
+        OpenDDS/.github/workflows/write_interop_build_record.sh dds-rtps srcCxx/opendds-cmake \
+          dds-rtps/srcCxx/opendds-cmake/build/${EXECUTABLE} \
+          dds-rtps/srcCxx/opendds-cmake/build/${EXECUTABLE}_build_record.md
     - name: upload shape_main artifact
       uses: actions/upload-artifact@v7
       with:
-        name: opendds-${{ env.OPENDDS_VERSION }}_shape_main_linux
-        path: dds-rtps/srcCxx/opendds-cmake/build/opendds-${{ env.OPENDDS_VERSION }}_shape_main_linux
+        name: ${{ env.EXECUTABLE }}
+        path: |
+          dds-rtps/srcCxx/opendds-cmake/build/${{ env.EXECUTABLE }}
+          dds-rtps/srcCxx/opendds-cmake/build/${{ env.EXECUTABLE }}_build_record.md
