@@ -504,11 +504,28 @@ struct GeneratorBase {
         "    return this->_u." << name << " == rhs._u." << name << ";\n";
     } else if (cls & CL_STRING) {
       ss <<
-        "    return std::strcmp (this->_u." << name << ", rhs._u." << name << ") == 0 ;\n";
+        "    if (!this->_u." << name << " || !rhs._u." << name << ") {\n"
+        "      return this->_u." << name << " == rhs._u." << name << ";\n"
+        "    }\n"
+        "    return std::strcmp(this->_u." << name << ", rhs._u." << name << ") == 0;\n";
     } else if (cls & CL_ARRAY) {
-      // TODO
+      // NestedForLoops writes to impl_, so the null check has to go there too.
+      be_global->impl_ <<
+        "    if (!this->_u." << name << " || !rhs._u." << name << ") {\n"
+        "      return this->_u." << name << " == rhs._u." << name << ";\n"
+        "    }\n";
+      {
+        std::string indent("    ");
+        NestedForLoops nfl("int", "i",
+          dynamic_cast<AST_Array*>(actual_field_type), indent, true);
+        be_global->impl_ <<
+          indent << "if (this->_u." << name << nfl.index_ << " != rhs._u."
+          << name << nfl.index_ << ") {\n" <<
+          indent << "  return false;\n" <<
+          indent << "}\n";
+      }
       ss <<
-        "    return false;\n";
+        "    return true;\n";
     } else if (cls & (CL_STRUCTURE | CL_UNION | CL_SEQUENCE | CL_MAP | CL_FIXED)) {
       ss <<
         "    return *this->_u." << name << " == *rhs._u." << name << ";\n";
