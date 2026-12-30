@@ -803,10 +803,79 @@ sub get_last_workflow_run {
   return $run;
 }
 
+sub get_upload_release {
+  my $settings = shift();
+  my $workflow = shift();
+
+  # The interop repos take uploads in the release marked as Latest, which is
+  # the one open for the current test cycle. Our own artifacts go in the
+  # release for this version.
+  my $ph = $settings->{pithub};
+  my $which = $workflow->{upload_to_latest} ? 'latest' : "tags/$settings->{git_tag}";
+  my $response = $ph->request(
+    method => 'GET',
+    path => "/repos/$ph->{user}/$ph->{repo}/releases/$which",
+  );
+  check_pithub_result($response);
+  return $response->content;
+}
+
+sub replace_opendds_build_records {
+  my $body = shift();
+  my $records = shift();
+
+  # Drop earlier OpenDDS build records. A record goes from its "### `opendds"
+  # heading to the next heading outside of a code block.
+  my @kept;
+  my $in_record = 0;
+  my $in_code = 0;
+  for my $line (split(/\r?\n/, $body // '', -1)) {
+    if (!$in_code && $line =~ /^#{1,3} /) {
+      $in_record = $line =~ /^### `opendds/i;
+    }
+    $in_code = !$in_code if ($line =~ /^\s*```/);
+    push(@kept, $line) if (!$in_record);
+  }
+  my $kept = join("\n", @kept);
+  $kept =~ s/\s+$//;
+
+  my @parts = grep { length } ($kept, map { my $r = $_; $r =~ s/\s+$//; $r } @{$records});
+  return join("\n\n", @parts) . "\n";
+}
+
+sub update_interop_release_notes {
+  my $settings = shift();
+  my $release = shift();
+  my $record_paths = shift();
+
+  my @records = map { read_file($_) } @{$record_paths};
+  my $old = $release->{body} // '';
+  my $new = replace_opendds_build_records($old, \@records);
+  my $normalized_old = $old;
+  $normalized_old =~ s/\r\n/\n/g;
+  if ($new eq $normalized_old) {
+    print("The release notes already have the OpenDDS build record\n");
+    return;
+  }
+
+  print("Release notes for $release->{html_url} with the new OpenDDS build record:\n",
+    "-" x 80, "\n$new", "-" x 80, "\n");
+  if (!yes_no("Update the release notes?")) {
+    print("Add the build record by hand from:\n", map({"  $_\n"} @{$record_paths}));
+    return;
+  }
+  my $result = $settings->{pithub}->repos->releases->update(
+    release_id => $release->{id},
+    data => {body => $new},
+  );
+  check_pithub_result($result);
+}
+
 sub upload_artifacts_from_workflow {
   my $settings = shift();
   my $workflow = shift();
 
+  print("\n$workflow->{name}:\n");
   my $ws_subdir = "$settings->{workspace}/$workflow->{name}";
   if (-d $ws_subdir) {
     remove_tree($ws_subdir);
@@ -819,15 +888,33 @@ sub upload_artifacts_from_workflow {
   # Get the last run, but only if it was successful
   my $run = get_last_workflow_run($settings, $workflow->{name});
   if (!defined($run)) {
-    trace("No $workflow run found!");
+    trace("No $workflow->{name} run found!");
   }
   if ($run->{status} ne 'completed') {
     print("Its status is $run->{status}, run this again when it finishes successfully.\n");
-    exit(0);
+    return 0;
   }
   if ($run->{conclusion} ne 'success') {
     trace("Its conclusion is $run->{conclusion}\n",
       "Try rerunning the specfic job that failed?\n");
+  }
+
+  # Get the release of the repo to upload to
+  my $upload_settings = $settings;
+  if (defined($workflow->{pithub_override})) {
+    my %override = %{$workflow->{pithub_override}};
+    if ($settings->{mock}) {
+      # Upload to the mock organization's fork instead of the real repo
+      $override{user} = $settings->{github_user};
+    }
+    $upload_settings = new_pithub($settings, %override, needs_token => 1);
+  }
+  my $upload_release = get_upload_release($upload_settings, $workflow);
+  print("Uploading to $upload_release->{html_url}\n");
+  if (defined($workflow->{confirm}) &&
+      !$workflow->{confirm}($upload_settings, $workflow, $upload_release)) {
+    print("Skipping $workflow->{name}\n");
+    return 0;
   }
 
   # Get the artifacts from that run
@@ -856,14 +943,6 @@ sub upload_artifacts_from_workflow {
     ) or trace("Could not download $artifact->{name}");
   }
 
-  # Get the release of the repo to upload to
-  my $upload_settings = $settings;
-  if (defined($workflow->{pithub_override})) {
-    $upload_settings = new_pithub($settings, %{$workflow->{pithub_override}}, needs_token => 1);
-  }
-  # TODO: This probably shouldn't assume we will always want the first release.
-  my $upload_release = get_github_releases($upload_settings)->first;
-
   # Get existing aritfacts in the release
   my $assets_ph = $upload_settings->{pithub}->repos->releases->assets;
   my $assets_result = $assets_ph->list(release_id => $upload_release->{id});
@@ -875,9 +954,10 @@ sub upload_artifacts_from_workflow {
 
   # Prepare and archive
   my @to_upload = ();
+  my @records = ();
   for my $artifact (@artifacts) {
     my $os_name;
-    if ($artifact->{name} =~ /^(.*)_artifact$/) {
+    if ($artifact->{name} =~ $workflow->{artifact_re}) {
       $os_name = $1;
     }
     else {
@@ -893,7 +973,7 @@ sub upload_artifacts_from_workflow {
     extract_archive($artifact->{path}, $dir_path) or
       trace("Extract artifact failed");
 
-    $workflow->{prepare}($upload_settings, $workflow, $os_name, $dir_path);
+    $workflow->{prepare}($upload_settings, $workflow, $os_name, $dir_path, \@records);
 
     print("Archiving $name...\n");
     my $arc_ext;
@@ -928,13 +1008,118 @@ sub upload_artifacts_from_workflow {
   }
   github_upload_assets($upload_settings, \@to_upload, \%asset_details, $upload_release->{id},
     "\nGithub upload failed, try again");
+
+  if (defined($workflow->{after_upload})) {
+    $workflow->{after_upload}($upload_settings, $workflow, $upload_release, \@records);
+  }
+
+  return 1;
 }
 
 my $shapes_workflow = 'ishapes';
 my $rtps_interop_test_workflow = 'dds-rtps';
+my $xtypes_interop_test_workflow = 'dds-xtypes';
+
+# The OMG interop repos (omg-dds/dds-rtps and omg-dds/dds-xtypes) have the same
+# process for uploading executables. The workflows build one executable named
+# like opendds-X.Y.Z_KIND_OS and a build record for the release notes.
+sub interop_workflow {
+  my $name = shift();
+  my $kind = shift();
+
+  return {
+    name => $name,
+    pithub_override => {user => 'omg-dds', repo => $name},
+    upload_to_latest => 1,
+    no_dir => 1,
+    always_zip => 1,
+    artifact_re => qr/_${kind}_(\w+)$/,
+    arc_name => sub {
+      my $settings = shift();
+      my $workflow = shift();
+      my $os_name = shift();
+
+      return lc("${base_name_prefix}$settings->{version}_${kind}_${os_name}");
+    },
+    confirm => sub {
+      my $settings = shift();
+      my $workflow = shift();
+      my $release = shift();
+
+      my $repo_url = "https://github.com/$settings->{github_user}/$name";
+      print(
+        "$name only accepts new executables until the deadlines of the open test cycle.\n",
+        "Check them in the release notes of $release->{html_url}\n",
+        "and in the \"Release: ...\" announcement issue, and the rules in\n",
+        "$repo_url/blob/master/RELEASE_PROCESS.md\n");
+      return yes_no("Upload to \"$release->{name}\"?");
+    },
+    prepare => sub {
+      my $settings = shift();
+      my $workflow = shift();
+      my $os_name = shift();
+      my $dir_path = shift();
+      my $records = shift();
+
+      my $name = $workflow->{arc_name}($settings, $workflow, $os_name);
+      my $exec = "$dir_path/$name";
+      $exec .= '.exe' if ($os_name =~ /windows/i);
+      trace("Expected $exec in the artifact") if (!-f $exec);
+      if ($os_name =~ /linux/i) {
+        chmod(0755, $exec) or trace("Failed to chmod $exec: $!");
+      }
+
+      # The build record goes in the release notes, not in the archive
+      my $record = "$dir_path/${name}_build_record.md";
+      if (-f $record) {
+        my $moved = dirname($dir_path) . "/${name}_build_record.md";
+        rename($record, $moved) or trace("Failed to move $record: $!");
+        push(@{$records}, $moved);
+      }
+      else {
+        print("WARNING: No build record in the artifact, add one to the release notes by hand\n");
+      }
+    },
+    before_upload => sub {
+      my $settings = shift();
+      my $workflow = shift();
+      my $to_upload = shift();
+      my $asset_details = shift();
+      my $release_id = shift();
+
+      # Remove ONLY existing OpenDDS assets of other versions, since the test
+      # workflow expects one executable per vendor.
+      my $current = lc("${base_name_prefix}$settings->{version}_");
+      my $assets_ph = $settings->{pithub}->repos->releases->assets;
+      my $result = $assets_ph->list(release_id => $release_id);
+      check_pithub_result($result);
+      my @assets_to_remove = ();
+      while (my $existing_asset = $result->next) {
+        my $asset_name = $existing_asset->{name};
+        if ($asset_name =~ /^opendds/i && index(lc($asset_name), $current) != 0) {
+          push(@assets_to_remove, [$asset_name, $existing_asset->{id}]);
+        }
+      }
+      foreach my $asset (@assets_to_remove) {
+        print("Remove existing asset $asset->[0]\n");
+        check_pithub_result($assets_ph->delete(asset_id => $asset->[1]));
+      }
+    },
+    after_upload => sub {
+      my $settings = shift();
+      my $workflow = shift();
+      my $release = shift();
+      my $records = shift();
+
+      update_interop_release_notes($settings, $release, $records) if (@{$records});
+    },
+  };
+}
+
 my @workflows = (
   {
     name => $shapes_workflow,
+    artifact_re => qr/^(.*)_artifact$/,
     arc_name => sub {
       my $settings = shift();
       my $workflow = shift();
@@ -962,66 +1147,21 @@ my @workflows = (
       }
     }
   },
-  {
-    name => $rtps_interop_test_workflow,
-    pithub_override => {user => 'omg-dds', repo => 'dds-rtps'},
-    no_dir => 1,
-    always_zip => 1,
-    arc_name => sub {
-      my $settings = shift();
-      my $workflow = shift();
-      my $os_name = shift();
-
-      return lc("${base_name_prefix}$settings->{version}_shape_main_${os_name}");
-    },
-    prepare => sub {
-      my $settings = shift();
-      my $workflow = shift();
-      my $os_name = shift();
-      my $dir_path = shift();
-
-      my $orig = "$dir_path/shape_main";
-      my $ext = '';
-      if ($os_name =~ /linux/i) {
-        chmod(0755, $orig) or trace("Failed to chmod $orig: $!");
-      }
-      elsif ($os_name =~ /windows/i) {
-        $ext = '.exe';
-      }
-      $orig .= $ext;
-      my $exec = "$dir_path/" . $workflow->{arc_name}($settings, $workflow, $os_name) . $ext;
-      rename($orig, $exec) or trace("Failed rename $orig to $exec: $!");
-    },
-    before_upload => sub {
-      my $settings = shift();
-      my $workflow = shift();
-      my $to_upload = shift();
-      my $asset_details = shift();
-      my $release_id = shift();
-
-      # Remove ONLY existing OpenDDS asssets
-      my $assets_ph = $settings->{pithub}->repos->releases->assets;
-      my $result = $assets_ph->list(release_id => $release_id);
-      check_pithub_result($result);
-      my @assets_to_remove = ();
-      while (my $existing_asset = $result->next) {
-        if ($existing_asset->{name} =~ /^opendds/i) {
-          push(@assets_to_remove, [$existing_asset->{name}, $existing_asset->{id}]);
-        }
-      }
-      foreach my $asset (@assets_to_remove) {
-        print("Remove existing asset $asset->[0]\n");
-        check_pithub_result($assets_ph->delete(asset_id => $asset->[1]));
-      }
-    },
-  },
+  interop_workflow($rtps_interop_test_workflow, 'shape_main'),
+  interop_workflow($xtypes_interop_test_workflow, 'test_main'),
 );
 
 sub upload_artifacts {
   my $settings = shift();
 
+  my @pending = ();
   foreach my $workflow (@workflows) {
-    upload_artifacts_from_workflow($settings, $workflow);
+    if (!upload_artifacts_from_workflow($settings, $workflow)) {
+      push(@pending, $workflow->{name});
+    }
+  }
+  if (@pending) {
+    print("\nNot uploaded: ", join(', ', @pending), "\n");
   }
 }
 
@@ -3084,6 +3224,31 @@ sub remedy_trigger_rtps_interop_test_build {
 
 ############################################################################
 
+sub verify_trigger_xtypes_interop_test_build {
+  my $settings = shift();
+
+  my $run = get_last_workflow_run($settings, $xtypes_interop_test_workflow);
+  if (!defined($run)) {
+    return 0;
+  }
+  return 1;
+}
+
+sub message_trigger_xtypes_interop_test_build {
+  my $settings = shift();
+  return "XTypes Interop Test GitHub Actions workflow has to be triggered";
+}
+
+sub remedy_trigger_xtypes_interop_test_build {
+  my $settings = shift();
+
+  trigger_workflow_run($settings, $xtypes_interop_test_workflow);
+
+  return 1;
+}
+
+############################################################################
+
 sub verify_release_occurred_flag {
   my $settings = shift();
 
@@ -3587,6 +3752,14 @@ my @release_steps = (
     verify => sub{verify_trigger_rtps_interop_test_build(@_)},
     message => sub{message_trigger_rtps_interop_test_build(@_)},
     remedy => sub{remedy_trigger_rtps_interop_test_build(@_)},
+    post_release => 1,
+    skip => $global_settings{skip_github} || !$global_settings{is_highest_version},
+  },
+  {
+    name => 'Trigger XTypes Interop Test Build',
+    verify => sub{verify_trigger_xtypes_interop_test_build(@_)},
+    message => sub{message_trigger_xtypes_interop_test_build(@_)},
+    remedy => sub{remedy_trigger_xtypes_interop_test_build(@_)},
     post_release => 1,
     skip => $global_settings{skip_github} || !$global_settings{is_highest_version},
   },
