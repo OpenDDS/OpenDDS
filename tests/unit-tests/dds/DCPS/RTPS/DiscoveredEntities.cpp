@@ -38,7 +38,7 @@ TEST(dds_DCPS_RTPS_DiscoveredEntities, DiscoveredParticipant_ctor)
     EXPECT_EQ(uut.auth_state_, AUTH_STATE_HANDSHAKE);
     EXPECT_EQ(uut.handshake_state_, HANDSHAKE_STATE_BEGIN_HANDSHAKE_REQUEST);
     EXPECT_EQ(uut.is_requester_, false);
-    EXPECT_EQ(uut.auth_req_sequence_number_, 0);
+    EXPECT_EQ(uut.reauth_retried_, false);
     EXPECT_EQ(uut.handshake_sequence_number_, 0);
     EXPECT_EQ(uut.identity_handle_, DDS::HANDLE_NIL);
     EXPECT_EQ(uut.handshake_handle_, DDS::HANDLE_NIL);
@@ -94,7 +94,7 @@ TEST(dds_DCPS_RTPS_DiscoveredEntities, DiscoveredParticipant_ctor)
     EXPECT_EQ(uut.auth_state_, AUTH_STATE_HANDSHAKE);
     EXPECT_EQ(uut.handshake_state_, HANDSHAKE_STATE_BEGIN_HANDSHAKE_REQUEST);
     EXPECT_EQ(uut.is_requester_, false);
-    EXPECT_EQ(uut.auth_req_sequence_number_, 0);
+    EXPECT_EQ(uut.reauth_retried_, false);
     EXPECT_EQ(uut.handshake_sequence_number_, 0);
     EXPECT_EQ(uut.identity_handle_, DDS::HANDLE_NIL);
     EXPECT_EQ(uut.handshake_handle_, DDS::HANDLE_NIL);

@@ -445,15 +445,7 @@ Spdp::shutdown()
 
     for (DiscoveredParticipantIter part = participants_.begin(); part != participants_.end(); ++part) {
 #if OPENDDS_CONFIG_SECURITY
-      DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
-      if (sedp_endpoint) {
-        stop_ice(sedp_endpoint, part->first, part->second.pdata_.participantProxy.availableBuiltinEndpoints,
-                 part->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
-      }
-      DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
-      if (spdp_endpoint) {
-        ice_agent_->stop_ice(spdp_endpoint, guid_, part->first);
-      }
+      stop_participant_ice(part);
       purge_handshake_deadlines(part);
 #endif
       purge_discovered_participant(part);
@@ -978,7 +970,7 @@ Spdp::handle_participant_data(DCPS::MessageId id,
             match_unauthenticated(iter);
           }
         } else if (iter->second.auth_state_ == AUTH_STATE_AUTHENTICATED) {
-          if (!match_authenticated(guid, iter)) {
+          if (!match_authenticated(guid, iter) && iter != participants_.end()) {
             purge_discovered_participant(iter);
             participants_.erase(iter);
             iter = participants_.end();
@@ -1021,15 +1013,7 @@ Spdp::handle_participant_data(DCPS::MessageId id,
 
     if (id == DCPS::DISPOSE_INSTANCE || id == DCPS::DISPOSE_UNREGISTER_INSTANCE) {
 #if OPENDDS_CONFIG_SECURITY
-      DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
-      if (sedp_endpoint) {
-        stop_ice(sedp_endpoint, iter->first, iter->second.pdata_.participantProxy.availableBuiltinEndpoints,
-                 iter->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
-      }
-      DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
-      if (spdp_endpoint) {
-        ice_agent_->stop_ice(spdp_endpoint, guid_, iter->first);
-      }
+      stop_participant_ice(iter);
       purge_handshake_deadlines(iter);
 #endif
 #ifndef DDS_HAS_MINIMUM_BIT
@@ -1259,16 +1243,17 @@ Spdp::handle_auth_request(const DDS::Security::ParticipantStatelessMessage& msg)
   DiscoveredParticipantMap::iterator iter = participants_.find(guid);
 
   if (iter != participants_.end()) {
-    if (msg.message_identity.sequence_number <= iter->second.auth_req_sequence_number_) {
+    // The sequence number isn't authenticated, so detect resends by content.
+    if (msg.message_data[0] == iter->second.remote_auth_request_token_) {
       if (DCPS::security_debug.auth_debug) {
         ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) {auth_debug} DEBUG: Spdp::handle_auth_request() - ")
-                   ACE_TEXT("Dropped due to old sequence number\n")));
+                   ACE_TEXT("Dropped duplicate\n")));
       }
       return;
     }
 
     iter->second.remote_auth_request_token_ = msg.message_data[0];
-    iter->second.auth_req_sequence_number_ = msg.message_identity.sequence_number;
+    iter->second.reauth_retried_ = false;
 
     attempt_authentication(iter, false);
   }
@@ -1443,6 +1428,7 @@ Spdp::attempt_authentication(const DiscoveredParticipantIter& iter, bool from_di
   }
 
   // Reset.
+  dp.handshake_sequence_number_ = 0;
   purge_handshake_deadlines(iter);
   dp.handshake_deadline_ = DCPS::MonotonicTimePoint::now() + max_auth_time_;
   handshake_deadlines_.insert(std::make_pair(dp.handshake_deadline_, guid));
@@ -1539,6 +1525,24 @@ Spdp::attempt_authentication(const DiscoveredParticipantIter& iter, bool from_di
   }
 }
 
+namespace {
+  void record_handshake_sequence_number(DiscoveredParticipant& dp,
+                                        const DDS::Security::ParticipantStatelessMessage& msg,
+                                        DDS::Security::ValidationResult_t vr)
+  {
+    // Only messages the plugin accepted may advance the sequence number.
+    switch (vr) {
+    case DDS::Security::VALIDATION_OK:
+    case DDS::Security::VALIDATION_OK_FINAL_MESSAGE:
+    case DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE:
+      dp.handshake_sequence_number_ = msg.message_identity.sequence_number;
+      break;
+    default:
+      break;
+    }
+  }
+}
+
 void
 Spdp::handle_handshake_message(const DDS::Security::ParticipantStatelessMessage& msg)
 {
@@ -1606,6 +1610,9 @@ Spdp::handle_handshake_message(const DDS::Security::ParticipantStatelessMessage&
   dp.handshake_resend_falloff_.set(auth_resend_period_);
 
   if (dp.handshake_state_ == HANDSHAKE_STATE_DONE && !dp.is_requester_) {
+    if (!dp.handshake_msg_.message_data.length()) {
+      return;
+    }
     // Remote is still sending a reply, so resend the final.
     const GUID_t reader = make_id(iter->first, ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER);
     if (sedp_->write_stateless_message(dp.handshake_msg_, reader) != DDS::RETCODE_OK) {
@@ -1626,7 +1633,6 @@ Spdp::handle_handshake_message(const DDS::Security::ParticipantStatelessMessage&
   if (msg.message_identity.sequence_number <= iter->second.handshake_sequence_number_) {
     return;
   }
-  iter->second.handshake_sequence_number_ = msg.message_identity.sequence_number;
 
   switch (dp.handshake_state_) {
   case HANDSHAKE_STATE_DONE:
@@ -1676,6 +1682,7 @@ Spdp::handle_handshake_message(const DDS::Security::ParticipantStatelessMessage&
     const DDS::Security::ValidationResult_t vr =
       auth->begin_handshake_reply(dp.handshake_handle_, reply.message_data[0], dp.identity_handle_,
                                   identity_handle_, local_participant, se);
+    record_handshake_sequence_number(dp, msg, vr);
 
     switch (vr) {
     case DDS::Security::VALIDATION_OK: {
@@ -1763,6 +1770,7 @@ Spdp::handle_handshake_message(const DDS::Security::ParticipantStatelessMessage&
 
     DDS::Security::ValidationResult_t vr = auth->process_handshake(reply.message_data[0], msg.message_data[0],
                                                                    dp.handshake_handle_, se);
+    record_handshake_sequence_number(dp, msg, vr);
     switch (vr) {
     case DDS::Security::VALIDATION_FAILED: {
       if (DCPS::security_debug.auth_warn) {
@@ -1859,27 +1867,54 @@ Spdp::process_handshake_deadlines(const DCPS::MonotonicTimePoint& now)
 
     DiscoveredParticipantIter pit = participants_.find(pos->second);
     if (pit != participants_.end()) {
+      // An unauthenticated auth request can start a re-authentication, so its
+      // failure must not end the existing session.
+      const bool reauth = pit->second.auth_state_ == AUTH_STATE_AUTHENTICATED &&
+        pit->second.shared_secret_handle_ != 0;
+      // If we replied but got no final, the peer may have completed and dropped our old session.
+      const bool retry = reauth && !pit->second.reauth_retried_ && pit->second.is_requester_ &&
+        pit->second.handshake_state_ == HANDSHAKE_STATE_PROCESS_HANDSHAKE;
       if (DCPS::security_debug.auth_debug) {
         ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) {auth_debug} Spdp::process_handshake_deadlines() - ")
-                   ACE_TEXT("Removing discovered participant due to authentication timeout: %C\n"),
-                   DCPS::LogGuid(pos->second).c_str()));
+                   ACE_TEXT("Authentication timeout for %C, %C\n"),
+                   DCPS::LogGuid(pos->second).c_str(),
+                   retry ? "keeping existing session and resending auth request" :
+                   reauth ? "keeping existing session" : "removing or downgrading"));
       }
       const DCPS::MonotonicTimePoint ptime = pos->first;
-      if (!participant_sec_attr_.allow_unauthenticated_participants) {
-        DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
-        if (sedp_endpoint) {
-          stop_ice(sedp_endpoint, pit->first, pit->second.pdata_.participantProxy.availableBuiltinEndpoints,
-                   pit->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
+      if (reauth) {
+        purge_handshake_resends(pit);
+        if (pit->second.handshake_handle_ != DDS::HANDLE_NIL) {
+          DDS::Security::SecurityException se = {"", 0, 0};
+          Security::Authentication_var auth = security_config_->get_authentication();
+          auth->return_handshake_handle(pit->second.handshake_handle_, se);
+          pit->second.handshake_handle_ = DDS::HANDLE_NIL;
         }
-        DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
-        if (spdp_endpoint) {
-          ice_agent_->stop_ice(spdp_endpoint, guid_, pit->first);
+        pit->second.handshake_sequence_number_ = 0;
+        pit->second.remote_auth_request_token_ = DDS::Security::Token();
+        pit->second.handshake_msg_ = DDS::Security::ParticipantStatelessMessage();
+        pit->second.handshake_state_ = HANDSHAKE_STATE_DONE;
+        handshake_deadlines_.erase(pos);
+        if (retry) {
+          // A peer that lost the session restarts on our auth request; one that already has it drops it.
+          pit->second.reauth_retried_ = true;
+          DDS::Security::SecurityException se = {"", 0, 0};
+          const DDS::Security::ValidationResult_t vr = pre_check_auth(pit, se);
+          if (vr == DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE ||
+              vr == DDS::Security::VALIDATION_PENDING_HANDSHAKE_REQUEST) {
+            attempt_authentication(pit, true, &vr, &se);
+          }
         }
+      } else if (!participant_sec_attr_.allow_unauthenticated_participants) {
+        stop_participant_ice(pit);
         handshake_deadlines_.erase(pos);
         purge_discovered_participant(pit);
         participants_.erase(pit);
       } else {
         purge_handshake_resends(pit);
+        // The entry is kept, so let the peer's next auth request restart authentication.
+        pit->second.handshake_sequence_number_ = 0;
+        pit->second.remote_auth_request_token_ = DDS::Security::Token();
         set_auth_state(pit->second, AUTH_STATE_UNAUTHENTICATED);
         pit->second.handshake_state_ = HANDSHAKE_STATE_DONE;
         handshake_deadlines_.erase(pos);
@@ -2066,8 +2101,60 @@ MonotonicTimePoint Spdp::schedule_handshake_resend(const TimeDuration& time, con
 }
 
 bool
+Spdp::validate_remote_access(DiscoveredParticipant& dp, DDS::Security::PermissionsHandle& permissions_handle)
+{
+  DDS::Security::SecurityException se = {"", 0, 0};
+  Security::Authentication_var auth = security_config_->get_authentication();
+  Security::AccessControl_var access = security_config_->get_access_control();
+
+  if (!auth->get_authenticated_peer_credential_token(
+      dp.authenticated_peer_credential_token_, dp.handshake_handle_, se)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
+        ACE_TEXT("Spdp::validate_remote_access() - ")
+        ACE_TEXT("Unable to get authenticated peer credential token. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"),
+        se.code, se.minor_code, se.message.in()));
+    }
+    return false;
+  }
+
+  permissions_handle = access->validate_remote_permissions(
+    auth, identity_handle_, dp.identity_handle_,
+    dp.permissions_token_, dp.authenticated_peer_credential_token_, se);
+
+  if (participant_sec_attr_.is_access_protected &&
+      permissions_handle == DDS::HANDLE_NIL) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
+        ACE_TEXT("Spdp::validate_remote_access() - ")
+        ACE_TEXT("Unable to validate remote participant with access control plugin. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"),
+        se.code, se.minor_code, se.message.in()));
+    }
+    return false;
+  }
+
+  if (participant_sec_attr_.is_access_protected) {
+    if (!access->check_remote_participant(permissions_handle, domain_,
+        dp.pdata_.ddsParticipantDataSecure, se)) {
+      if (DCPS::security_debug.auth_warn) {
+        ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
+          ACE_TEXT("Spdp::validate_remote_access() - ")
+          ACE_TEXT("Remote participant check failed. Security Exception[%d.%d]: %C\n"),
+            se.code, se.minor_code, se.message.in()));
+      }
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool
 Spdp::match_authenticated(const DCPS::GUID_t& guid, DiscoveredParticipantIter& iter)
 {
+  iter->second.reauth_retried_ = false;
   if (iter->second.handshake_handle_ == DDS::HANDLE_NIL) {
     return true;
   }
@@ -2081,6 +2168,36 @@ Spdp::match_authenticated(const DCPS::GUID_t& guid, DiscoveredParticipantIter& i
   Security::HandleRegistry_rch handle_registry = security_config_->get_handle_registry(guid_);
 
   if (iter->second.shared_secret_handle_ != 0) {
+    // Re-authentication gets the same access control checks as the first one.
+    DDS::Security::PermissionsHandle permissions_handle = DDS::HANDLE_NIL;
+    if (!validate_remote_access(iter->second, permissions_handle)) {
+      if (DCPS::security_debug.auth_warn) {
+        ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
+                   ACE_TEXT("Spdp::match_authenticated() - ")
+                   ACE_TEXT("Re-authentication of %C failed access control, removing it\n"),
+                   DCPS::LogGuid(guid).c_str()));
+      }
+      if (permissions_handle != DDS::HANDLE_NIL) {
+        access->return_permissions_handle(permissions_handle, se);
+      }
+      stop_participant_ice(iter);
+      purge_discovered_participant(iter);
+      participants_.erase(iter);
+      iter = participants_.end();
+      return false;
+    }
+
+    const DDS::Security::PermissionsHandle old_permissions_handle = iter->second.permissions_handle_;
+    iter->second.permissions_handle_ = permissions_handle;
+    if (permissions_handle == DDS::HANDLE_NIL) {
+      handle_registry->erase_remote_participant_permissions_handle(guid);
+    } else {
+      handle_registry->insert_remote_participant_permissions_handle(guid, permissions_handle);
+    }
+    if (old_permissions_handle != DDS::HANDLE_NIL && old_permissions_handle != permissions_handle) {
+      access->return_permissions_handle(old_permissions_handle, se);
+    }
+
     // Return the shared secret.
     if (!auth->return_sharedsecret_handle(iter->second.shared_secret_handle_, se)) {
       if (DCPS::security_debug.auth_warn) {
@@ -2136,46 +2253,12 @@ Spdp::match_authenticated(const DCPS::GUID_t& guid, DiscoveredParticipantIter& i
     return false;
   }
 
-  if (!auth->get_authenticated_peer_credential_token(
-      iter->second.authenticated_peer_credential_token_, iter->second.handshake_handle_, se)) {
-    if (DCPS::security_debug.auth_warn) {
-      ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
-        ACE_TEXT("Spdp::match_authenticated() - ")
-        ACE_TEXT("Unable to get authenticated peer credential token. ")
-        ACE_TEXT("Security Exception[%d.%d]: %C\n"),
-        se.code, se.minor_code, se.message.in()));
-    }
+  DDS::Security::PermissionsHandle permissions_handle = DDS::HANDLE_NIL;
+  const bool access_ok = validate_remote_access(iter->second, permissions_handle);
+  iter->second.permissions_handle_ = permissions_handle;
+  handle_registry->insert_remote_participant_permissions_handle(guid, permissions_handle);
+  if (!access_ok) {
     return false;
-  }
-
-  iter->second.permissions_handle_ = access->validate_remote_permissions(
-    auth, identity_handle_, iter->second.identity_handle_,
-    iter->second.permissions_token_, iter->second.authenticated_peer_credential_token_, se);
-  handle_registry->insert_remote_participant_permissions_handle(guid, iter->second.permissions_handle_);
-
-  if (participant_sec_attr_.is_access_protected &&
-      iter->second.permissions_handle_ == DDS::HANDLE_NIL) {
-    if (DCPS::security_debug.auth_warn) {
-      ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
-        ACE_TEXT("Spdp::match_authenticated() - ")
-        ACE_TEXT("Unable to validate remote participant with access control plugin. ")
-        ACE_TEXT("Security Exception[%d.%d]: %C\n"),
-        se.code, se.minor_code, se.message.in()));
-    }
-    return false;
-  }
-
-  if (participant_sec_attr_.is_access_protected) {
-    if (!access->check_remote_participant(iter->second.permissions_handle_, domain_,
-        iter->second.pdata_.ddsParticipantDataSecure, se)) {
-      if (DCPS::security_debug.auth_warn) {
-        ACE_DEBUG((LM_WARNING, ACE_TEXT("(%P|%t) {auth_warn} ")
-          ACE_TEXT("Spdp::match_authenticated() - ")
-          ACE_TEXT("Remote participant check failed. Security Exception[%d.%d]: %C\n"),
-            se.code, se.minor_code, se.message.in()));
-      }
-      return false;
-    }
   }
 
   if (DCPS::security_debug.auth_debug) {
@@ -4100,15 +4183,7 @@ Spdp::process_lease_expirations(const MonotonicTimePoint& now)
     }
 
 #if OPENDDS_CONFIG_SECURITY
-    DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
-    if (sedp_endpoint) {
-      stop_ice(sedp_endpoint, part->first, part->second.pdata_.participantProxy.availableBuiltinEndpoints,
-               part->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
-    }
-    DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
-    if (spdp_endpoint) {
-      ice_agent_->stop_ice(spdp_endpoint, guid_, part->first);
-    }
+    stop_participant_ice(part);
     purge_handshake_deadlines(part);
 #endif
     purge_discovered_participant(part);
@@ -4343,6 +4418,19 @@ void Spdp::start_ice(DCPS::WeakRcHandle<ICE::Endpoint> endpoint, GUID_t r, Built
     l.entityId = ENTITYID_TL_SVC_REPLY_SECURE_WRITER;
     r.entityId = ENTITYID_TL_SVC_REPLY_SECURE_READER;
     ice_agent_->start_ice(endpoint, l, r, agent_info);
+  }
+}
+
+void Spdp::stop_participant_ice(DiscoveredParticipantIter iter)
+{
+  DCPS::WeakRcHandle<ICE::Endpoint> sedp_endpoint = sedp_->get_ice_endpoint();
+  if (sedp_endpoint) {
+    stop_ice(sedp_endpoint, iter->first, iter->second.pdata_.participantProxy.availableBuiltinEndpoints,
+             iter->second.pdata_.participantProxy.availableExtendedBuiltinEndpoints);
+  }
+  DCPS::WeakRcHandle<ICE::Endpoint> spdp_endpoint = tport_->get_ice_endpoint();
+  if (spdp_endpoint) {
+    ice_agent_->stop_ice(spdp_endpoint, guid_, iter->first);
   }
 }
 
