@@ -412,6 +412,8 @@ To set this up, you must do the following:
   - To avoid conflicts with regular work on a fork you might already have, it's recommended to create a new organization for this purpose and create a token for the repository just like for an actual release.
     Pass the organization name using ``--github-user``.
   - This can be skipped if code involving GitHub doesn't need to be tested and ``--skip-github`` is passed.
+  - To test ``--upload-artifacts``, also fork `dds-rtps <https://github.com/omg-dds/dds-rtps>`__ and `dds-xtypes <https://github.com/omg-dds/dds-xtypes>`__ into the organization and create a release marked Latest in each, since forks don't copy releases.
+    With ``--mock``, the interoperability test executables are uploaded there instead of to ``omg-dds``.
 
 - Pass ``--mock``.
   This actually isn't absolutely necessary, but it is useful as it does some basic checks to make sure the mock release won't interfere with the actual releases.
@@ -465,7 +467,7 @@ Upload Artifacts from Release Workflows
 
 The release script has steps that trigger :ref:`release workflows <release-workflows>` on GitHub Actions and print out links to the runs.
 After they have finished successfully, run the release script with the version and workspace arguments and the ``--upload-artifacts`` option.
-If a workflow is still in progress it will say so and give the link again, and the others are still uploaded.
+If a workflow is still in progress or didn't succeed, it will say so and give the link again, and the others are still uploaded.
 For each finished workflow, it downloads the artifacts, packages them, and uploads them:
 
 - The shapes demo goes in the OpenDDS release on GitHub.

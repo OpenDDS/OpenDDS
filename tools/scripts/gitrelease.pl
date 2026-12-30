@@ -816,7 +816,11 @@ sub get_upload_release {
     method => 'GET',
     path => "/repos/$ph->{user}/$ph->{repo}/releases/$which",
   );
-  check_pithub_result($response);
+  if (!$response->success) {
+    print("Couldn't get the $which release of $ph->{user}/$ph->{repo}: ",
+      $response->response->status_line, "\n");
+    return undef;
+  }
   return $response->content;
 }
 
@@ -826,21 +830,39 @@ sub replace_opendds_build_records {
 
   # Drop earlier OpenDDS build records. A record goes from its "### `opendds"
   # heading to the next heading outside of a code block.
+  my $new = join("\n\n", map { my $r = $_; $r =~ s/^\s+|\s+$//g; $r } @{$records});
   my @kept;
   my $in_record = 0;
-  my $in_code = 0;
+  my $fence;
+  my $inserted = 0;
   for my $line (split(/\r?\n/, $body // '', -1)) {
-    if (!$in_code && $line =~ /^#{1,3} /) {
+    if (!defined($fence) && $line =~ /^#{1,3} /) {
       $in_record = $line =~ /^### `opendds/i;
+      if ($in_record && !$inserted) {
+        # Put the new records where the first old one was
+        push(@kept, $new, '');
+        $inserted = 1;
+      }
     }
-    $in_code = !$in_code if ($line =~ /^\s*```/);
+    if ($line =~ /^\s*(`{3,}|~{3,})(.*)$/) {
+      my ($marker, $rest) = ($1, $2);
+      if (!defined($fence)) {
+        $fence = $marker;
+      }
+      elsif (substr($marker, 0, 1) eq substr($fence, 0, 1) &&
+          length($marker) >= length($fence) && $rest =~ /^\s*$/) {
+        $fence = undef;
+      }
+    }
     push(@kept, $line) if (!$in_record);
   }
-  my $kept = join("\n", @kept);
-  $kept =~ s/\s+$//;
-
-  my @parts = grep { length } ($kept, map { my $r = $_; $r =~ s/\s+$//; $r } @{$records});
-  return join("\n\n", @parts) . "\n";
+  my $result = join("\n", @kept);
+  $result =~ s/\s+$//;
+  if (!$inserted && length($new)) {
+    $result = length($result) ? "$result\n\n$new" : $new;
+  }
+  $result =~ s/\n{3,}/\n\n/g;
+  return "$result\n";
 }
 
 sub update_interop_release_notes {
@@ -849,6 +871,11 @@ sub update_interop_release_notes {
   my $record_paths = shift();
 
   my @records = map { read_file($_) } @{$record_paths};
+
+  # Get the release notes again in case someone else changed them since the upload started
+  my $latest = $settings->{pithub}->repos->releases->get(release_id => $release->{id});
+  check_pithub_result($latest);
+  $release = $latest->content;
   my $old = $release->{body} // '';
   my $new = replace_opendds_build_records($old, \@records);
   my $normalized_old = $old;
@@ -888,15 +915,15 @@ sub upload_artifacts_from_workflow {
   # Get the last run, but only if it was successful
   my $run = get_last_workflow_run($settings, $workflow->{name});
   if (!defined($run)) {
-    trace("No $workflow->{name} run found!");
+    return 0;
   }
   if ($run->{status} ne 'completed') {
     print("Its status is $run->{status}, run this again when it finishes successfully.\n");
     return 0;
   }
   if ($run->{conclusion} ne 'success') {
-    trace("Its conclusion is $run->{conclusion}\n",
-      "Try rerunning the specfic job that failed?\n");
+    print("Its conclusion is $run->{conclusion}, try rerunning the specific job that failed?\n");
+    return 0;
   }
 
   # Get the release of the repo to upload to
@@ -910,6 +937,7 @@ sub upload_artifacts_from_workflow {
     $upload_settings = new_pithub($settings, %override, needs_token => 1);
   }
   my $upload_release = get_upload_release($upload_settings, $workflow);
+  return 0 if (!defined($upload_release));
   print("Uploading to $upload_release->{html_url}\n");
   if (defined($workflow->{confirm}) &&
       !$workflow->{confirm}($upload_settings, $workflow, $upload_release)) {

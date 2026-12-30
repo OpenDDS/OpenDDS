@@ -44,7 +44,8 @@ run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
   echo '```sh'
   echo "# OpenDDS ${opendds_version} (${GITHUB_REF_NAME}, ${GITHUB_SHA}), built by ${run_url}"
   echo "# using ${workflow_url}"
-  echo "# ACE/TAO: DOCGroup/ACE_TAO ${ACE_COMMIT}, MPC: DOCGroup/MPC ${mpc_commit}"
+  echo "# ACE/TAO: DOCGroup/ACE_TAO ${ACE_COMMIT} checked out in OpenDDS/ACE_TAO"
+  echo "# MPC: DOCGroup/MPC ${mpc_commit} checked out in OpenDDS/ACE_TAO/ACE/MPC"
   echo "# Compiler: ${COMPILER_VERSION}"
   if [ -n "${APT_PACKAGES:-}" ]; then
     echo "# Packages: ${APT_PACKAGES}"
