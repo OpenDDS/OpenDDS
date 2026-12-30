@@ -5,7 +5,14 @@
 #include <dds/DCPS/security/AccessControl/Permissions.h>
 #include <dds/DCPS/debug.h>
 
+#include "util.h"
+
+#include <ace/OS_NS_unistd.h>
+
 #include <gtest/gtest.h>
+
+#include <fstream>
+#include <string>
 
 using namespace OpenDDS::Security;
 
@@ -159,6 +166,61 @@ TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_ReversedSubje
   EXPECT_FALSE(load_and_find("/O=b/CN=a", "CN=a,O=b", 0, "CN=a,O=b"));
   // Other grants are still used
   EXPECT_TRUE(load_and_find("CN=Alice,O=Acme,C=US", "C=US,O=Acme,CN=Alice", "CN=Bob,O=Acme,C=US", "CN=Bob,O=Acme,C=US"));
+}
+
+namespace {
+  std::string permissions_xml(const std::string& doctype, const std::string& subject)
+  {
+    return
+      "<?xml version=\"1.0\" encoding=\"utf-8\"?>" + doctype +
+      "<dds><permissions><grant name=\"TheGrant\">"
+      "<subject_name>" + subject + "</subject_name>"
+      "<validity><not_before>2015-09-15T01:00:00</not_before>"
+      "<not_after>2025-09-15T01:00:00</not_after></validity>"
+      "<allow_rule><domains><id>0</id></domains>"
+      "<publish><topics><topic>*</topic></topics></publish></allow_rule>"
+      "<default>DENY</default>"
+      "</grant></permissions></dds>";
+  }
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_rejects_external_entity)
+{
+  const std::string secret = "CN=From Unsigned File,O=OpenDDS,C=US";
+  char cwd[4096];
+  ASSERT_TRUE(ACE_OS::getcwd(cwd, sizeof cwd) != 0);
+  const std::string path = std::string(cwd) + "/Permissions_load_rejects_external_entity.txt";
+  {
+    std::ofstream file(path.c_str());
+    file << secret;
+    ASSERT_TRUE(file.good());
+  }
+
+  Permissions p;
+  OpenDDS::Security::SSL::SignedDocument sd;
+  sd.content(permissions_xml(
+    "<!DOCTYPE dds [<!ENTITY subject SYSTEM \"" + test::file_url(path) + "\">]>", "&subject;"));
+  const int result = p.load(sd);
+  ACE_OS::unlink(path.c_str());
+
+  EXPECT_NE(result, 0);
+  for (size_t i = 0; i < p.grants_.size(); ++i) {
+    EXPECT_NE(p.grants_[i]->subject, OpenDDS::Security::SSL::SubjectName(secret));
+  }
+}
+
+TEST(dds_DCPS_security_AccessControl_Permissions, Permissions_load_rejects_entity_expansion)
+{
+  Permissions p;
+  OpenDDS::Security::SSL::SignedDocument sd;
+  sd.content(permissions_xml(
+    "<!DOCTYPE dds ["
+    "<!ENTITY a \"aaaaaaaaaa\">"
+    "<!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;\">"
+    "<!ENTITY c \"&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;\">"
+    "]>", "CN=&c;,O=OpenDDS"));
+  EXPECT_NE(p.load(sd), 0);
+  EXPECT_TRUE(p.grants_.empty());
 }
 
 #endif
