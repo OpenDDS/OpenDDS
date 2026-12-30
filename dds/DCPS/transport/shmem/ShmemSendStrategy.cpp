@@ -127,6 +127,7 @@ ShmemSendStrategy::send_bytes_i(const iovec iov[], int n)
   for (ShmemData* it = reinterpret_cast<ShmemData*>(mem);
        it->status_ != ShmemData::EndOfAlloc; ++it) {
     if (it->status_ == ShmemData::RecvDone) {
+      ShmemData::acquire_fence();
       alloc->free(it->payload_);
       // This will eventually be refcounted so instead of a free(), the previous
       // statement would decrement the refcount and check for 0 before free().
@@ -164,6 +165,7 @@ ShmemSendStrategy::send_bytes_i(const iovec iov[], int n)
     std::memcpy(current_data_->transport_header_, iov[0].iov_base,
                 sizeof(current_data_->transport_header_));
     current_data_->payload_ = payload;
+    ShmemData::release_fence();
     current_data_->status_ = ShmemData::InUse;
   } else {
     VDBG_LVL((LM_ERROR, "(%P|%t) ERROR: ShmemSendStrategy for link %@ "

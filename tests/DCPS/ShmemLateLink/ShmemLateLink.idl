@@ -1,0 +1,6 @@
+module ShmemLateLink {
+  @topic
+  struct Message {
+    long id;
+  };
+};
