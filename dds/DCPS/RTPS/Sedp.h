@@ -64,6 +64,8 @@
 #  pragma once
 #endif
 
+class DDS_TEST;
+
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -1095,13 +1097,14 @@ private:
                                                 const ParticipantMessageData& data);
 
   bool should_drop_stateless_message(const DDS::Security::ParticipantGenericMessage& msg);
-  bool should_drop_volatile_message(const DDS::Security::ParticipantGenericMessage& msg);
+  bool should_drop_volatile_message(const GUID_t& sender, const DDS::Security::ParticipantGenericMessage& msg);
   bool should_drop_message(const char* unsecure_topic_name);
 
   void received_stateless_message(DCPS::MessageId message_id,
                                   const DDS::Security::ParticipantStatelessMessage& data);
 
   void received_volatile_message_secure(DCPS::MessageId message_id,
+                                        const GUID_t& sender,
                                         const DDS::Security::ParticipantVolatileMessageSecure& data);
 #endif
 
@@ -1239,8 +1242,11 @@ protected:
     const DDS::Security::DatawriterCryptoHandle& dwch, const DCPS::GUID_t& local_writer,
     const DDS::Security::DatareaderCryptoHandle& drch, const DCPS::GUID_t& remote_reader);
 
-  bool handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg);
-  bool handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg);
+  bool handle_datareader_crypto_tokens(const GUID_t& sender,
+                                       const DDS::Security::ParticipantVolatileMessageSecure& msg);
+  bool handle_datawriter_crypto_tokens(const GUID_t& sender,
+                                       const DDS::Security::ParticipantVolatileMessageSecure& msg);
+  bool pending_crypto_tokens_full(const GUID_t& participant);
 
   struct PublicationAgentInfoListener : public ICE::AgentInfoListener
   {
@@ -1546,6 +1552,8 @@ protected:
 
   DDS::Security::PermissionsHandle permissions_handle_;
   DDS::Security::ParticipantCryptoHandle crypto_handle_;
+  size_t max_pending_crypto_tokens_per_participant_;
+  RepoIdSet pending_crypto_tokens_warned_;
 
   typedef OPENDDS_MAP_CMP(GUID_t, DDS::Security::DatareaderCryptoTokenSeq, GUID_tKeyLessThan)
     DatareaderCryptoTokenSeqMap;
@@ -1573,6 +1581,7 @@ protected:
   SecurityWriter_rch participant_volatile_message_secure_writer_;
 #endif
   friend class Spdp;
+  friend class ::DDS_TEST;
   TypeLookupRequestWriter_rch type_lookup_request_writer_;
   TypeLookupReplyWriter_rch type_lookup_reply_writer_;
 #if OPENDDS_CONFIG_SECURITY

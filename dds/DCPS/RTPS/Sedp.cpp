@@ -307,6 +307,10 @@ using DCPS::NetworkAddress;
 namespace {
   const Encoding sedp_encoding(Encoding::KIND_XCDR1, DCPS::ENDIAN_LITTLE);
   const Encoding type_lookup_encoding(Encoding::KIND_XCDR2, DCPS::ENDIAN_NATIVE);
+#if OPENDDS_CONFIG_SECURITY
+  // The builtin plugin sends at most one token per key (two keys per endpoint).
+  const CORBA::ULong max_crypto_tokens_per_message = 8;
+#endif
 
   ParameterListConverter::RtpsDurationEncoding duration_encoding(bool use_fraction)
   {
@@ -361,6 +365,7 @@ Sedp::Sedp(const GUID_t& participant_id, Spdp& owner, ACE_Thread_Mutex& lock)
   , local_participant_manual_liveliness_sn_secure_(DCPS::SequenceNumber::SEQUENCENUMBER_UNKNOWN())
   , permissions_handle_(DDS::HANDLE_NIL)
   , crypto_handle_(DDS::HANDLE_NIL)
+  , max_pending_crypto_tokens_per_participant_(owner.config()->max_pending_crypto_tokens_per_participant())
 #endif
   , publications_writer_(make_rch<DiscoveryWriter>(
       make_id(participant_id, ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER), ref(*this)))
@@ -1754,6 +1759,16 @@ Sedp::disassociate(DiscoveredParticipant& participant)
       }
       get_handle_registry()->erase_remote_datawriter_crypto_handle(pos->first);
     }
+
+    for (DatareaderCryptoTokenSeqMap::iterator pos = pending_remote_reader_crypto_tokens_.lower_bound(key);
+         pos != pending_remote_reader_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, part);) {
+      pending_remote_reader_crypto_tokens_.erase(pos++);
+    }
+    for (DatawriterCryptoTokenSeqMap::iterator pos = pending_remote_writer_crypto_tokens_.lower_bound(key);
+         pos != pending_remote_writer_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, part);) {
+      pending_remote_writer_crypto_tokens_.erase(pos++);
+    }
+    pending_crypto_tokens_warned_.erase(part);
   }
 #endif
 }
@@ -2418,6 +2433,9 @@ void Sedp::process_discovered_writer_data(DCPS::MessageId message_id,
   } else if (message_id == DCPS::UNREGISTER_INSTANCE ||
              message_id == DCPS::DISPOSE_INSTANCE ||
              message_id == DCPS::DISPOSE_UNREGISTER_INSTANCE) {
+#if OPENDDS_CONFIG_SECURITY
+    pending_remote_writer_crypto_tokens_.erase(guid);
+#endif
     if (iter != discovered_publications_.end()) {
       // Unmatch local subscription(s)
       topic_name = iter->second.get_topic_name();
@@ -2755,6 +2773,9 @@ void Sedp::process_discovered_reader_data(DCPS::MessageId message_id,
   } else if (message_id == DCPS::UNREGISTER_INSTANCE ||
              message_id == DCPS::DISPOSE_INSTANCE ||
              message_id == DCPS::DISPOSE_UNREGISTER_INSTANCE) {
+#if OPENDDS_CONFIG_SECURITY
+    pending_remote_reader_crypto_tokens_.erase(guid);
+#endif
     if (iter != discovered_subscriptions_.end()) {
       // Unmatch local publication(s)
       topic_name = iter->second.get_topic_name();
@@ -2954,7 +2975,7 @@ bool Sedp::should_drop_stateless_message(const DDS::Security::ParticipantGeneric
   return false;
 }
 
-bool Sedp::should_drop_volatile_message(const DDS::Security::ParticipantGenericMessage& msg)
+bool Sedp::should_drop_volatile_message(const GUID_t& sender, const DDS::Security::ParticipantGenericMessage& msg)
 {
   using DCPS::GUID_UNKNOWN;
 
@@ -2965,7 +2986,7 @@ bool Sedp::should_drop_volatile_message(const DDS::Security::ParticipantGenericM
   {
     ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, true);
     this_participant = participant_id_;
-    ignored = ignoring(src_endpoint);
+    ignored = ignoring(src_endpoint) || ignoring(make_id(sender, ENTITYID_PARTICIPANT));
   }
 
   if (ignored) {
@@ -3056,32 +3077,47 @@ Sedp::received_stateless_message(DCPS::MessageId /*message_id*/,
 
 void
 Sedp::received_volatile_message_secure(DCPS::MessageId /* message_id */,
+                                       const GUID_t& sender,
                                        const DDS::Security::ParticipantVolatileMessageSecure& msg)
 {
   if (spdp_.shutting_down()) {
     return;
   }
 
-  if (should_drop_volatile_message(msg)) {
+  if (should_drop_volatile_message(sender, msg)) {
+    return;
+  }
+
+  if (msg.message_data.length() > max_crypto_tokens_per_message) {
+    if (DCPS::security_debug.auth_debug) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure: "
+                 "ignoring %u tokens from %C\n", msg.message_data.length(), DCPS::LogGuid(sender).c_str()));
+    }
     return;
   }
 
   if (0 == std::strcmp(msg.message_class_id,
                        DDS::Security::GMCLASSID_SECURITY_PARTICIPANT_CRYPTO_TOKENS)) {
-    if (!spdp_.handle_participant_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_participant_crypto_tokens failed\n"));
+    if (!spdp_.handle_participant_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_participant_crypto_tokens failed\n"));
+      }
       return;
     }
   } else if (0 == std::strcmp(msg.message_class_id,
                               DDS::Security::GMCLASSID_SECURITY_DATAWRITER_CRYPTO_TOKENS)) {
-    if (!handle_datawriter_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_datawriter_crypto_tokens failed\n"));
+    if (!handle_datawriter_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_datawriter_crypto_tokens failed\n"));
+      }
       return;
     }
   } else if (0 == std::strcmp(msg.message_class_id,
                               DDS::Security::GMCLASSID_SECURITY_DATAREADER_CRYPTO_TOKENS)) {
-    if (!handle_datareader_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_datareader_crypto_tokens failed\n"));
+    if (!handle_datareader_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_datareader_crypto_tokens failed\n"));
+      }
       return;
     }
   } else {
@@ -4527,7 +4563,7 @@ Sedp::SecurityReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
-    sedp_.received_volatile_message_secure(id, data);
+    sedp_.received_volatile_message_secure(id, sample.header_.publication_id_, data);
   }
 #else
   ACE_UNUSED_ARG(sample);
@@ -5842,7 +5878,8 @@ Sedp::send_datawriter_crypto_tokens(const GUID_t& local_writer,
 }
 
 bool
-Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg) {
+Sedp::handle_datawriter_crypto_tokens(const GUID_t& sender,
+                                      const DDS::Security::ParticipantVolatileMessageSecure& msg) {
   if (DCPS::security_debug.auth_debug) {
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("(%P|%t) Sedp::handle_datawriter_crypto_tokens() %C\n"),
@@ -5851,6 +5888,16 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 
   DDS::Security::SecurityException se = {"", 0, 0};
   Security::CryptoKeyExchange_var key_exchange = spdp_.get_security_config()->get_crypto_key_exchange();
+
+  if (!DCPS::equal_guid_prefixes(msg.source_endpoint_guid, sender)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING,
+        ACE_TEXT("(%P|%t) {auth_warn} Sedp::handle_datawriter_crypto_tokens: ")
+        ACE_TEXT("received tokens for remote writer %C from %C. Ignoring.\n"),
+        DCPS::LogGuid(msg.source_endpoint_guid).c_str(), DCPS::LogGuid(sender).c_str()));
+    }
+    return false;
+  }
 
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
 
@@ -5863,11 +5910,30 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
   dwcts = reinterpret_cast<const DDS::Security::DatawriterCryptoTokenSeq&>(msg.message_data);
 
   if (dwch == DDS::HANDLE_NIL) {
+    if (!spdp_.has_discovered_participant(make_id(sender, ENTITYID_PARTICIPANT))) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datawriter_crypto_tokens: ")
+          ACE_TEXT("received tokens from undiscovered participant %C. Ignoring.\n"),
+          DCPS::LogGuid(sender).c_str()));
+      }
+      return false;
+    }
     if (DCPS::security_debug.auth_debug) {
       ACE_DEBUG((LM_DEBUG,
         ACE_TEXT("(%P|%t) Sedp::handle_datawriter_crypto_tokens: ")
         ACE_TEXT("received tokens for unknown remote writer %C Caching.\n"),
         DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+    }
+
+    if (!pending_remote_writer_crypto_tokens_.count(msg.source_endpoint_guid) && pending_crypto_tokens_full(sender)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datawriter_crypto_tokens: ")
+          ACE_TEXT("too many pending tokens from %C. Ignoring tokens for %C.\n"),
+          DCPS::LogGuid(sender).c_str(), DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+      }
+      return false;
     }
 
     pending_remote_writer_crypto_tokens_[msg.source_endpoint_guid] = dwcts;
@@ -5905,7 +5971,8 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 }
 
 bool
-Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg) {
+Sedp::handle_datareader_crypto_tokens(const GUID_t& sender,
+                                      const DDS::Security::ParticipantVolatileMessageSecure& msg) {
   if (DCPS::security_debug.auth_debug) {
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("(%P|%t) Sedp::handle_datareader_crypto_tokens() %C\n"),
@@ -5914,6 +5981,16 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 
   DDS::Security::SecurityException se = {"", 0, 0};
   Security::CryptoKeyExchange_var key_exchange = spdp_.get_security_config()->get_crypto_key_exchange();
+
+  if (!DCPS::equal_guid_prefixes(msg.source_endpoint_guid, sender)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING,
+        ACE_TEXT("(%P|%t) {auth_warn} Sedp::handle_datareader_crypto_tokens: ")
+        ACE_TEXT("received tokens for remote reader %C from %C. Ignoring.\n"),
+        DCPS::LogGuid(msg.source_endpoint_guid).c_str(), DCPS::LogGuid(sender).c_str()));
+    }
+    return false;
+  }
 
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
 
@@ -5926,11 +6003,30 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
   drcts = reinterpret_cast<const DDS::Security::DatareaderCryptoTokenSeq&>(msg.message_data);
 
   if (drch == DDS::HANDLE_NIL) {
+    if (!spdp_.has_discovered_participant(make_id(sender, ENTITYID_PARTICIPANT))) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datareader_crypto_tokens: ")
+          ACE_TEXT("received tokens from undiscovered participant %C. Ignoring.\n"),
+          DCPS::LogGuid(sender).c_str()));
+      }
+      return false;
+    }
     if (DCPS::security_debug.auth_debug) {
       ACE_DEBUG((LM_DEBUG,
         ACE_TEXT("(%P|%t) Sedp::handle_datareader_crypto_tokens: ")
         ACE_TEXT("received tokens for unknown remote reader %C Caching.\n"),
         DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+    }
+
+    if (!pending_remote_reader_crypto_tokens_.count(msg.source_endpoint_guid) && pending_crypto_tokens_full(sender)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datareader_crypto_tokens: ")
+          ACE_TEXT("too many pending tokens from %C. Ignoring tokens for %C.\n"),
+          DCPS::LogGuid(sender).c_str(), DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+      }
+      return false;
     }
 
     pending_remote_reader_crypto_tokens_[msg.source_endpoint_guid] = drcts;
@@ -5964,6 +6060,33 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
     process_association_records_i(iter->second);
   }
 
+  return true;
+}
+
+bool Sedp::pending_crypto_tokens_full(const GUID_t& participant)
+{
+  if (max_pending_crypto_tokens_per_participant_ == 0) {
+    return false;
+  }
+  const GUID_t key = make_unknown_guid(participant);
+  size_t count = 0;
+  for (DatareaderCryptoTokenSeqMap::const_iterator pos = pending_remote_reader_crypto_tokens_.lower_bound(key);
+       pos != pending_remote_reader_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, participant); ++pos) {
+    ++count;
+  }
+  for (DatawriterCryptoTokenSeqMap::const_iterator pos = pending_remote_writer_crypto_tokens_.lower_bound(key);
+       pos != pending_remote_writer_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, participant); ++pos) {
+    ++count;
+  }
+  if (count < max_pending_crypto_tokens_per_participant_) {
+    return false;
+  }
+  const GUID_t part = make_id(participant, ENTITYID_PARTICIPANT);
+  if (pending_crypto_tokens_warned_.insert(part).second && DCPS::log_level >= DCPS::LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp::pending_crypto_tokens_full: "
+               "ignoring crypto tokens from %C beyond MaxPendingCryptoTokensPerParticipant (%B)\n",
+               DCPS::LogGuid(part).c_str(), max_pending_crypto_tokens_per_participant_));
+  }
   return true;
 }
 
@@ -6426,6 +6549,10 @@ void Sedp::ignore(const GUID_t& to_ignore)
 {
   // Locked prior to call from Spdp.
   ignored_guids_.insert(to_ignore);
+#if OPENDDS_CONFIG_SECURITY
+  pending_remote_writer_crypto_tokens_.erase(to_ignore);
+  pending_remote_reader_crypto_tokens_.erase(to_ignore);
+#endif
   {
     const DiscoveredPublicationIter iter =
       discovered_publications_.find(to_ignore);

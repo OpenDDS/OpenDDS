@@ -134,7 +134,8 @@ public:
   void handle_auth_request(const DDS::Security::ParticipantStatelessMessage& msg);
   void send_handshake_request(const DCPS::GUID_t& guid, DiscoveredParticipant& dp);
   void handle_handshake_message(const DDS::Security::ParticipantStatelessMessage& msg);
-  bool handle_participant_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg);
+  bool handle_participant_crypto_tokens(const DCPS::GUID_t& sender,
+                                        const DDS::Security::ParticipantVolatileMessageSecure& msg);
   DDS::OctetSeq local_participant_data_as_octets() const;
 #endif
 

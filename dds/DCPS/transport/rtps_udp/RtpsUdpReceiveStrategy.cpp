@@ -757,6 +757,102 @@ RtpsUdpReceiveStrategy::deliver_sample_i(ReceivedDataSample& sample,
 }
 
 #if OPENDDS_CONFIG_SECURITY
+namespace {
+  bool secure_submessage_sender(const RTPS::Submessage& sm, EntityId_t& sender, bool& from_writer)
+  {
+    from_writer = true;
+    switch (sm._d()) {
+    case RTPS::DATA:
+      sender = sm.data_sm().writerId;
+      return true;
+    case RTPS::DATA_FRAG:
+      sender = sm.data_frag_sm().writerId;
+      return true;
+    case RTPS::GAP:
+      sender = sm.gap_sm().writerId;
+      return true;
+    case RTPS::HEARTBEAT:
+      sender = sm.heartbeat_sm().writerId;
+      return true;
+    case RTPS::HEARTBEAT_FRAG:
+      sender = sm.hb_frag_sm().writerId;
+      return true;
+    case RTPS::ACKNACK:
+      from_writer = false;
+      sender = sm.acknack_sm().readerId;
+      return true;
+    case RTPS::NACK_FRAG:
+      from_writer = false;
+      sender = sm.nack_frag_sm().readerId;
+      return true;
+    default:
+      return false;
+    }
+  }
+}
+
+bool
+RtpsUdpReceiveStrategy::decoded_with_sender_key(DDS::Security::CryptoTransform_ptr crypto,
+                                                const Security::HandleRegistry& registry,
+                                                const GuidPrefix_t& local_prefix,
+                                                const GuidPrefix_t& source_prefix,
+                                                const RTPS::Submessage& plain,
+                                                DDS::Security::SecureSubmessageCategory_t category,
+                                                DDS::Security::DatawriterCryptoHandle dwch,
+                                                DDS::Security::DatareaderCryptoHandle drch,
+                                                const DDS::OctetSeq& encoded_submsg,
+                                                const DDS::OctetSeq& plain_submsg)
+{
+  using namespace DDS::Security;
+
+  EntityId_t sender_entity = ENTITYID_UNKNOWN;
+  bool from_writer = false;
+  if (!secure_submessage_sender(plain, sender_entity, from_writer)) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::decoded_with_sender_key: "
+                 "dropping unexpected submessage kind %d from %C\n",
+                 static_cast<int>(plain._d()), LogGuid(make_id(source_prefix, ENTITYID_PARTICIPANT)).c_str()));
+    }
+    return false;
+  }
+
+  const GUID_t sender = make_id(source_prefix, sender_entity);
+  const bool local = equal_guid_prefixes(source_prefix, local_prefix);
+  NativeCryptoHandle expected = DDS::HANDLE_NIL;
+  if (from_writer) {
+    expected = local ? registry.get_local_datawriter_crypto_handle(sender)
+      : registry.get_remote_datawriter_crypto_handle(sender);
+  } else {
+    expected = local ? registry.get_local_datareader_crypto_handle(sender)
+      : registry.get_remote_datareader_crypto_handle(sender);
+  }
+
+  const bool decoded_as_writer = category == DATAWRITER_SUBMESSAGE;
+  const NativeCryptoHandle decoder = decoded_as_writer ? dwch : drch;
+  if (expected != DDS::HANDLE_NIL && from_writer == decoded_as_writer && expected == decoder) {
+    return true;
+  }
+
+  // Endpoint keys can be identical (e.g. volatile kx keys), so retry with the expected handle.
+  DDS::OctetSeq retry_submsg;
+  SecurityException ex = {"", 0, 0};
+  bool retried = false;
+  if (expected != DDS::HANDLE_NIL) {
+    retried = from_writer ?
+      crypto->decode_datawriter_submessage(retry_submsg, encoded_submsg, DDS::HANDLE_NIL, expected, ex) :
+      crypto->decode_datareader_submessage(retry_submsg, encoded_submsg, DDS::HANDLE_NIL, expected, ex);
+  }
+  if (!retried || retry_submsg != plain_submsg) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::decoded_with_sender_key: "
+                 "dropping submessage from %C not decoded by its key (expected %u, decoded by %u)\n",
+                 LogGuid(sender).c_str(), expected, decoder));
+    }
+    return false;
+  }
+  return true;
+}
+
 void
 RtpsUdpReceiveStrategy::deliver_from_secure(const RTPS::Submessage& submessage,
                                             const NetworkAddress& remote_addr)
@@ -849,6 +945,13 @@ RtpsUdpReceiveStrategy::deliver_from_secure(const RTPS::Submessage& submessage,
   }
 
   RtpsSampleHeader rsh(mb);
+  if (!rsh.valid() ||
+      !decoded_with_sender_key(crypto.in(), *link_->handle_registry(), receiver_.local_,
+                               receiver_.source_guid_prefix_, rsh.submessage_, category, dwch, drch,
+                               encoded_submsg, plain_submsg)) {
+    return;
+  }
+
   if (check_header(rsh)) {
     ReceivedDataSample plain_sample(mb);
     if (rsh.into_received_data_sample(plain_sample)) {
@@ -1077,6 +1180,17 @@ RtpsUdpReceiveStrategy::check_header(const RtpsSampleHeader& header)
 #if OPENDDS_CONFIG_SECURITY
   if (secure_prefix_.smHeader.submessageId) {
     return true;
+  }
+
+  // An RTPS-protected message is only authenticated for the source in its header.
+  if (encoded_rtps_ && header.submessage_._d() == RTPS::INFO_SRC &&
+      !equal_guid_prefixes(header.submessage_.info_src_sm().guidPrefix, receive_transport_header_.header_.guidPrefix)) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::check_header: "
+                 "dropping protected message with INFO_SRC changing the source from %C\n",
+                 LogGuid(make_id(receive_transport_header_.header_.guidPrefix, ENTITYID_PARTICIPANT)).c_str()));
+    }
+    return false;
   }
 #endif
 
