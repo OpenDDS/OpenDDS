@@ -10,7 +10,6 @@
 
 #include "dds/DCPS/security/SSL/Certificate.h"
 #include "dds/DCPS/security/SSL/PrivateKey.h"
-#include "dds/DCPS/security/SSL/DiffieHellman.h"
 #include "dds/DCPS/security/SSL/Utils.h"
 
 #include "dds/DCPS/RcObject.h"
@@ -25,8 +24,10 @@ namespace Security {
 class OpenDDS_Security_Export CredentialHash
 {
 public:
-  CredentialHash(const SSL::Certificate& cid, const SSL::DiffieHellman& dh, const DDS::OctetSeq& cpdata, const DDS::OctetSeq& cperm)
-    : pubcert_(cid), dh_(dh), participant_topic_data_(cpdata), permissions_data_(cperm)
+  CredentialHash(const SSL::Certificate& cid, const DDS::OctetSeq& cpdata, const DDS::OctetSeq& cperm,
+                 const DDS::OctetSeq& cdsign_algo, const DDS::OctetSeq& ckagree_algo)
+    : pubcert_(cid), participant_topic_data_(cpdata), permissions_data_(cperm)
+    , dsign_algo_(cdsign_algo), kagree_algo_(ckagree_algo)
   {
   }
 
@@ -34,9 +35,10 @@ public:
 
 private:
   const SSL::Certificate& pubcert_;
-  const SSL::DiffieHellman& dh_;
   const DDS::OctetSeq& participant_topic_data_;
   const DDS::OctetSeq& permissions_data_;
+  const DDS::OctetSeq& dsign_algo_;
+  const DDS::OctetSeq& kagree_algo_;
 };
 
 class OpenDDS_Security_Export LocalAuthCredentialData : public DCPS::RcObject {

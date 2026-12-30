@@ -10,6 +10,7 @@
 #include "gtest/gtest.h"
 #include "dds/DCPS/security/OpenSSL_init.h"
 #include "dds/DCPS/security/SSL/DiffieHellman.h"
+#include <cstring>
 #include <iostream>
 
 using namespace OpenDDS::Security::SSL;
@@ -70,6 +71,41 @@ TEST_F(dds_DCPS_security_SSL_DiffieHellman, EC_SharedSecret_GenerationAndCompari
 
   bool was_successful = dh3.cmp_shared_secret(dh4);
   ASSERT_TRUE(was_successful);
+}
+
+namespace {
+  DiffieHellman* factory(const char* bytes, CORBA::ULong len)
+  {
+    DDS::OctetSeq algo;
+    algo.length(len);
+    std::memcpy(algo.get_buffer(), bytes, len);
+    return DiffieHellman::factory(algo);
+  }
+}
+
+TEST(dds_DCPS_security_SSL_DiffieHellmanFactory, AcceptsNameWithOrWithoutNull)
+{
+  const char name[] = "ECDH+prime256v1-CEUM";
+  const CORBA::ULong len = static_cast<CORBA::ULong>(sizeof name);
+
+  DiffieHellman::unique_ptr with_null(factory(name, len));
+  ASSERT_TRUE(with_null.get());
+  EXPECT_STREQ(name, with_null->kagree_algo());
+
+  DiffieHellman::unique_ptr without_null(factory(name, len - 1));
+  ASSERT_TRUE(without_null.get());
+  EXPECT_STREQ(name, without_null->kagree_algo());
+
+  DiffieHellman::unique_ptr truncated(factory(name, len - 2));
+  EXPECT_FALSE(truncated.get());
+
+  const char extra_char[] = "ECDH+prime256v1-CEUMX";
+  DiffieHellman::unique_ptr with_extra_char(factory(extra_char, len));
+  EXPECT_FALSE(with_extra_char.get());
+
+  const char extra_null[] = "ECDH+prime256v1-CEUM\0";
+  DiffieHellman::unique_ptr with_extra_null(factory(extra_null, len + 1));
+  EXPECT_FALSE(with_extra_null.get());
 }
 
 #endif

@@ -55,6 +55,22 @@ const std::string Handshake_Final_Class_Ext("Final");
 
 const char* AuthenticationBuiltInImpl::PROPERTY_HANDSHAKE_DEBUG = "opendds.sec.auth.handshake_debug";
 
+// Algorithm names are sent with a trailing null (DDS Security 1.2 section 7.3.3.1), but received names may omit it.
+static DDS::OctetSeq algo_name(const char* name)
+{
+  DDS::OctetSeq value;
+  value.length(static_cast<unsigned int>(std::strlen(name) + 1));
+  std::memcpy(value.get_buffer(), name, value.length());
+  return value;
+}
+
+static bool algo_name_matches(const DDS::OctetSeq& value, const char* name)
+{
+  const CORBA::ULong len = static_cast<CORBA::ULong>(std::strlen(name));
+  return len && (value.length() == len || (value.length() == len + 1 && value[len] == 0)) &&
+    std::memcmp(value.get_buffer(), name, len) == 0;
+}
+
 struct SharedSecret : DCPS::LocalObject<DDS::Security::SharedSecretHandle> {
 
   SharedSecret(DDS::OctetSeq challenge1,
@@ -394,12 +410,14 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
   // Compute hash_c1 and store for later
 
   DDS::OctetSeq hash_c1;
+  const DDS::OctetSeq dsign_algo = algo_name(local_credential_data.get_participant_cert().dsign_algo());
+  const DDS::OctetSeq kagree_algo = algo_name(diffie_hellman->kagree_algo());
 
   {
     CredentialHash hash(local_credential_data.get_participant_cert(),
-                        *diffie_hellman,
                         serialized_local_participant_data,
-                        local_credential_data.get_access_permissions());
+                        local_credential_data.get_access_permissions(),
+                        dsign_algo, kagree_algo);
 
     int err = hash(hash_c1);
     if (err) {
@@ -411,8 +429,8 @@ static bool ca_subject_name_mismatch(const SSL::Certificate& ca, const char* rem
   message_out.add_bin_property("c.id", local_credential_data.get_participant_cert().original_bytes());
   message_out.add_bin_property("c.perm", local_credential_data.get_access_permissions());
   message_out.add_bin_property("c.pdata", serialized_local_participant_data);
-  message_out.add_bin_property("c.dsign_algo", local_credential_data.get_participant_cert().dsign_algo());
-  message_out.add_bin_property("c.kagree_algo", diffie_hellman->kagree_algo());
+  message_out.add_bin_property("c.dsign_algo", dsign_algo);
+  message_out.add_bin_property("c.kagree_algo", kagree_algo);
   if (local_data.handshake_debug) {
     message_out.add_bin_property("hash_c1", hash_c1);
   }
@@ -749,20 +767,33 @@ static void make_final_signature_sequence(const DDS::OctetSeq& hash_c1,
 
   const DDS::OctetSeq& dh_algo = message_in.get_bin_property_value("c.kagree_algo");
   diffie_hellman.reset(SSL::DiffieHellman::factory(dh_algo));
+  if (!diffie_hellman) {
+    set_security_error(ex, -1, 0, "Unsupported or missing 'c.kagree_algo' property supplied");
+    return Failure;
+  }
+
+  const DDS::OctetSeq& remote_dsign_algo = message_in.get_bin_property_value("c.dsign_algo");
+  if (!algo_name_matches(remote_dsign_algo, remote_cert->dsign_algo())) {
+    set_security_error(ex, -1, 0, "'c.dsign_algo' property does not match 'c.id'");
+    return Failure;
+  }
 
   /* Compute hash_c1 and store for later */
 
-  if (CredentialHash(*remote_cert, *diffie_hellman, cpdata, cperm)(hash_c1)) {
+  if (CredentialHash(*remote_cert, cpdata, cperm, remote_dsign_algo, dh_algo)(hash_c1)) {
     set_security_error(ex, -1, 0, "Failed to compute hash_c1.");
     return Failure;
   }
 
   /* Compute hash_c2 and store for later */
 
+  const DDS::OctetSeq dsign_algo = algo_name(local_credential_data.get_participant_cert().dsign_algo());
+  const DDS::OctetSeq kagree_algo = algo_name(diffie_hellman->kagree_algo());
+
   if (CredentialHash(local_credential_data.get_participant_cert(),
-                     *diffie_hellman,
                      serialized_local_participant_data,
-                     local_credential_data.get_access_permissions())(hash_c2)) {
+                     local_credential_data.get_access_permissions(),
+                     dsign_algo, kagree_algo)(hash_c2)) {
     set_security_error(ex, -1, 0, "Failed to compute hash_c2.");
     return Failure;
   }
@@ -780,8 +811,8 @@ static void make_final_signature_sequence(const DDS::OctetSeq& hash_c1,
   message_out.add_bin_property("c.id", local_credential_data.get_participant_cert().original_bytes());
   message_out.add_bin_property("c.perm", local_credential_data.get_access_permissions());
   message_out.add_bin_property("c.pdata", serialized_local_participant_data);
-  message_out.add_bin_property("c.dsign_algo", local_credential_data.get_participant_cert().dsign_algo());
-  message_out.add_bin_property("c.kagree_algo", diffie_hellman->kagree_algo());
+  message_out.add_bin_property("c.dsign_algo", dsign_algo);
+  message_out.add_bin_property("c.kagree_algo", kagree_algo);
 
   if (local_data.handshake_debug) {
     message_out.add_bin_property("hash_c2", hash_c2);
@@ -1193,6 +1224,18 @@ DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::process_handshake_r
     return Failure;
   }
 
+  const DDS::OctetSeq& remote_dsign_algo = message_in.get_bin_property_value("c.dsign_algo");
+  if (!algo_name_matches(remote_dsign_algo, remote_cert->dsign_algo())) {
+    set_security_error(ex, -1, 0, "'c.dsign_algo' property does not match 'c.id'");
+    return Failure;
+  }
+
+  const DDS::OctetSeq& remote_kagree_algo = message_in.get_bin_property_value("c.kagree_algo");
+  if (!algo_name_matches(remote_kagree_algo, remote_data.diffie_hellman->kagree_algo())) {
+    set_security_error(ex, -1, 0, "'c.kagree_algo' property does not match the request");
+    return Failure;
+  }
+
   /* Compute/Store the Diffie-Hellman shared-secret */
 
   const DDS::OctetSeq& dh2 = message_in.get_bin_property_value("dh2");
@@ -1205,7 +1248,7 @@ DDS::Security::ValidationResult_t AuthenticationBuiltInImpl::process_handshake_r
 
   /* Compute hash_c2 and store for later (hash_c1 was already computed in request) */
 
-  if (CredentialHash(*remote_cert, *remote_data.diffie_hellman, cpdata, cperm)(hash_c2)) {
+  if (CredentialHash(*remote_cert, cpdata, cperm, remote_dsign_algo, remote_kagree_algo)(hash_c2)) {
     set_security_error(ex, -1, 0, "Computing hash_c2 failed");
     return Failure;
   }

@@ -26,9 +26,9 @@ namespace Security {
 namespace SSL {
 
 namespace {
-  // Assumes both buffers are null-terminated (and that s2_len includes final null, as with sizeof() for a const char[])
+  // s2_len includes the final null (as with sizeof() for a const char[]); s1 may omit it
   int compare(const DDS::OctetSeq& s1, const char* s2, const size_t s2_len) {
-    return s1.length() != s2_len ? -1 : std::memcmp(s1.get_buffer(), s2, s2_len);
+    return (s1.length() != s2_len && s1.length() + 1 != s2_len) ? -1 : std::memcmp(s1.get_buffer(), s2, s1.length());
   }
 }
 

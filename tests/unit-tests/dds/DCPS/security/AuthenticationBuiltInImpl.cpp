@@ -9,6 +9,7 @@
 #include <dds/DCPS/GuidUtils.h>
 #include <dds/DCPS/Serializer.h>
 #include <dds/DCPS/security/SSL/Certificate.h>
+#include <dds/DCPS/security/SSL/PrivateKey.h>
 #include <dds/DCPS/security/SSL/SignedDocument.h>
 #include <dds/DCPS/security/SSL/Utils.h>
 #include <dds/DCPS/security/CommonUtilities.h>
@@ -643,6 +644,290 @@ TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl_BeginHandshakeReplyTest, Begi
 
   ASSERT_EQ(r, DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE);
   ASSERT_EQ(mp2_handshake_handle, mp2.handshake_handle);
+}
+
+namespace {
+  // Copy of request with c.kagree_algo set to algo, or removed if algo is null
+  HandshakeMessageToken with_kagree_algo(const HandshakeMessageToken& request, const char* algo)
+  {
+    HandshakeMessageToken token(request);
+    BinaryPropertySeq& props = token.binary_properties;
+    CORBA::ULong out = 0;
+    for (CORBA::ULong i = 0; i < props.length(); ++i) {
+      if (std::strcmp(props[i].name, "c.kagree_algo") == 0) {
+        if (!algo) {
+          continue;
+        }
+        const CORBA::ULong len = static_cast<CORBA::ULong>(std::strlen(algo) + 1);
+        props[i].value.length(len);
+        std::memcpy(props[i].value.get_buffer(), algo, len);
+      }
+      if (out != i) {
+        props[out] = props[i];
+      }
+      ++out;
+    }
+    props.length(out);
+    return token;
+  }
+}
+
+TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl_BeginHandshakeReplyTest, BeginHandshakeReply_UnknownOrMissingKagreeAlgo_Failed)
+{
+  SecurityException ex;
+
+  ValidationResult_t r = mp2.auth.validate_local_identity(mp2.id_handle, mp2.guid_adjusted, mp2.domain_id, mp2.qos, mp2.guid, mp2.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp2.auth.get_identity_token(mp2.id_token, mp2.id_handle, mp2.ex));
+
+  r = mp1.auth.validate_local_identity(mp1.id_handle, mp1.guid_adjusted, mp1.domain_id, mp1.qos, mp1.guid, mp1.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp1.auth.get_identity_token(mp1.id_token, mp1.id_handle, mp1.ex));
+
+  mp1.id_token_remote = mp2.id_token;
+  mp1.guid_adjusted_remote = mp2.guid_adjusted;
+  r = mp1.auth.validate_remote_identity(mp1.id_handle_remote,
+                                        mp1.auth_request_message_token,
+                                        mp1.auth_request_message_token_remote,
+                                        mp1.id_handle,
+                                        mp1.id_token_remote,
+                                        mp1.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_REQUEST, r);
+
+  DDS::Security::HandshakeMessageToken request_token;
+  r = mp1.auth.begin_handshake_request(mp1.handshake_handle,
+                                       request_token,
+                                       mp1.id_handle,
+                                       mp1.id_handle_remote,
+                                       mp1.mock_participant_builtin_topic_data,
+                                       ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  mp2.id_token_remote = mp1.id_token;
+  mp2.guid_adjusted_remote = mp1.guid_adjusted;
+  mp2.auth_request_message_token_remote = mp1.auth_request_message_token;
+  r = mp2.auth.validate_remote_identity(mp2.id_handle_remote,
+                                        mp2.auth_request_message_token,
+                                        mp2.auth_request_message_token_remote,
+                                        mp2.id_handle,
+                                        mp2.id_token_remote,
+                                        mp2.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  DDS::Security::HandshakeMessageToken unknown_token = with_kagree_algo(request_token, "DH+Unknown");
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     unknown_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("Unsupported or missing 'c.kagree_algo' property supplied", ex.message.in());
+  EXPECT_EQ(DDS::HANDLE_NIL, mp2.handshake_handle);
+
+  DDS::Security::HandshakeMessageToken missing_token = with_kagree_algo(request_token, 0);
+  ASSERT_EQ(request_token.binary_properties.length() - 1, missing_token.binary_properties.length());
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     missing_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("Unsupported or missing 'c.kagree_algo' property supplied", ex.message.in());
+  EXPECT_EQ(DDS::HANDLE_NIL, mp2.handshake_handle);
+
+  // The unmodified request still succeeds
+  DDS::Security::HandshakeMessageToken reply_token(request_token);
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     reply_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+}
+
+namespace {
+  // Copy of token with property name set to the given bytes
+  HandshakeMessageToken with_property(const HandshakeMessageToken& token, const char* name, const char* value, size_t len)
+  {
+    HandshakeMessageToken result(token);
+    BinaryPropertySeq& props = result.binary_properties;
+    bool found = false;
+    for (CORBA::ULong i = 0; i < props.length(); ++i) {
+      if (std::strcmp(props[i].name, name) == 0) {
+        props[i].value.length(static_cast<CORBA::ULong>(len));
+        std::memcpy(props[i].value.get_buffer(), value, len);
+        found = true;
+      }
+    }
+    EXPECT_TRUE(found) << name;
+    return result;
+  }
+
+  // Hash of the c.* properties of token, as for hash_c1 and hash_c2
+  DDS::OctetSeq credential_hash(const HandshakeMessageToken& token)
+  {
+    static const char* const names[] = {"c.id", "c.perm", "c.pdata", "c.dsign_algo", "c.kagree_algo"};
+    BinaryPropertySeq props;
+    props.length(5);
+    for (CORBA::ULong i = 0; i < 5; ++i) {
+      props[i].name = names[i];
+      props[i].value = TokenReader(token).get_bin_property_value(names[i]);
+      props[i].propagate = true;
+    }
+    DDS::OctetSeq hash;
+    hash_serialized(props, hash);
+    return hash;
+  }
+
+  DDS::OctetSeq algo_bytes(const char* name, size_t len)
+  {
+    DDS::OctetSeq value;
+    value.length(static_cast<CORBA::ULong>(len));
+    std::memcpy(value.get_buffer(), name, len);
+    return value;
+  }
+
+  void append(BinaryPropertySeq& props, const char* name, const DDS::OctetSeq& value)
+  {
+    const CORBA::ULong i = props.length();
+    props.length(i + 1);
+    props[i].name = name;
+    props[i].value = value;
+    props[i].propagate = true;
+  }
+
+  bool same_bytes(const DDS::OctetSeq& a, const DDS::OctetSeq& b)
+  {
+    return a.length() == b.length() && std::memcmp(a.get_buffer(), b.get_buffer(), a.length()) == 0;
+  }
+}
+
+TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl_BeginHandshakeReplyTest, Handshake_AlgoNamesWithoutNull_Success)
+{
+  SecurityException ex;
+  Property_t debug;
+  debug.name = AuthenticationBuiltInImpl::PROPERTY_HANDSHAKE_DEBUG;
+  debug.value = "true";
+  debug.propagate = false;
+  mp2.add_property(debug);
+
+  ValidationResult_t r = mp2.auth.validate_local_identity(mp2.id_handle, mp2.guid_adjusted, mp2.domain_id, mp2.qos, mp2.guid, mp2.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp2.auth.get_identity_token(mp2.id_token, mp2.id_handle, mp2.ex));
+
+  r = mp1.auth.validate_local_identity(mp1.id_handle, mp1.guid_adjusted, mp1.domain_id, mp1.qos, mp1.guid, mp1.ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_OK, r);
+  ASSERT_TRUE(mp1.auth.get_identity_token(mp1.id_token, mp1.id_handle, mp1.ex));
+
+  mp1.id_token_remote = mp2.id_token;
+  mp1.guid_adjusted_remote = mp2.guid_adjusted;
+  r = mp1.auth.validate_remote_identity(mp1.id_handle_remote,
+                                        mp1.auth_request_message_token,
+                                        mp1.auth_request_message_token_remote,
+                                        mp1.id_handle,
+                                        mp1.id_token_remote,
+                                        mp1.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_REQUEST, r);
+
+  DDS::Security::HandshakeMessageToken request_token;
+  r = mp1.auth.begin_handshake_request(mp1.handshake_handle,
+                                       request_token,
+                                       mp1.id_handle,
+                                       mp1.id_handle_remote,
+                                       mp1.mock_participant_builtin_topic_data,
+                                       ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  // The request is sent with the trailing null
+  const char kagree[] = "ECDH+prime256v1-CEUM";
+  const char dsign[] = "RSASSA-PSS-SHA256";
+  EXPECT_TRUE(same_bytes(algo_bytes(kagree, sizeof kagree), value_of("c.kagree_algo", request_token.binary_properties)));
+  EXPECT_TRUE(same_bytes(algo_bytes(dsign, sizeof dsign), value_of("c.dsign_algo", request_token.binary_properties)));
+
+  mp2.id_token_remote = mp1.id_token;
+  mp2.guid_adjusted_remote = mp1.guid_adjusted;
+  mp2.auth_request_message_token_remote = mp1.auth_request_message_token;
+  r = mp2.auth.validate_remote_identity(mp2.id_handle_remote,
+                                        mp2.auth_request_message_token,
+                                        mp2.auth_request_message_token_remote,
+                                        mp2.id_handle,
+                                        mp2.id_token_remote,
+                                        mp2.guid_adjusted_remote,
+                                        ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  // c.dsign_algo must match the certificate in c.id
+  const char ecdsa[] = "ECDSA-SHA256";
+  DDS::Security::HandshakeMessageToken wrong_dsign = with_property(request_token, "c.dsign_algo", ecdsa, sizeof ecdsa);
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     wrong_dsign,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("'c.dsign_algo' property does not match 'c.id'", ex.message.in());
+
+  // Names without the trailing null, as Fast DDS sends them
+  DDS::Security::HandshakeMessageToken no_null =
+    with_property(with_property(request_token, "c.kagree_algo", kagree, sizeof kagree - 1),
+                  "c.dsign_algo", dsign, sizeof dsign - 1);
+  DDS::Security::HandshakeMessageToken reply_token(no_null);
+  r = mp2.auth.begin_handshake_reply(mp2.handshake_handle,
+                                     reply_token,
+                                     mp2.id_handle_remote,
+                                     mp2.id_handle,
+                                     mp2.mock_participant_builtin_topic_data,
+                                     ex);
+  ASSERT_EQ(DDS::Security::VALIDATION_PENDING_HANDSHAKE_MESSAGE, r);
+
+  // The reply still sends the trailing null, and the hashes cover the bytes as sent
+  const BinaryPropertySeq& bprops = reply_token.binary_properties;
+  EXPECT_TRUE(same_bytes(value_of("c.kagree_algo", request_token.binary_properties), value_of("c.kagree_algo", bprops)));
+  EXPECT_EQ(sizeof dsign, value_of("c.dsign_algo", bprops).length());
+  EXPECT_TRUE(same_bytes(credential_hash(no_null), value_of("hash_c1", bprops)));
+  EXPECT_TRUE(same_bytes(credential_hash(reply_token), value_of("hash_c2", bprops)));
+
+  // The requester checks the reply's names against the certificate and the request
+  DDS::Security::HandshakeMessageToken final_token;
+  ex = SecurityException();
+  r = mp1.auth.process_handshake(final_token, with_property(reply_token, "c.dsign_algo", ecdsa, sizeof ecdsa),
+                                 mp1.handshake_handle, ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("'c.dsign_algo' property does not match 'c.id'", ex.message.in());
+
+  const char modp[] = "DH+MODP-2048-256";
+  ex = SecurityException();
+  r = mp1.auth.process_handshake(final_token, with_property(reply_token, "c.kagree_algo", modp, sizeof modp),
+                                 mp1.handshake_handle, ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_FAILED, r);
+  EXPECT_STREQ("'c.kagree_algo' property does not match the request", ex.message.in());
+
+  // A reply with names without the trailing null, signed over hash_c2 of the names as sent, is accepted
+  DDS::Security::HandshakeMessageToken reply_no_null =
+    with_property(with_property(reply_token, "c.kagree_algo", kagree, sizeof kagree - 1),
+                  "c.dsign_algo", dsign, sizeof dsign - 1);
+  BinaryPropertySeq sign_these;
+  append(sign_these, "hash_c2", credential_hash(reply_no_null));
+  append(sign_these, "challenge2", value_of("challenge2", bprops));
+  append(sign_these, "dh2", value_of("dh2", bprops));
+  append(sign_these, "challenge1", value_of("challenge1", bprops));
+  append(sign_these, "dh1", value_of("dh1", request_token.binary_properties));
+  // The requester's hash_c1 covers the request as it sent it, with the trailing nulls
+  append(sign_these, "hash_c1", credential_hash(request_token));
+  DDS::OctetSeq signature;
+  const OpenDDS::Security::SSL::PrivateKey mp2_key("file:../security/certs/identity/test_participant_02_private_key.pem");
+  ASSERT_EQ(0, OpenDDS::Security::SSL::sign_serialized(sign_these, mp2_key, signature));
+  reply_no_null = with_property(reply_no_null, "signature",
+                                reinterpret_cast<const char*>(signature.get_buffer()), signature.length());
+  r = mp1.auth.process_handshake(final_token, reply_no_null, mp1.handshake_handle, ex);
+  EXPECT_EQ(DDS::Security::VALIDATION_OK_FINAL_MESSAGE, r) << ex.message.in();
 }
 
 TEST_F(dds_DCPS_security_AuthenticationBuiltInImpl, BeginHandshakeRequest_BeginHandshakeReply_ProcessHandshake_Success)
