@@ -176,14 +176,17 @@ bool testEval() {
                                            "MOD(durability_service.history_depth,%1) = 0"};
     static const OpenDDS::DCPS::Encoding enc_xcdr2(OpenDDS::DCPS::Encoding::KIND_XCDR2);
     for (size_t i = 0; i < sizeof missing_params / sizeof missing_params[0]; ++i) {
+      // An unserialized sample that can't be evaluated doesn't match
       try {
         OpenDDS::DCPS::FilterEvaluator fe(missing_params[i], false);
-        const bool result = fe.eval(sample, params);
-        std::cout << "ERROR: " << missing_params[i] << " was evaluated with "
-                  << params.length() << " expression parameter(s) => " << result << std::endl;
-        ok = false;
+        if (fe.eval(sample, params)) {
+          std::cout << "ERROR: " << missing_params[i] << " matched with "
+                    << params.length() << " expression parameter(s)" << std::endl;
+          ok = false;
+        }
       } catch (const std::exception& e) {
-        std::cout << missing_params[i] << " => exception " << e.what() << std::endl;
+        std::cout << "ERROR: " << missing_params[i] << " => exception " << e.what() << std::endl;
+        ok = false;
       }
       // The writer evaluates serialized samples
       try {
