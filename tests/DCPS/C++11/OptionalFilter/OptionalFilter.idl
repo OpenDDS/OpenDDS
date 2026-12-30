@@ -1,8 +1,19 @@
 module OptionalFilter {
+  struct Nested {
+    @optional int32 x;
+  };
+
   @topic
   struct Msg {
     @key int32 id;
     @optional int32 a;
     int32 b;
+    @optional Nested s;
+  };
+
+  // Msg before a, b and s were added
+  @topic
+  struct OldMsg {
+    @key int32 id;
   };
 };

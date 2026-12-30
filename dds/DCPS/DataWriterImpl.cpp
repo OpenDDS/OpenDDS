@@ -260,6 +260,13 @@ DataWriterImpl::add_association(const ReaderAssociation& reader,
                                                   reader.exprParams, participant_servant_,
                                                   reader.readerQos.durability.kind > DDS::VOLATILE_DURABILITY_QOS,
                                                   opendds_reader)));
+#ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
+    RcHandle<FilterEvaluator>& eval = reader_info_.find(reader.readerId)->second.eval_;
+    if (eval && type_support_ && eval->has_unknown_fields(*type_support_)) {
+      // Only the reader can evaluate a filter on fields this type doesn't have
+      eval.reset();
+    }
+#endif
   }
 
   if (DCPS_debug_level > 4) {
@@ -2374,6 +2381,9 @@ DataWriterImpl::filter_out(const DataSampleElement& elt,
     try {
       return !evaluator.eval(elt.get_sample()->cont(), encoding_mode_.encoding(),
                              *type_support_, expression_params, filterClassName != "DDSSQL");
+    } catch (const OPENDDS_OPTIONAL_NS::bad_optional_access&) {
+      // A sample without an optional member that the filter uses doesn't match.
+      return true;
     } catch (const std::runtime_error&) {
       // A filter that can't be evaluated (such as one with an out-of-range
       // parameter) doesn't filter out the sample.
@@ -3265,7 +3275,14 @@ DDS::ReturnCode_t DataWriterImpl::write_w_timestamp(
     for (RepoIdToReaderInfoMap::iterator iter = reader_info_.begin(),
          end = reader_info_.end(); iter != end; ++iter) {
       const ReaderInfo& ri = iter->second;
-      if (!ri.eval_.is_nil()) {
+      if (ri.eval_.is_nil()) {
+        if (!ri.filter_.empty()) {
+          // This reader has to filter the sample, but wouldn't if the sample
+          // was marked as filtered by the writer, so let every reader filter.
+          filter_out = 0;
+          break;
+        }
+      } else {
         if (!filter_out.ptr()) {
           filter_out = new OpenDDS::DCPS::GUIDSeq;
         }

@@ -1409,6 +1409,19 @@ WriteDataContainer::copy_and_prepend(SendStateDataSampleList& list,
     element->set_num_subs(1);
     element->set_sub_id(0, reader_id);
 
+#ifndef OPENDDS_NO_CONTENT_FILTERED_TOPIC
+    if (!eval && !filterClassName.empty() && cur->get_header().content_filter_) {
+      // The writer filtered this sample for other readers, but can't evaluate
+      // the filter of this one. Without the flag, this reader does it itself.
+      Message_Block_Ptr sample(cur->get_sample()->clone());
+      if (sample) {
+        DataSampleHeader::clear_flag(CONTENT_FILTER_FLAG, sample.get());
+        element->set_sample(OPENDDS_MOVE_NS::move(sample));
+        element->get_header().content_filter_ = false;
+      }
+    }
+#endif
+
     if (DCPS_debug_level > 9) {
       ACE_DEBUG((LM_DEBUG, "(%P|%t) WriteDataContainer::copy_and_prepend added seq# %q\n",
                  cur->get_header().sequence_.getValue()));

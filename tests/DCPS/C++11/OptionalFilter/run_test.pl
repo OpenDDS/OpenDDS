@@ -15,4 +15,4 @@ if (grep { $_ eq 'nopub' } @ARGV) {
 my $test = new PerlDDS::TestFramework();
 $test->process('OptionalFilter', 'OptionalFilter', "-DCPSConfigFile rtps.ini$opts");
 $test->start_process('OptionalFilter');
-exit $test->finish(60);
+exit $test->finish(120);

@@ -1,7 +1,8 @@
-project: dcpsexe, dcps_test, dcps_rtps_udp, opendds_cxx11, content_subscription {
+project: dcpsexe, dcps_test, dcps_rtps_udp, dcps_tcp, opendds_cxx11, content_subscription {
   exename = OptionalFilter
   requires += content_filtered_topic
   TypeSupport_Files {
+    dcps_ts_flags += -Gxtypes-complete
     OptionalFilter.idl
   }
   Source_Files {

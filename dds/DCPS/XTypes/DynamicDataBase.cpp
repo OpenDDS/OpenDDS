@@ -649,7 +649,18 @@ DDS::ReturnCode_t DynamicDataBase::get_simple_value(DCPS::Value& value, DDS::Mem
     return get_some_value(value, id, *this, &DDS::DynamicData::get_char8_value);
   case TK_CHAR16:
     return get_some_value(value, id, *this, &DDS::DynamicData::get_char16_value);
-  case TK_ENUM:
+  case TK_ENUM: {
+    DDS::Int32 enum_value;
+    DDS::String8_var name;
+    rc = get_enum_value(enum_value, member_type, this, id);
+    if (rc == DDS::RETCODE_OK) {
+      rc = get_enumerator_name(name, enum_value, member_type);
+    }
+    if (rc == DDS::RETCODE_OK) {
+      value = name.in();
+    }
+    return rc;
+  }
   case TK_STRING8:
     return get_some_value(value, id, *this, &DDS::DynamicData::get_string_value);
   case TK_STRING16:

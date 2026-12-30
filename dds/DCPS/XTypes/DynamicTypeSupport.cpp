@@ -17,8 +17,11 @@
 
 #include <dds/DCPS/debug.h>
 #include <dds/DCPS/DCPS_Utils.h>
+#include <dds/DCPS/optional.h>
 
 #include <ace/Malloc_Base.h>
+
+#include <stdexcept>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 namespace OpenDDS {
@@ -78,18 +81,26 @@ namespace OpenDDS {
           const String local(field, static_cast<size_t>(dot - field));
           const DDS::MemberId id = dd->get_member_id_by_name(local.c_str());
           DDS::DynamicData_var nested;
-          if (dd->get_complex_value(nested, id) != DDS::RETCODE_OK) {
-            return Value(0);
-          }
+          check_field(field, id == XTypes::MEMBER_ID_INVALID ? DDS::RETCODE_BAD_PARAMETER :
+                      dd->get_complex_value(nested, id));
           return getValueImpl(nested, dot + 1);
         }
         const DDS::MemberId id = dd->get_member_id_by_name(field);
         XTypes::DynamicDataBase* const ddb = dynamic_cast<XTypes::DynamicDataBase*>(dd.in());
         Value v(0);
-        if (ddb) {
-          ddb->get_simple_value(v, id);
-        }
+        check_field(field, id == XTypes::MEMBER_ID_INVALID || !ddb ? DDS::RETCODE_BAD_PARAMETER :
+                    ddb->get_simple_value(v, id));
         return v;
+      }
+
+      /// Throw what the getValue generated for a type would if field couldn't be read
+      static void check_field(const char* field, DDS::ReturnCode_t rc)
+      {
+        if (rc == DDS::RETCODE_NO_DATA) {
+          throw OPENDDS_OPTIONAL_NS::bad_optional_access();
+        } else if (rc != DDS::RETCODE_OK) {
+          throw std::runtime_error("Field " + String(field) + " not found or its type is not supported");
+        }
       }
 
       ComparatorBase::Ptr create_qc_comparator(const char* field, ComparatorBase::Ptr next) const

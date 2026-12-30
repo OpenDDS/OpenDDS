@@ -116,6 +116,9 @@ public:
 
   bool has_non_key_fields(const TypeSupportImpl& ts) const;
 
+  /// Returns true if the filter uses a field that the type doesn't have or that can't be compared.
+  bool has_unknown_fields(TypeSupportImpl& ts) const;
+
   /**
    * Returns true if the unserialized sample matches the filter.
    * A sample that can't be evaluated, for example because the filter uses an
