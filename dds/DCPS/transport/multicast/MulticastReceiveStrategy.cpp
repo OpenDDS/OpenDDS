@@ -47,10 +47,13 @@ MulticastReceiveStrategy::receive_bytes(iovec iov[],
                                         int n,
                                         ACE_INET_Addr& remote_address,
                                         ACE_HANDLE /*fd*/,
-                                        bool& /*stop*/)
+                                        bool& stop)
 {
   ACE_SOCK_Dgram_Mcast& socket = this->link_->socket();
-  return socket.recv(iov, n, remote_address);
+  const ssize_t ret = socket.recv(iov, n, remote_address);
+  // An empty datagram isn't the end of a stream: ignore it
+  stop = ret == 0;
+  return ret;
 }
 
 bool

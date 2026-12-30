@@ -242,6 +242,16 @@ struct TestParticipant: ACE_Event_Handler {
     return true;
   }
 
+  bool send_empty(const ACE_INET_Addr& send_to)
+  {
+    if (sock_.send("", 0, send_to) < 0) {
+      ACE_DEBUG((LM_DEBUG, "ERROR: in TestParticipant::send_empty() %p\n",
+                 ACE_TEXT("send")));
+      return false;
+    }
+    return true;
+  }
+
   bool send_data(const OpenDDS::DCPS::EntityId_t& writer,
                  const SequenceNumber_t& seq, const ACE_INET_Addr& send_to)
   {
@@ -812,6 +822,11 @@ bool run_test()
   reactor_wait();
   sdr2.wait_for_assoc(writer1);
 
+  // The reader must keep reading its socket after an empty datagram
+  if (!part1.send_empty(part2_addr)) {
+    return false;
+  }
+
   seq.low = 3; // #2 is the "lost" message
   if (!part1.send_data(writer1.entityId, seq, part2_addr)) {
     return false;
@@ -892,6 +907,7 @@ bool run_test()
   if (sdr2.recvd_.disjoint() || sdr2.recvd_.empty()
       || sdr2.recvd_.high() != sn || sdr2.recvd_.low() != SequenceNumber()) {
     ACE_ERROR((LM_ERROR, "ERROR: reader2 did not receive expected data\n"));
+    return false;
   }
 
 

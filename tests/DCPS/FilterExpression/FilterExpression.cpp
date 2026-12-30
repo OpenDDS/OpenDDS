@@ -168,6 +168,36 @@ bool testEval() {
     static const char* filters_spec_fail[] = {"name LIKE '[A]%'"};
     ok &= doEvalTest(filters_spec_pass, true, sample, params, tsStat, tsDyn, false);
     ok &= doEvalTest(filters_spec_fail, false, sample, params, tsStat, tsDyn, false);
+
+    // A filter that uses a parameter the subscriber didn't provide must be
+    // rejected instead of reading past the end of the parameter sequence
+    static const char* missing_params[] = {"durability_service.history_depth > %1",
+                                           "durability_service.history_depth > %99",
+                                           "MOD(durability_service.history_depth,%1) = 0"};
+    static const OpenDDS::DCPS::Encoding enc_xcdr2(OpenDDS::DCPS::Encoding::KIND_XCDR2);
+    for (size_t i = 0; i < sizeof missing_params / sizeof missing_params[0]; ++i) {
+      try {
+        OpenDDS::DCPS::FilterEvaluator fe(missing_params[i], false);
+        const bool result = fe.eval(sample, params);
+        std::cout << "ERROR: " << missing_params[i] << " was evaluated with "
+                  << params.length() << " expression parameter(s) => " << result << std::endl;
+        ok = false;
+      } catch (const std::exception& e) {
+        std::cout << missing_params[i] << " => exception " << e.what() << std::endl;
+      }
+      // The writer evaluates serialized samples
+      try {
+        OpenDDS::DCPS::Message_Block_Ptr amb(serialize(enc_xcdr2, sample));
+        OpenDDS::DCPS::FilterEvaluator fe(missing_params[i], false);
+        const bool result = fe.eval(amb.get(), enc_xcdr2, tsStat, params);
+        std::cout << "ERROR: " << missing_params[i] << " was evaluated (xcdr) with "
+                  << params.length() << " expression parameter(s) => " << result << std::endl;
+        ok = false;
+      } catch (const std::exception& e) {
+        std::cout << missing_params[i] << " =xcdr=> exception " << e.what() << std::endl;
+      }
+    }
+
     return ok;
 
   } catch (const CORBA::BAD_PARAM&) {

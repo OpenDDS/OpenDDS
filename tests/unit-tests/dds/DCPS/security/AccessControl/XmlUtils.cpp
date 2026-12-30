@@ -5,7 +5,14 @@
 #include <dds/DCPS/security/AccessControl/XmlUtils.h>
 #include <dds/DCPS/debug.h>
 
+#include "util.h"
+
+#include <ace/OS_NS_unistd.h>
+
 #include <gtest/gtest.h>
+
+#include <fstream>
+#include <string>
 
 using namespace OpenDDS::Security::XmlUtils;
 using XML::XStr;
@@ -20,12 +27,41 @@ TEST(dds_DCPS_security_AccessControl_XmlUtils, get_parser)
   EXPECT_FALSE(p);
   EXPECT_FALSE(get_parser(p, "invalid xml", ">What I'm writing isn't valid XML<"));
   EXPECT_FALSE(p);
+  EXPECT_FALSE(get_parser(p, "undeclared entity", "<root><a/>&undeclared;<b/></root>"));
+  EXPECT_FALSE(p);
+  EXPECT_FALSE(get_parser(p, "truncated", "<root><a/>"));
+  EXPECT_FALSE(p);
   EXPECT_TRUE(get_parser(p, "valid xml",
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
     "<root>\n"
     "  <content>Hello!</content>"
     "</root>\n"));
   EXPECT_TRUE(p);
+}
+
+TEST(dds_DCPS_security_AccessControl_XmlUtils, get_parser_rejects_doctype)
+{
+  ParserPtr p;
+  EXPECT_FALSE(get_parser(p, "doctype", "<!DOCTYPE root><root/>"));
+  EXPECT_FALSE(p);
+
+  char cwd[4096];
+  ASSERT_TRUE(ACE_OS::getcwd(cwd, sizeof cwd) != 0);
+  const std::string path = std::string(cwd) + "/get_parser_rejects_doctype.dtd";
+  {
+    std::ofstream file(path.c_str());
+    file << "<!ENTITY greeting \"from external DTD\">";
+    ASSERT_TRUE(file.good());
+  }
+  const bool external_dtd = get_parser(p, "external dtd",
+    "<!DOCTYPE root SYSTEM \"" + test::file_url(path) + "\"><root>&greeting;</root>");
+  ACE_OS::unlink(path.c_str());
+  EXPECT_FALSE(external_dtd);
+  EXPECT_FALSE(p);
+  EXPECT_FALSE(get_parser(p, "internal entity",
+    "<!DOCTYPE root [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;\">]>"
+    "<root>&b;&b;</root>"));
+  EXPECT_FALSE(p);
 }
 
 namespace {

@@ -32,7 +32,13 @@ OpenDDS_Dcps_Export DDS::ReturnCode_t extensibility(
 OpenDDS_Dcps_Export DDS::ReturnCode_t max_extensibility(
   DDS::DynamicType_ptr type, DCPS::Extensibility& ext);
 OpenDDS_Dcps_Export DCPS::Extensibility dds_to_opendds_ext(DDS::ExtensibilityKind ext);
-OpenDDS_Dcps_Export void canonicalize_float128_padding(ACE_CDR::LongDouble& value);
+
+/// float128 as binary128, without the precision loss of ACE_CDR::LongDouble where
+/// data is a DynamicDataImpl or DynamicDataXcdrReadImpl
+OpenDDS_Dcps_Export DDS::ReturnCode_t get_float128_binary(
+  DDS::DynamicData_ptr data, DCPS::Binary128& value, DDS::MemberId id);
+OpenDDS_Dcps_Export DDS::ReturnCode_t set_float128_binary(
+  DDS::DynamicData_ptr data, DDS::MemberId id, const DCPS::Binary128& value);
 
 /**
  * Iterate over parts of a member name path that can be the name of a

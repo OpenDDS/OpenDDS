@@ -3403,7 +3403,7 @@ TEST(OptionalTests, MutableMemberWithOptionalFitsBound)
   Optional::MutableOptionalShort value;
   expect_fits_in_bound(xcdr1, value);
   expect_fits_in_bound(xcdr2, value);
-  value.value().value(OPENDDS_OPTIONAL_NS::optional<int16_t>(1));
+  value.value().value(OPENDDS_OPTIONAL_NS::optional<int16_t>(static_cast<int16_t>(1)));
   expect_fits_in_bound(xcdr1, value);
   expect_fits_in_bound(xcdr2, value);
 }

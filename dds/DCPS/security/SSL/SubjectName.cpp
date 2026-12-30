@@ -1,7 +1,5 @@
 #include "SubjectName.h"
 
-#include <iostream>
-
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
 namespace OpenDDS {
@@ -22,133 +20,29 @@ namespace SSL {
 
   int SubjectName::parse(const std::string& in, bool permissive)
   {
-    return parse(in.data(), permissive);
+    return parse(in.c_str(), permissive);
   }
 
-  int SubjectName::parse(const char* in, bool permissive)
+  int SubjectName::parse(const char* in, bool /*permissive*/)
   {
+    attr_vec_.clear();
     if (!in) {
-      return -1;
+      return 1;
     }
 
-    // For now, assume ASCII encoding and not UTF-8
-    if (permissive) {
-      return parse_permissive(in);
-    } else {
-      if (in[0] == '/') {
-        return parse_dce(in);
-      } else {
-        return parse_ldap_v3(in);
-      }
-    }
-  }
-
-  int SubjectName::simple_avp_seq_parse(const char* in, const char* s_del,
-                                        const char* a_del, const char* s_trim,
-                                        const char* a_trim, bool push_back)
-  {
-    std::string input(in);
-    size_t input_end = input.size() - 1;
-    attr_vec_.clear();
-
-    ACE_UNUSED_ARG(push_back);
-
-    // This parser is meant only to cover basic cases, more advanced cases
-    // will need something different Specifically, this won't correctly handle
-    // all escaped characters or all UTF-8 strings
-
-    // Use size_t variables to mark positions of token beginnings and ends
-
-    // We'll use "st" to mark positions for sequence tokens
-    size_t st_begin = 0;
-    size_t st_end = input.find_first_of(s_del);
-
-    // Loop over all the sequence tokens
-    while (st_begin != std::string::npos) {
-      std::string st = input.substr(
-        st_begin,
-        (st_end == std::string::npos ? input_end + 1 : st_end) - st_begin);
-
-      // Use once we've found a sequnce token, trim the beginning and end to
-      // get a clean token
-      size_t st_begin_clean = st.find_first_not_of(s_trim);
-      size_t st_end_clean = st.find_last_not_of(s_trim);
-
-      // If we've found a clean sequence token
-      if (st_begin_clean != std::string::npos && st_end_clean != std::string::npos) {
-        std::string st_clean = st.substr(st_begin_clean, st_end_clean - st_begin_clean + 1);
-
-        // We'll use "nt" to mark positions for name tokens
-        size_t nt_begin = 0;
-        size_t nt_end = st_clean.find_first_of(a_del);
-
-        // If we actually found a delimiter
-        if (nt_end != std::string::npos) {
-          --nt_end;
-
-          std::string nt = st_clean.substr(nt_begin, nt_end - nt_begin + 1);
-
-          size_t nt_begin_clean = nt.find_first_not_of(a_trim);
-          size_t nt_end_clean = nt.find_last_not_of(a_trim);
-
-          // If we found a clean name token
-          if (nt_begin_clean != std::string::npos && nt_end_clean != std::string::npos) {
-            std::string nt_clean = nt.substr(nt_begin_clean, nt_end_clean - nt_begin_clean + 1);
-
-            // We'll use "vt" to mark positions for value tokens
-            size_t vt_begin = nt_end + 2;  // Skip over the (single) delimiter
-            size_t vt_end = st_clean.size() - 1;
-
-            std::string vt = st_clean.substr(vt_begin, vt_end - vt_begin + 1);
-
-            size_t vt_begin_clean = vt.find_first_not_of(a_trim);
-            size_t vt_end_clean = vt.find_last_not_of(a_trim);
-
-            // If we found a clean value token
-            if (vt_begin_clean != std::string::npos && vt_end_clean != std::string::npos) {
-              std::string vt_clean = vt.substr(vt_begin_clean, vt_end_clean - vt_begin_clean + 1);
-
-              // Push our clean pair into a map
-              std::map<std::string, std::string> rdn;
-              rdn.insert(std::make_pair(nt_clean, vt_clean));
-              attr_vec_.push_back(rdn);
-            }
-          }
-        }
-      }
-
-      // Prepare for next iteration of loop
-      if (st_end == std::string::npos) {
-        st_begin = std::string::npos;
-      } else {
-        st_begin = st_end + 1;
-        st_end = input.find_first_of(s_del, st_begin);
-      }
-    }
-
-    return attr_vec_.empty() ? 1 : 0;
-  }
-
-  int SubjectName::parse_permissive(const char* in)
-  {
-    return simple_avp_seq_parse(in, ",/", "=", " ", " ", false);
-  }
-
-  int SubjectName::parse_dce(const char* in)
-  {
-    return simple_avp_seq_parse(in, "/", "=", " ", " ", true);
-  }
-
-  int SubjectName::parse_ldap_v3(const char* in)
-  {
     Parser parser(in);
-    attr_vec_.clear();
-    return parser.parse(attr_vec_) ? 0 : 1;
+    if (!parser.parse(attr_vec_)) {
+      attr_vec_.clear();
+      return 1;
+    }
+    return attr_vec_.empty() ? 1 : 0;
   }
 
   bool SubjectName::operator==(const SubjectName& rhs) const
   {
-    return attr_vec_ == rhs.attr_vec_;
+    return attr_vec_ == rhs.attr_vec_
+      || (attr_vec_.size() == rhs.attr_vec_.size()
+          && std::equal(attr_vec_.begin(), attr_vec_.end(), rhs.attr_vec_.rbegin()));
   }
 
   bool SubjectName::operator!=(const SubjectName& rhs) const
@@ -166,193 +60,250 @@ namespace SSL {
     return end();
   }
 
+  namespace {
+    const char* const spaces = " \t\r\n";
+
+    bool is_alpha(char c)
+    {
+      return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z');
+    }
+
+    bool is_digit(char c)
+    {
+      return '0' <= c && c <= '9';
+    }
+
+    int hex_value(char c)
+    {
+      if (is_digit(c)) {
+        return c - '0';
+      }
+      if ('a' <= c && c <= 'f') {
+        return c - 'a' + 10;
+      }
+      if ('A' <= c && c <= 'F') {
+        return c - 'A' + 10;
+      }
+      return -1;
+    }
+
+    bool is_space(char c)
+    {
+      return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+    }
+
+    bool is_name_char(char c)
+    {
+      return is_alpha(c) || is_digit(c) || c == '.' || c == '-' || c == '_';
+    }
+
+    // OpenSSL truncates longer numeric OIDs when it prints a name
+    const std::string::size_type max_oid_length = 78;
+
+    std::string trim(const std::string& s)
+    {
+      const std::string::size_type start = s.find_first_not_of(spaces);
+      if (start == std::string::npos) {
+        return std::string();
+      }
+      return s.substr(start, s.find_last_not_of(spaces) - start + 1);
+    }
+  }
+
   void Parser::reset(std::string in)
   {
     in_ = in;
     pos_ = 0;
+    separator_ = ',';
   }
 
   bool Parser::parse(RDNVec& store)
   {
-    return distinguished_name(store);
-  }
-
-  bool Parser::distinguished_name(RDNVec& store)
-  {
-    if (in_.empty()) {
+    pos_ = in_.find_first_not_of(spaces);
+    if (pos_ == std::string::npos) {
       return true;
+    }
+    separator_ = ',';
+    if (in_[pos_] == '/') {
+      separator_ = '/';
+      ++pos_;
+      if (in_.find_first_not_of(spaces, pos_) == std::string::npos) {
+        return true;
+      }
     }
 
     RelativeDistinguishedName rdn;
-    if (!relative_distinguished_name(rdn)) {
-      return false;
-    }
-    store.push_back(rdn);
-
-    while (accept(',')) {
-      rdn.clear();
-      if (!relative_distinguished_name(rdn)) {
+    while (true) {
+      std::string at, av;
+      char separator = 0;
+      if (!attribute_type(at) || !attribute_value(av, separator)) {
         return false;
       }
-      store.push_back(rdn);
+      // A repeated attribute in one multi-valued RDN can't be represented, so don't accept it
+      if (!rdn.insert(std::make_pair(at, av)).second) {
+        return false;
+      }
+      if (separator != '+') {
+        store.push_back(rdn);
+        rdn.clear();
+      }
+      if (!separator) {
+        return true;
+      }
     }
-    return true;
   }
 
-  bool Parser::accept(char c)
+  bool Parser::valid_attribute_type(const std::string& at)
   {
-    if (pos_ == in_.size()) {
+    // DDS Security 1.2 allows letters, digits and '.', starting with a letter.
+    // '-' and '_' are also accepted, and so are numeric OIDs like 2.5.4.3,
+    // which OpenSSL uses for attributes it has no name for.
+    if (at.empty()) {
       return false;
     }
-    if (in_[pos_] == c) {
-      ++pos_;
+    if (is_digit(at[0])) {
+      for (std::string::size_type i = 0; i < at.size(); ++i) {
+        if (at[i] == '.' ? i + 1 == at.size() || !is_digit(at[i + 1]) : !is_digit(at[i])) {
+          return false;
+        }
+      }
       return true;
     }
-    return false;
-  }
-
-  bool Parser::relative_distinguished_name(RelativeDistinguishedName& rdn)
-  {
-    if (!attribute_type_value(rdn)) {
+    if (!is_alpha(at[0])) {
       return false;
     }
-    while (accept('+')) {
-      if (!attribute_type_value(rdn)) {
+    for (std::string::size_type i = 1; i < at.size(); ++i) {
+      if (!is_name_char(at[i])) {
         return false;
       }
     }
     return true;
   }
 
-  bool Parser::attribute_type_value(RelativeDistinguishedName& rdn)
+  bool Parser::attribute_starts_at(std::string::size_type pos) const
   {
-    std::string at, av;
-    if (!attribute_type(at) || !accept('=') || !attribute_value(av)) {
+    // Whether an attribute name and '=' are at pos, scanning only as far as the name could go
+    while (pos < in_.size() && is_space(in_[pos])) {
+      ++pos;
+    }
+    const std::string::size_type name_start = pos;
+    while (pos < in_.size() && is_name_char(in_[pos])) {
+      ++pos;
+    }
+    const std::string::size_type name_end = pos;
+    while (pos < in_.size() && is_space(in_[pos])) {
+      ++pos;
+    }
+    if (pos >= in_.size() || in_[pos] != '=') {
       return false;
     }
-    rdn.insert(std::make_pair(at, av));
-    return true;
+    // An empty name or one made of digits and dots also counts, so a truncated OID makes the parse fail
+    const std::string name = in_.substr(name_start, name_end - name_start);
+    return name.find_first_not_of("0123456789.") == std::string::npos || valid_attribute_type(name);
   }
 
   bool Parser::attribute_type(std::string& at)
   {
-    const std::string::size_type equal_pos = in_.find_first_of("=", pos_);
+    const std::string::size_type equal_pos = in_.find('=', pos_);
     if (equal_pos == std::string::npos) {
       return false;
     }
-    // Diverse from RFC 4514 to allow extra leading and trailing spaces.
-    at = in_.substr(pos_, equal_pos - pos_);
-    const std::string::size_type start = at.find_first_not_of(" ");
-    const std::string::size_type end = at.find_last_not_of(" ");
-    if (start == std::string::npos || end == std::string::npos) {
-      return false;
-    }
-
-    at = at.substr(start, end - start + 1);
-    pos_ = equal_pos;
-    return validate_attribute_type(at);
+    at = trim(in_.substr(pos_, equal_pos - pos_));
+    pos_ = equal_pos + 1;
+    return valid_attribute_type(at) && (!is_digit(at[0]) || at.size() <= max_oid_length);
   }
 
-  bool Parser::is_alpha(char c) const
+  bool Parser::attribute_value(std::string& av, char& separator)
   {
-    return ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z');
-  }
+    separator = 0;
+    const std::string::size_type start = in_.find_first_not_of(spaces, pos_);
+    std::string raw;
 
-  bool Parser::validate_attribute_type(const std::string& at) const
-  {
-    // Attibute type must start with a lower-case alphabet and followed by
-    // any number of alphabets (lower or upper-case) or digits or hyphens.
-    if (at.empty() || !is_alpha(at[0])) {
-      return false;
-    }
-    for (std::string::size_type i = 0; i < at.size(); ++i) {
-      const char c = at[i];
-      if (!is_alpha(c) && !('0' <= c && c <= '9') && c != '-') {
+    if (start != std::string::npos && in_[start] == '"') {
+      // A quoted value, as OpenSSL's one-line format writes values with special characters
+      std::string::size_type i = start + 1;
+      for (; i < in_.size() && in_[i] != '"'; ++i) {
+        if (in_[i] == '\\') {
+          ++i;
+        }
+      }
+      if (i >= in_.size()) {
+        return false;
+      }
+      raw = in_.substr(start + 1, i - start - 1);
+      pos_ = in_.find_first_not_of(spaces, i + 1);
+      if (pos_ != std::string::npos) {
+        const char c = in_[pos_];
+        if ((c != separator_ && c != '+') || !attribute_starts_at(pos_ + 1)) {
+          return false;
+        }
+        separator = c;
+        ++pos_;
+      }
+    } else {
+      std::string::size_type i = pos_;
+      for (; i < in_.size(); ++i) {
+        const char c = in_[i];
+        if (c == '\\') {
+          ++i;
+        } else if ((c == separator_ || c == '+') && attribute_starts_at(i + 1)) {
+          separator = c;
+          break;
+        }
+      }
+      if (i > in_.size()) {
+        return false; // Trailing backslash
+      }
+      raw = in_.substr(pos_, i - pos_);
+      pos_ = separator ? i + 1 : in_.size();
+
+      // Leading and trailing whitespace isn't part of the value unless it's escaped.
+      const std::string::size_type first = raw.find_first_not_of(spaces);
+      if (first == std::string::npos) {
+        return false;
+      }
+      std::string::size_type last = raw.find_last_not_of(spaces);
+      if (last + 1 < raw.size() && raw[last] == '\\') {
+        std::string::size_type backslashes = 0;
+        for (std::string::size_type j = last + 1; j-- > first && raw[j] == '\\';) {
+          ++backslashes;
+        }
+        if (backslashes % 2) {
+          ++last;
+        }
+      }
+      raw = raw.substr(first, last - first + 1);
+      // An unescaped leading '#' is a hex-encoded value, which OpenSSL also prints for non-string values
+      if (raw[0] == '#') {
         return false;
       }
     }
-    return true;
+
+    return unescape(raw, av) && !av.empty();
   }
 
-  bool Parser::attribute_value(std::string& av)
+  bool Parser::unescape(const std::string& in, std::string& out)
   {
-    // The first comma or plus character that is not escaped marks the end
-    // of the current value. If not found, the value runs to the end of the input.
-    std::string::size_type start_pos = pos_;
-    bool got_value = false;
-    while (start_pos < in_.size() && !got_value) {
-      std::string::size_type delimiter_pos = in_.find_first_of(",+", start_pos);
-      if (delimiter_pos == std::string::npos) {
-        av = in_.substr(pos_, in_.size() - pos_);
-        pos_ = in_.size();
-        got_value = true;
+    out.clear();
+    for (std::string::size_type i = 0; i < in.size(); ++i) {
+      if (in[i] != '\\') {
+        out += in[i];
+        continue;
+      }
+      if (++i == in.size()) {
+        return false;
+      }
+      const int high = hex_value(in[i]);
+      const int low = i + 1 < in.size() ? hex_value(in[i + 1]) : -1;
+      if (high >= 0 && low >= 0) {
+        out += static_cast<char>(high * 16 + low);
+        ++i;
+      } else if (is_alpha(in[i]) || is_digit(in[i])) {
+        return false;
       } else {
-        std::string::size_type tmp_pos = delimiter_pos - 1;
-        size_t esc_count = 0;
-        while (tmp_pos > 0 && in_[tmp_pos--] == '\\') {
-          ++esc_count;
-        }
-        if (esc_count % 2 == 0) {
-          av = in_.substr(pos_, delimiter_pos - pos_);
-          pos_ = delimiter_pos;
-          got_value = true;
-        } else {
-          start_pos = delimiter_pos + 1;
-        }
+        out += in[i];
       }
     }
-
-    if (!got_value) {
-      av = in_.substr(pos_, in_.size() - pos_);
-      pos_ = in_.size();
-      got_value = true;
-    }
-
-    // Diverse from RFC 4514 to allow extra leading and trailing whitespaces.
-    // Note that the value itself can contain leading and trailing whitespaces.
-    // In that case, the leftmost whitespace and the rightmost whitespace are escaped.
-    const std::string::size_type start = av.find_first_not_of(" ");
-    if (start == std::string::npos) {
-      return false;
-    }
-    std::string::size_type end = av.find_last_not_of(" ");
-    if (end != std::string::npos && end < av.size() - 1 && av[end] == '\\') {
-      end += 1;
-    }
-    av = av.substr(start, end - start + 1);
-
-    unescape(av);
-    return validate_attribute_value(av);
-  }
-
-  void Parser::unescape(std::string& av) const
-  {
-    // Unescape the escaped characters from the attribute value.
-    replace_all(av, "\\\"", "\"");
-    replace_all(av, "\\+", "+");
-    replace_all(av, "\\,", ",");
-    replace_all(av, "\\;", ";");
-    replace_all(av, "\\<", "<");
-    replace_all(av, "\\>", ">");
-    replace_all(av, "\\ ", " ");
-    replace_all(av, "\\#", "#");
-    replace_all(av, "\\=", "=");
-    replace_all(av, "\\\\", "\\");
-  }
-
-  void Parser::replace_all(std::string& str, const std::string& s, const std::string& t) const
-  {
-    // Replace all occurrences of substring s in string str with t.
-    std::string::size_type n = 0;
-    while ((n = str.find(s, n)) != std::string::npos) {
-      str.replace(n, s.size(), t);
-      n += t.size();
-    }
-  }
-
-  bool Parser::validate_attribute_value(const std::string& /*av*/) const
-  {
-    // TODO: Check that there is no prohibited character.
     return true;
   }
 

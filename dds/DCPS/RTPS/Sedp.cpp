@@ -720,6 +720,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
     const EndpointSecurityAttributes default_sec_attr = get_handle_registry()->default_endpoint_security_attributes();
 
     NativeCryptoHandle h = DDS::HANDLE_NIL;
+    bool registered = true;
 
     const DDS::PartitionQosPolicy& default_part_qos = TheServiceParticipant->initial_PartitionQosPolicy();
     const DDS::Security::DataTagQosPolicy default_data_tag_qos; // default is empty sequence
@@ -747,6 +748,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_volatile_message_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t pvms_writer = participant_volatile_message_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(pvms_writer, h, dw_sec_attr);
@@ -762,6 +764,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_volatile_message_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t pvms_reader = participant_volatile_message_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(pvms_reader, h, dr_sec_attr);
@@ -782,6 +785,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_message_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t pms_writer = participant_message_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(pms_writer, h, dw_sec_attr);
@@ -797,6 +801,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       participant_message_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t pms_reader = participant_message_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(pms_reader, h, dr_sec_attr);
@@ -817,6 +822,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       publications_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = publications_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -832,6 +838,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       publications_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = publications_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
@@ -852,6 +859,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       subscriptions_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ss_writer = subscriptions_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ss_writer, h, dw_sec_attr);
@@ -867,6 +875,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       subscriptions_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ss_reader = subscriptions_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ss_reader, h, dr_sec_attr);
@@ -887,6 +896,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       dcps_participant_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t dps_writer = dcps_participant_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(dps_writer, h, dw_sec_attr);
@@ -902,6 +912,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       dcps_participant_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t dps_reader = dcps_participant_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(dps_reader, h, dr_sec_attr);
@@ -922,6 +933,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_request_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = type_lookup_request_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -937,6 +949,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_request_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = type_lookup_request_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
@@ -957,6 +970,7 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datawriter(crypto_handle, writer_props, dw_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_reply_secure_writer_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_writer = type_lookup_reply_secure_writer_->get_guid();
       get_handle_registry()->insert_local_datawriter_crypto_handle(ps_writer, h, dw_sec_attr);
@@ -972,9 +986,16 @@ DDS::ReturnCode_t Sedp::init_security(DDS::Security::IdentityHandle /* id_handle
       }
 
       h = key_factory->register_local_datareader(crypto_handle, reader_props, dr_sec_attr, ex);
+      registered = registered && h != DDS::HANDLE_NIL;
       type_lookup_reply_secure_reader_->set_crypto_handles(crypto_handle, h);
       const GUID_t ps_reader = type_lookup_reply_secure_reader_->get_guid();
       get_handle_registry()->insert_local_datareader_crypto_handle(ps_reader, h, dr_sec_attr);
+    }
+    if (!registered) {
+      ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: Sedp::init_security: ")
+        ACE_TEXT("Unable to get crypto handles for the built-in secure endpoints. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"), ex.code, ex.minor_code, ex.message.in()));
+      return DDS::Security::RETCODE_NOT_ALLOWED_BY_SECURITY;
     }
 
   } else {
@@ -6827,6 +6848,7 @@ bool Sedp::add_publication(
                    ACE_TEXT("Unable to get local datawriter crypto handle. ")
                    ACE_TEXT("Security Exception[%d.%d]: %C\n"),
                    ex.code, ex.minor_code, ex.message.in()));
+        return false;
       }
 
       get_handle_registry()->insert_local_datawriter_crypto_handle(rid, handle, pb.security_attribs_);
@@ -6961,6 +6983,7 @@ bool Sedp::add_subscription(
                    ACE_TEXT("Unable to get local datareader crypto handle. ")
                    ACE_TEXT("Security Exception[%d.%d]: %C\n"),
                    ex.code, ex.minor_code, ex.message.in()));
+        return false;
       }
 
       get_handle_registry()->insert_local_datareader_crypto_handle(rid, handle, sb.security_attribs_);

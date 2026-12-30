@@ -741,9 +741,51 @@ This will look something like:
 
   <subject_name>emailAddress=cto@acme.com, CN=DDS Shapes Demo, OU=CTO Office, O=ACME Inc., L=Sunnyvale, ST=CA, C=US</subject_name>
 
-.. versionchanged:: 3.25.0
+Subject names are compared as described in the DDS Security 1.2 specification (10.4.1.5.3.1), except for attribute order:
+two subject names match if they have the same attribute names and, for each attribute, identical values.
+Attribute names and values are case-sensitive.
+Whitespace, including line breaks, at the start and end of each attribute and around the ``=`` is ignored.
+
+The specification says the order of the attributes doesn't affect matching.
+In X.509, though, a subject name is an ordered sequence of relative distinguished names (RDNs), each a set of one or more attributes, and a different order names a different entity.
+So OpenDDS requires the same RDNs in the same order or in exactly the reverse order:
+
+* ``CN=DDS Shapes Demo, O=ACME Inc., C=US`` matches ``C=US, O=ACME Inc., CN=DDS Shapes Demo``.
+  This allows both the RFC 4514 order, most specific first as in the example above, and the order in the certificate, which OpenSSL shows most general first.
+* It doesn't match ``O=ACME Inc., CN=DDS Shapes Demo, C=US``.
+* A multi-valued RDN, written with ``+`` as in ``CN=Alice+UID=1234``, is a single RDN.
+  Its attributes can be in any order, but it doesn't match separate RDNs like ``CN=Alice, UID=1234``.
+
+In a certificate's subject, each attribute name is OpenSSL's short name for it, like ``CN``, ``O``, ``OU``, ``C``, ``ST``, ``L``, ``street``, ``UID``, ``DC``, or ``emailAddress``, or the numeric OID, like ``1.3.6.1.4.1.99999.1``, for attributes OpenSSL has no name for.
+A grant must use the same names: ``E=`` or ``STREET=`` don't match.
+To see the names and values to use, run ``openssl x509 -noout -subject -nameopt RFC2253,-dump_unknown -in cert.pem``.
+Non-ASCII values are compared as UTF-8.
+A certificate with a value that isn't a string never matches.
+
+The specification restricts attribute values to letters, digits, whitespace, and ``. / ; : + @ & |``.
+OpenDDS doesn't, so that common names like ``ST=Some-State`` or ``CN=Example (Test CA)`` work.
+It also accepts some syntax the specification doesn't describe:
+
+* The ``/C=US/CN=DDS Shapes Demo`` form, where each attribute starts with ``/``.
+* A ``,`` (or ``/`` in the ``/C=US`` form) or ``+`` only separates attributes when an attribute name and ``=`` follow it.
+  Otherwise it's part of the value, so ``O=R+D Labs`` is a single attribute.
+  Text made only of digits and dots, or nothing, before an ``=`` also counts as an attribute name, so ``CN=a, 1.=b`` is invalid rather than a single attribute.
+* RFC 4514 escapes like ``\,`` and ``\2C``, and values in double quotes.
+  A ``\`` followed by two hexadecimal digits is a byte, so a value containing a literal ``\`` must write it as ``\\``.
+  A ``\`` followed by any other letter or digit is invalid.
+* Attribute names with ``-`` or ``_``, and numeric OIDs up to 78 characters long.
+
+A subject name never matches if it can't be parsed, or if it has an attribute with an empty value, a value that starts with an unescaped ``#`` (an RFC 4514 hex-encoded value), or a multi-valued RDN that repeats an attribute.
+If two grants have the same subject name, only the first one is used.
+If two grants have subject names that are the same RDNs in reverse order, they could be for two different certificates, so neither is used and a warning is logged.
+
+.. versionchanged:: 3.26.0
 
   The order of attributes in subject names is now significant.
+
+.. versionchanged:: 3.35.0
+
+  Subject names also match when their RDNs are in the reverse order, and the certificate's subject is read from the certificate rather than from OpenSSL's printed form of it.
 
 .. _dds_security--validity:
 

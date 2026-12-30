@@ -138,6 +138,7 @@ public:
 
   DDS::ReturnCode_t get_float128_value(CORBA::LongDouble& value,
                                        DDS::MemberId id);
+  DDS::ReturnCode_t get_float128_binary(DCPS::Binary128& value, DDS::MemberId id);
   DDS::ReturnCode_t set_float128_value(DDS::MemberId,
                                        CORBA::LongDouble)
   {

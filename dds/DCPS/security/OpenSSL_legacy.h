@@ -24,6 +24,11 @@ inline int RSA_bits(const RSA* r)
   return BN_num_bits(r->n);
 }
 
+inline int X509_NAME_ENTRY_set(const X509_NAME_ENTRY* ne)
+{
+  return ne->set;
+}
+
 inline void DH_get0_key(const DH* dh, const BIGNUM** pub_key, const BIGNUM** priv_key)
 {
   if (pub_key) {
@@ -39,5 +44,13 @@ inline void DH_get0_key(const DH* dh, const BIGNUM** pub_key, const BIGNUM** pri
 #else
 #define OPENSSL_V_3_0
 #endif // OPENSSL_VERSION_NUMBER < 0x10100000L
+
+// OpenSSL 1.0 takes X509_NAME, X509_NAME_ENTRY, and ASN1_STRING as pointers to
+// non-const, and OpenSSL 4 returns them as pointers to const.
+#ifdef OPENSSL_V_1_0
+#  define OPENDDS_OPENSSL_CONST
+#else
+#  define OPENDDS_OPENSSL_CONST const
+#endif
 
 #endif

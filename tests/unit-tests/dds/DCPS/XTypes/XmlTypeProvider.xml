@@ -56,6 +56,10 @@
         <member name="x1" type="float128"/>
       </struct>
 
+      <struct name="Float128SeqSample" extensibility="final">
+        <member name="x1" type="float128" sequenceMaxLength="4"/>
+      </struct>
+
       <struct name="MapSample" extensibility="appendable">
         <member name="lookup" type="map" id="20" mapMaxLength="4">
           <key type="uint32"/>
