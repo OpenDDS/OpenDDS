@@ -2,6 +2,30 @@
    {
       "assets" : [
          {
+            "browser_download_url" : "https://github.com/OpenDDS/OpenDDS/releases/download/v3.35.0/OpenDDS-3.35.0.zip",
+            "name" : "OpenDDS-3.35.0.zip"
+         },
+         {
+            "browser_download_url" : "https://github.com/OpenDDS/OpenDDS/releases/download/v3.35.0/OpenDDS-3.35.0.tar.gz",
+            "name" : "OpenDDS-3.35.0.tar.gz"
+         }
+      ],
+      "html_url" : "https://github.com/OpenDDS/OpenDDS/releases/tag/v3.35.0",
+      "latest_in_series" : 1,
+      "published_at" : "2026-12-30T16:03:04Z",
+      "version" : "3.35.0"
+   },
+   {
+      "assets" : [
+         {
+            "browser_download_url" : "https://github.com/OpenDDS/OpenDDS/releases/download/v3.34.0/ShapesDemo-OpenDDS-3.34.0-Windows.zip",
+            "name" : "ShapesDemo-OpenDDS-3.34.0-Windows.zip"
+         },
+         {
+            "browser_download_url" : "https://github.com/OpenDDS/OpenDDS/releases/download/v3.34.0/ShapesDemo-OpenDDS-3.34.0-Linux.tar.gz",
+            "name" : "ShapesDemo-OpenDDS-3.34.0-Linux.tar.gz"
+         },
+         {
             "browser_download_url" : "https://github.com/OpenDDS/OpenDDS/releases/download/v3.34.0/OpenDDS-3.34.0.zip",
             "name" : "OpenDDS-3.34.0.zip"
          },
