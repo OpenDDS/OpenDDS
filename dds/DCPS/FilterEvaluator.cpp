@@ -18,6 +18,10 @@
 #include "EncapsulationHeader.h"
 #include "WildcardPattern.h"
 #include "debug.h"
+#ifndef OPENDDS_SAFETY_PROFILE
+#  include "XTypes/DynamicTypeSupport.h"
+#  include "XTypes/Utils.h"
+#endif
 
 #include <stdexcept>
 #include <cctype>
@@ -140,6 +144,16 @@ public:
     return false;
   }
 
+  virtual bool has_unknown_fields(TypeSupportImpl& ts) const
+  {
+    for (OPENDDS_VECTOR(EvalNode*)::const_iterator i = children_.begin(); i != children_.end(); ++i) {
+      if ((*i)->has_unknown_fields(ts)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   virtual Value eval(DataForEval& data) = 0;
 
 private:
@@ -230,6 +244,11 @@ bool FilterEvaluator::has_non_key_fields(const TypeSupportImpl& ts) const
   return filter_root_->has_non_key_fields(ts);
 }
 
+bool FilterEvaluator::has_unknown_fields(TypeSupportImpl& ts) const
+{
+  return filter_root_ && filter_root_->has_unknown_fields(ts);
+}
+
 namespace {
 
   class FieldLookup : public FilterEvaluator::Operand {
@@ -247,6 +266,34 @@ namespace {
     bool has_non_key_fields(const TypeSupportImpl& ts) const
     {
       return !ts.is_dcps_key(fieldName_.c_str());
+    }
+
+    bool has_unknown_fields(TypeSupportImpl& ts) const
+    {
+#ifndef OPENDDS_SAFETY_PROFILE
+      if (dynamic_cast<DDS::DynamicTypeSupport*>(&ts)) {
+        const DDS::DynamicType_var type = ts.get_type();
+        XTypes::MemberPath path;
+        if (path.resolve_string_path(type, fieldName_) == DDS::RETCODE_OK) {
+          return false;
+        }
+        // The keys of a map are in the sample, not in the type
+        DDS::DynamicTypeMember_var member;
+        DDS::MemberDescriptor_var md;
+        if (path.get_member_from_type(type, member) != DDS::RETCODE_OK ||
+            member->get_descriptor(md) != DDS::RETCODE_OK) {
+          return true;
+        }
+        const DDS::DynamicType_var member_type = XTypes::get_base_type(md->type());
+        return !member_type || member_type->get_kind() != XTypes::TK_MAP;
+      }
+#endif
+      try {
+        ts.getMetaStructForType().create_qc_comparator(fieldName_.c_str(), ComparatorBase::Ptr());
+      } catch (const std::runtime_error&) {
+        return true;
+      }
+      return false;
     }
 
     OPENDDS_STRING fieldName_;

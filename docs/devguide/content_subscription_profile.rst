@@ -112,7 +112,8 @@ With the IDL-to-C++11 mapping and with ``DynamicData``, if evaluating a filter e
 ``AND`` and ``OR`` evaluate their left side first, and only evaluate their right side if it can change the result.
 So for a sample with ``b`` equal to 20 and no ``a``, ``b = 20 OR a = 3`` matches, but ``a = 3 OR b = 20`` and ``NOT (a = 3)`` don't.
 If evaluation reaches a part of the expression that can't be evaluated for another reason, like a field name that doesn't exist, the sample doesn't match either, and OpenDDS logs a warning the first time.
-An exception is a late-joining reader with a transport other than RTPS/UDP: it can get stored samples that the writer couldn't evaluate, without filtering them again.
+An exception is a durable reader that joins late over a transport other than RTPS/UDP: it can get stored samples that the writer couldn't evaluate, without filtering them again.
+If the filter of a content-filtered topic uses a field that the writer's type doesn't have, the writer doesn't evaluate it and leaves the filtering to the reader.
 
 .. _content_subscription_profile--filter-expression-extensions:
 
