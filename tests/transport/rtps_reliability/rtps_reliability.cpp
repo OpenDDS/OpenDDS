@@ -205,6 +205,7 @@ struct TestParticipant: ACE_Event_Handler {
                   const OpenDDS::DCPS::EntityId_t& reader_ent)
     : sock_(sock), heartbeat_count_(0), acknack_count_(0), hbfrag_count_(0)
     , recv_hdr_(), recv_mb_(64 * 1024), do_nack_(true), reader_ent_(reader_ent)
+    , respond_(true), high_base_acknacks_(0), large_frag_nackfrags_(0), watched_nackfrags_(0)
   {
     const Header hdr = {
       {'R', 'T', 'P', 'S'}, PROTOCOLVERSION, VENDORID_OPENDDS,
@@ -317,6 +318,28 @@ struct TestParticipant: ACE_Event_Handler {
     ok &= (ser << pad);
     if (!ok) {
       ACE_DEBUG((LM_DEBUG, "ERROR: failed to serialize data frag %d\n", i));
+      return false;
+    }
+    return send(mb, send_to);
+  }
+
+  // First fragment of a sample made of sampleSize 1-byte fragments
+  bool send_large_frag(const OpenDDS::DCPS::EntityId_t& writer,
+                       const SequenceNumber_t& seq, CORBA::ULong sampleSize,
+                       const ACE_INET_Addr& send_to)
+  {
+    const DataFragSubmessage df = {
+      {DATA_FRAG, FLAG_E, 0},
+      0, DATA_FRAG_OCTETS_TO_IQOS, ENTITYID_UNKNOWN, writer, seq,
+      {1}, 1, 1, sampleSize, ParameterList()
+    };
+    size_t size = 0;
+    serialized_size(encoding, size, hdr_);
+    serialized_size(encoding, size, df);
+    ACE_Message_Block mb(size + 1);
+    Serializer ser(&mb, encoding);
+    if (!(ser << hdr_ && ser << df && ser.write_octet_array(data_for_frag_, 1))) {
+      ACE_DEBUG((LM_DEBUG, "ERROR: failed to serialize large data frag\n"));
       return false;
     }
     return send(mb, send_to);
@@ -473,6 +496,12 @@ struct TestParticipant: ACE_Event_Handler {
         "ERROR: recv_an() failed to deserialize AckNackSubmessage\n"));
       return false;
     }
+    if (an.readerSNState.bitmapBase.high >= (1 << 30)) {
+      ++high_base_acknacks_;
+    }
+    if (!respond_) {
+      return true;
+    }
     bool nack = false;
     for (CORBA::ULong i = 0; i < an.readerSNState.numBits; ++i) {
       if (an.readerSNState.bitmap[i / 32] & (1 << (31 - (i % 32)))) {
@@ -505,6 +534,14 @@ struct TestParticipant: ACE_Event_Handler {
       ACE_ERROR((LM_ERROR,
         "ERROR: recv_nackfrag() failed to deserialize NackFragSubmessage\n"));
       return false;
+    }
+    if (!respond_) {
+      if (nf.writerSN.low == LARGE_FRAG_SN) {
+        ++large_frag_nackfrags_;
+      } else if (nf.writerSN.low == WATCHED_SN) {
+        ++watched_nackfrags_;
+      }
+      return true;
     }
     if (nf.writerSN.low != 6 && nf.writerSN.low != 7) {
       ACE_ERROR((LM_ERROR,
@@ -613,6 +650,9 @@ struct TestParticipant: ACE_Event_Handler {
   DisjointSequence recvd_;
   static const ACE_CDR::UShort FRAG_SIZE = 1024;
   ACE_CDR::Octet data_for_frag_[FRAG_SIZE];
+  bool respond_;
+  int high_base_acknacks_, large_frag_nackfrags_, watched_nackfrags_;
+  static const CORBA::ULong LARGE_FRAG_SN = 9, WATCHED_SN = 12;
 };
 
 
@@ -909,6 +949,99 @@ bool run_test()
     ACE_ERROR((LM_ERROR, "ERROR: reader2 did not receive expected data\n"));
     return false;
   }
+
+  // Large peer-supplied fragment counts and sequence number ranges must not
+  // cause unbounded work in the reader.
+  ACE_DEBUG((LM_INFO, ">>> Starting test of large fragment and sequence ranges\n"));
+  part1.respond_ = false;
+  seq.low = TestParticipant::LARGE_FRAG_SN;
+  if (!part1.send_large_frag(writer1.entityId, seq, 1 << 20, part2_addr)) {
+    return false;
+  }
+  if (!part1.send_hb(writer1.entityId, first_seq, seq, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+  ACE_DEBUG((LM_INFO, "NACK_FRAGs for the large sample: %d\n", part1.large_frag_nackfrags_));
+  // 8 expected: 2^20 fragments fill the whole 2048-fragment window
+  if (part1.large_frag_nackfrags_ < 1 || part1.large_frag_nackfrags_ > 8) {
+    ACE_ERROR((LM_ERROR, "ERROR: expected 1 to 8 NACK_FRAGs for the large sample, got %d\n",
+               part1.large_frag_nackfrags_));
+    return false;
+  }
+
+  // A HEARTBEAT_FRAG for an unknown later sample gets a whole-sample NACK_FRAG even with fragments stored
+  SequenceNumber_t watched_seq = seq;
+  watched_seq.low = TestParticipant::WATCHED_SN;
+  if (!part1.send_hbfrag(writer1.entityId, watched_seq, 4, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+  if (part1.watched_nackfrags_ != 1) {
+    ACE_ERROR((LM_ERROR, "ERROR: expected 1 NACK_FRAG for a HEARTBEAT_FRAG-only sample, got %d\n",
+               part1.watched_nackfrags_));
+    return false;
+  }
+  if (!part1.send_gap(writer1.entityId, watched_seq, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+
+  // After a HEARTBEAT_FRAG and then a GAP for the large sample, a HEARTBEAT must not cause more NACK_FRAGs
+  if (!part1.send_hbfrag(writer1.entityId, seq, 4, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+  if (!part1.send_gap(writer1.entityId, seq, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+  const int nackfrags_after_gap = part1.large_frag_nackfrags_;
+  if (!part1.send_hb(writer1.entityId, first_seq, seq, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+  if (part1.large_frag_nackfrags_ != nackfrags_after_gap) {
+    ACE_ERROR((LM_ERROR, "ERROR: %d NACK_FRAGs for the large sample after it was gapped\n",
+               part1.large_frag_nackfrags_ - nackfrags_after_gap));
+    return false;
+  }
+
+  // HEARTBEAT_FRAGs for a sample received beyond the last heartbeat and for a later one must not
+  // stall the reader (the high-base HEARTBEATs below would get no ACKNACK)
+  SequenceNumber_t gap_seq = seq;
+  for (int i = 0; i < 2; ++i) {
+    ++gap_seq.low;
+    if (!part1.send_gap(writer1.entityId, gap_seq, part2_addr)) {
+      return false;
+    }
+  }
+  reactor_wait();
+  SequenceNumber_t hbfrag_seq = seq;
+  hbfrag_seq.low += 1;
+  if (!part1.send_hbfrag(writer1.entityId, hbfrag_seq, 4, part2_addr)) {
+    return false;
+  }
+  hbfrag_seq.low += 20;
+  if (!part1.send_hbfrag(writer1.entityId, hbfrag_seq, 4, part2_addr)) {
+    return false;
+  }
+  reactor_wait();
+
+  const SequenceNumber_t sn_2_62 = {1 << 30, 0}, sn_max = {ACE_INT32_MAX, ACE_UINT32_MAX};
+  const SequenceNumber_t hb_last[] = {sn_2_62, sn_max};
+  for (size_t i = 0; i < sizeof hb_last / sizeof hb_last[0]; ++i) {
+    const int acknacks = part1.high_base_acknacks_;
+    if (!part1.send_hb(writer1.entityId, sn_2_62, hb_last[i], part2_addr)) {
+      return false;
+    }
+    reactor_wait();
+    if (part1.high_base_acknacks_ == acknacks) {
+      ACE_ERROR((LM_ERROR, "ERROR: reader2 did not respond to heartbeat %B with a large range\n", i));
+      return false;
+    }
+  }
+  part1.respond_ = true;
 
 
   // Use the real DDS DataWriter (sdw2) against the test reader
