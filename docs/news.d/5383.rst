@@ -1,4 +1,4 @@
-.. news-prs: none
+.. news-prs: 5383
 
 .. news-start-section: Fixes
 - Fixed :ref:`opendds_idl` ordering the types of a recursive type's strongly connected component by member IDs instead of member names, as DDS-XTypes requires.
