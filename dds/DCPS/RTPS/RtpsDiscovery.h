@@ -289,6 +289,13 @@ public:
     const DDS::DataWriterQos& qos,
     const DDS::PublisherQos& publisherQos);
 
+  bool check_publication_qos(
+    DDS::DomainId_t domainId,
+    const GUID_t& partId,
+    const GUID_t& dwId,
+    const DDS::DataWriterQos& qos,
+    const DDS::PublisherQos& publisherQos);
+
   void update_publication_locators(
     DDS::DomainId_t domainId,
     const GUID_t& partId,
@@ -315,6 +322,13 @@ public:
     const GUID_t& ignoreId);
 
   bool update_subscription_qos(
+    DDS::DomainId_t domainId,
+    const GUID_t& partId,
+    const GUID_t& drId,
+    const DDS::DataReaderQos& qos,
+    const DDS::SubscriberQos& subQos);
+
+  bool check_subscription_qos(
     DDS::DomainId_t domainId,
     const GUID_t& partId,
     const GUID_t& drId,

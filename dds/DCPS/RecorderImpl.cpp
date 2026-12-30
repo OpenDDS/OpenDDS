@@ -762,14 +762,9 @@ DDS::ReturnCode_t RecorderImpl::set_qos(
   OPENDDS_NO_OBJECT_MODEL_PROFILE_COMPATIBILITY_CHECK(subscriber_qos, DDS::RETCODE_UNSUPPORTED);
 
   if (Qos_Helper::valid(subscriber_qos) && Qos_Helper::consistent(subscriber_qos)) {
-    if (subqos_ != subscriber_qos) {
-      // for the not changeable qos, it can be changed before enable
-      if (!Qos_Helper::changeable(subqos_, subscriber_qos) && enabled_) {
-        return DDS::RETCODE_IMMUTABLE_POLICY;
-
-      } else {
-        subqos_ = subscriber_qos;
-      }
+    // for the not changeable qos, it can be changed before enable
+    if (subqos_ != subscriber_qos && !Qos_Helper::changeable(subqos_, subscriber_qos) && enabled_) {
+      return DDS::RETCODE_IMMUTABLE_POLICY;
     }
   } else {
     return DDS::RETCODE_INCONSISTENT_POLICY;
@@ -780,13 +775,13 @@ DDS::ReturnCode_t RecorderImpl::set_qos(
   OPENDDS_NO_DURABILITY_KIND_TRANSIENT_PERSISTENT_COMPATIBILITY_CHECK(qos, DDS::RETCODE_UNSUPPORTED);
 
   if (Qos_Helper::valid(qos) && Qos_Helper::consistent(qos)) {
-    if (qos_ == qos)
+    if (qos_ == qos && subqos_ == subscriber_qos)
       return DDS::RETCODE_OK;
 
     if (!Qos_Helper::changeable(qos_, qos) && is_enabled()) {
       return DDS::RETCODE_IMMUTABLE_POLICY;
 
-    } else {
+    } else if (is_enabled()) {
       Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
       const bool status =
         disco->update_subscription_qos(

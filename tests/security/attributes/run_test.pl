@@ -306,10 +306,13 @@ if ($scenario) {
     @topic_names = ("PD_OL_OA_OM_ED");
     $pub_extra_space = "100000";
   } elsif ($scenario eq "Partitions_DefaultQoS") {
+    # The default partition isn't one of the granted partitions.
     @gov_keys = ("PU_PA_ND_NL_NR");
     @pub_perm_files = ("permissions/permissions_test_participant_01_partitions_signed.p7s");
     @sub_perm_files = ("permissions/permissions_test_participant_02_partitions_signed.p7s");
     @topic_names = ("OD_OL_RWA_OM_OD");
+    $pub_expect = "~15";
+    $sub_expect = "~25";
   } elsif ($scenario eq "Partitions_Denied") {
     @gov_keys = ("PU_PA_ND_NL_NR");
     @pub_perm_files = ("permissions/permissions_test_participant_01_partitions_signed.p7s");

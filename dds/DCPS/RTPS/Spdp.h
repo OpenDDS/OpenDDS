@@ -301,6 +301,14 @@ public:
     return endpoint_manager().update_publication_qos(publicationId, qos, publisherQos);
   }
 
+  bool check_publication_qos(
+    const GUID_t& publicationId,
+    const DDS::DataWriterQos& qos,
+    const DDS::PublisherQos& publisherQos)
+  {
+    return endpoint_manager().check_publication_qos(publicationId, qos, publisherQos);
+  }
+
   void update_publication_locators(const GUID_t& publicationId,
                                    const DCPS::TransportLocatorSeq& transInfo)
   {
@@ -346,6 +354,14 @@ public:
     const DDS::SubscriberQos& subscriberQos)
   {
     return endpoint_manager().update_subscription_qos(subscriptionId, qos, subscriberQos);
+  }
+
+  bool check_subscription_qos(
+    const GUID_t& subscriptionId,
+    const DDS::DataReaderQos& qos,
+    const DDS::SubscriberQos& subscriberQos)
+  {
+    return endpoint_manager().check_subscription_qos(subscriptionId, qos, subscriberQos);
   }
 
   bool update_subscription_params(const GUID_t& subId, const DDS::StringSeq& params)
