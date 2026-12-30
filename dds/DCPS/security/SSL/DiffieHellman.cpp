@@ -15,6 +15,8 @@
 #endif
 #include "../OpenSSL_legacy.h"  // Must come after all other OpenSSL includes
 
+#include <dds/DCPS/debug.h>
+
 #include <ace/OS_NS_strings.h>
 
 #include <cstring>
@@ -715,7 +717,9 @@ DiffieHellman* DiffieHellman::factory(const DDS::OctetSeq& kagree_algo)
     return new DiffieHellman(new ECDH_PRIME_256_V1_CEUM);
 
   } else {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) SSL::DiffieHellman::factory: ERROR, unknown kagree_algo\n")));
+    if (DCPS::log_level >= DCPS::LogLevel::Notice) {
+      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: SSL::DiffieHellman::factory: unknown kagree_algo\n"));
+    }
     return 0;
   }
 }
