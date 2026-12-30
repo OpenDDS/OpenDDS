@@ -274,10 +274,8 @@ namespace {
       if (dynamic_cast<DDS::DynamicTypeSupport*>(&ts)) {
         const DDS::DynamicType_var type = ts.get_type();
         XTypes::MemberPath path;
-        if (path.resolve_string_path(type, fieldName_) == DDS::RETCODE_OK) {
-          return false;
-        }
-        // The keys of a map are in the sample, not in the type
+        const DDS::ReturnCode_t rc = path.resolve_string_path(type, fieldName_);
+        // If the path didn't resolve, this is the last member that did
         DDS::DynamicTypeMember_var member;
         DDS::MemberDescriptor_var md;
         if (path.get_member_from_type(type, member) != DDS::RETCODE_OK ||
@@ -285,7 +283,12 @@ namespace {
           return true;
         }
         const DDS::DynamicType_var member_type = XTypes::get_base_type(md->type());
-        return !member_type || member_type->get_kind() != XTypes::TK_MAP;
+        const XTypes::TypeKind kind = member_type ? member_type->get_kind() : XTypes::TK_NONE;
+        if (rc != DDS::RETCODE_OK) {
+          // The keys of a map are in the sample, not in the type
+          return kind != XTypes::TK_MAP;
+        }
+        return !XTypes::is_basic(kind) && kind != XTypes::TK_ENUM;
       }
 #endif
       try {

@@ -19,6 +19,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -111,6 +112,10 @@ bool check_query(const ReaderVar& reader, const char* expression, const Ids& exp
 {
   DDS::QueryCondition_var qc = reader->create_querycondition(DDS::ANY_SAMPLE_STATE,
     DDS::ANY_VIEW_STATE, DDS::ANY_INSTANCE_STATE, expression, DDS::StringSeq());
+  if (!qc) {
+    std::cerr << "ERROR: failed to create query condition \"" << expression << '"' << std::endl;
+    return false;
+  }
   const Ids ids = read_ids(reader, qc);
   reader->delete_readcondition(qc);
   if (ids != expected) {
@@ -281,6 +286,7 @@ bool check_unknown_field(DDS::DomainParticipant* pub_participant, DDS::DomainPar
   pub_participant->get_default_topic_qos(qos);
   qos.reliability.kind = DDS::RELIABLE_RELIABILITY_QOS;
   qos.history.kind = DDS::KEEP_ALL_HISTORY_QOS;
+  qos.durability.kind = DDS::TRANSIENT_LOCAL_DURABILITY_QOS;
   qos.representation.value.length(1);
   qos.representation.value[0] = DDS::XCDR2_DATA_REPRESENTATION;
   DDS::Topic_var pub_topic = pub_participant->create_topic(name.c_str(), name.c_str(), qos, 0,
@@ -298,59 +304,71 @@ bool check_unknown_field(DDS::DomainParticipant* pub_participant, DDS::DomainPar
   TheTransportRegistry->bind_config("tcp", pub);
   TheTransportRegistry->bind_config("tcp", sub);
 
-  const struct {
-    const char* filter;
-    Ids expected;
-  } cases[] = {
-    {"b = 0", {1, 2, 3, 4}},
-    {"b = 5", {}},
-    {"id < 3", {1, 2}}
-  };
-  const int count = 3;
-  OptionalFilter::MsgDataReader_var readers[count];
-  for (int i = 0; i < count; ++i) {
+  std::vector<OptionalFilter::MsgDataReader_var> readers;
+  const auto add_reader = [&](const char* filter, bool durable) {
     DDS::ContentFilteredTopic_var cft = sub_participant->create_contentfilteredtopic(
-      (name + cases[i].filter).c_str(), sub_topic, cases[i].filter, DDS::StringSeq());
-    DDS::DataReader_var dr = sub->create_datareader(cft, DATAREADER_QOS_USE_TOPIC_QOS, 0,
-      OpenDDS::DCPS::DEFAULT_STATUS_MASK);
-    readers[i] = OptionalFilter::MsgDataReader::_narrow(dr);
+      (name + std::to_string(readers.size())).c_str(), sub_topic, filter, DDS::StringSeq());
+    DDS::DataReaderQos dr_qos;
+    sub->get_default_datareader_qos(dr_qos);
+    sub->copy_from_topic_qos(dr_qos, qos);
+    if (!durable) {
+      dr_qos.durability.kind = DDS::VOLATILE_DURABILITY_QOS;
+    }
+    DDS::DataReader_var dr = sub->create_datareader(cft, dr_qos, 0, OpenDDS::DCPS::DEFAULT_STATUS_MASK);
+    readers.push_back(OptionalFilter::MsgDataReader::_narrow(dr));
+  };
+  const auto check_reader = [&](unsigned i, const char* filter, const Ids& expected) {
     if (!readers[i]) {
-      std::cerr << "ERROR: failed to create reader for " << name << ' ' << cases[i].filter << std::endl;
+      std::cerr << "ERROR: failed to create reader for " << name << ' ' << filter << std::endl;
       return false;
     }
-  }
+    return check((name + ' ' + filter).c_str(), readers[i], expected);
+  };
+
   DDS::DataWriter_var dw = pub->create_datawriter(pub_topic, DATAWRITER_QOS_USE_TOPIC_QOS, 0,
     OpenDDS::DCPS::DEFAULT_STATUS_MASK);
   if (!dw) {
     std::cerr << "ERROR: failed to create writer for " << name << std::endl;
     return false;
   }
-  if (!wait_match(dw, count)) {
-    return false;
-  }
-
-  for (int32_t id = 1; id <= 4; ++id) {
+  const auto write = [&](int32_t id) {
     if (dynamic) {
       DDS::DynamicDataWriter_var writer = DDS::DynamicDataWriter::_narrow(dw);
       DDS::DynamicData_var msg = DDS::DynamicDataFactory::get_instance()->create_data(pub_type);
-      if (!write_dynamic(writer, msg, id)) {
-        return false;
-      }
-    } else {
-      OptionalFilter::OldMsgDataWriter_var writer = OptionalFilter::OldMsgDataWriter::_narrow(dw);
-      OptionalFilter::OldMsg msg;
-      msg.id(id);
-      if (writer->write(msg, DDS::HANDLE_NIL) != DDS::RETCODE_OK) {
-        std::cerr << "ERROR: write of OldMsg " << id << " failed" << std::endl;
-        return false;
-      }
+      return write_dynamic(writer, msg, id);
     }
-  }
+    OptionalFilter::OldMsgDataWriter_var writer = OptionalFilter::OldMsgDataWriter::_narrow(dw);
+    OptionalFilter::OldMsg msg;
+    msg.id(id);
+    if (writer->write(msg, DDS::HANDLE_NIL) != DDS::RETCODE_OK) {
+      std::cerr << "ERROR: write of OldMsg " << id << " failed" << std::endl;
+      return false;
+    }
+    return true;
+  };
 
-  bool ok = true;
-  for (int i = 0; i < count; ++i) {
-    ok = check((name + ' ' + cases[i].filter).c_str(), readers[i], cases[i].expected) && ok;
+  // The writer filters samples 1 and 2 for the only reader
+  add_reader("id < 4", false);
+  if (!wait_match(dw, 1) || !write(1) || !write(2)) {
+    return false;
   }
+  // Because of b, every reader has to filter samples 3 and 4
+  add_reader("b = 0", false);
+  add_reader("b = 5", false);
+  if (!wait_match(dw, 3) || !write(3) || !write(4)) {
+    return false;
+  }
+  // These get the stored samples
+  add_reader("b = 0", true);
+  add_reader("b = 5", true);
+  add_reader("id > 1 AND b = 0", true);
+
+  bool ok = check_reader(0, "live id < 4", {1, 2, 3});
+  ok = check_reader(1, "live b = 0", {3, 4}) && ok;
+  ok = check_reader(2, "live b = 5", {}) && ok;
+  ok = check_reader(3, "late b = 0", {1, 2, 3, 4}) && ok;
+  ok = check_reader(4, "late b = 5", {}) && ok;
+  ok = check_reader(5, "late id > 1 AND b = 0", {2, 3, 4}) && ok;
   return ok;
 }
 

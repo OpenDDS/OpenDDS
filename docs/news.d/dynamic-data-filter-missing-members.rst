@@ -7,6 +7,5 @@
 - If a content filter uses a field that the writer's type doesn't have, the writer now leaves the filtering to the reader.
   Before, a writer with generated type support didn't send new samples to such a reader.
   While such a reader is matched, all readers of the writer filter for themselves.
-  With transports other than RTPS/UDP, a durable reader with such a filter that joins late can now get stored samples from a ``DynamicData`` writer unfiltered, the same as with generated type support.
 
 .. news-end-section
