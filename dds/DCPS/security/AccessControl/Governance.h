@@ -52,6 +52,11 @@ public:
     return access_rules_;
   }
 
+  const GovernanceAccessRules& access_rules() const
+  {
+    return access_rules_;
+  }
+
 private:
   GovernanceAccessRules access_rules_;
 };

@@ -169,6 +169,20 @@ RtpsDiscoveryConfig::max_participants_in_authentication(size_t m)
   TheServiceParticipant->config_store()->set_uint32(config_key("MAX_PARTICIPANTS_IN_AUTHENTICATION").c_str(),
                                                     static_cast<DDS::UInt32>(m));
 }
+
+size_t
+RtpsDiscoveryConfig::max_pending_crypto_tokens_per_participant() const
+{
+  return TheServiceParticipant->config_store()->get_uint32(config_key("MAX_PENDING_CRYPTO_TOKENS_PER_PARTICIPANT").c_str(),
+                                                           1024);
+}
+
+void
+RtpsDiscoveryConfig::max_pending_crypto_tokens_per_participant(size_t m)
+{
+  TheServiceParticipant->config_store()->set_uint32(config_key("MAX_PENDING_CRYPTO_TOKENS_PER_PARTICIPANT").c_str(),
+                                                    static_cast<DDS::UInt32>(m));
+}
 #endif
 
 DCPS::TimeDuration

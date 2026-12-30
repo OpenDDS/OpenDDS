@@ -638,6 +638,7 @@ private:
 
     bool should_nack() const;
     bool sends_directed_hb() const;
+    void prune_frags();
     SequenceNumber preemptive_acknack_base() const
     {
       // RTI expects 0 while the spec implies it should be 1.

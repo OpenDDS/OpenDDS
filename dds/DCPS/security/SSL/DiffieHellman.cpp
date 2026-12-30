@@ -15,6 +15,8 @@
 #endif
 #include "../OpenSSL_legacy.h"  // Must come after all other OpenSSL includes
 
+#include <dds/DCPS/debug.h>
+
 #include <ace/OS_NS_strings.h>
 
 #include <cstring>
@@ -26,9 +28,9 @@ namespace Security {
 namespace SSL {
 
 namespace {
-  // Assumes both buffers are null-terminated (and that s2_len includes final null, as with sizeof() for a const char[])
+  // s2_len includes the final null (as with sizeof() for a const char[]); s1 may omit it
   int compare(const DDS::OctetSeq& s1, const char* s2, const size_t s2_len) {
-    return s1.length() != s2_len ? -1 : std::memcmp(s1.get_buffer(), s2, s2_len);
+    return (s1.length() != s2_len && s1.length() + 1 != s2_len) ? -1 : std::memcmp(s1.get_buffer(), s2, s1.length());
   }
 }
 
@@ -715,7 +717,9 @@ DiffieHellman* DiffieHellman::factory(const DDS::OctetSeq& kagree_algo)
     return new DiffieHellman(new ECDH_PRIME_256_V1_CEUM);
 
   } else {
-    ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) SSL::DiffieHellman::factory: ERROR, unknown kagree_algo\n")));
+    if (DCPS::log_level >= DCPS::LogLevel::Notice) {
+      ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: SSL::DiffieHellman::factory: unknown kagree_algo\n"));
+    }
     return 0;
   }
 }

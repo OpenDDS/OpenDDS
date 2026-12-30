@@ -82,6 +82,9 @@ public:
   void data_unavailable(const SequenceNumber& dataSampleSeq,
                         const GUID_t& pub_id);
 
+  /// Removes stored fragments of samples in "range" from publication "pub_id".
+  void data_unavailable(const SequenceRange& range, const GUID_t& pub_id);
+
   /// Clears out "completed" sequence numbers in order to allow resends for
   /// new associations to the same (given) publication id
   void clear_completed(const GUID_t& pub_id);
@@ -97,6 +100,10 @@ public:
   /// Returns true if this object is storing fragments for the given
   /// DataSampleHeader sequence number from the given publication.
   bool has_frags(const SequenceNumber& seq, const GUID_t& pub_id, ACE_UINT32& total_frags) const;
+
+  /// Sequence numbers in "range", in ascending order, of samples from
+  /// publication "pub_id" with stored fragments.
+  OPENDDS_VECTOR(SequenceNumber) frag_seqs(const SequenceRange& range, const GUID_t& pub_id) const;
 
   /// Populates bitmap for missing fragment sequence numbers and set numBits
   /// for the given message sequence and publisher ID.
@@ -184,6 +191,8 @@ private:
   TimeDuration timeout_;
 
   void check_expirations(const MonotonicTimePoint& now);
+
+  OPENDDS_VECTOR(SequenceNumber) frag_seqs_i(const SequenceRange& range, const GUID_t& pub_id) const;
 };
 
 typedef RcHandle<TransportReassembly> TransportReassembly_rch;

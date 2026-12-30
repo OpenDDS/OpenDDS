@@ -675,6 +675,17 @@ bool RtpsDiscovery::update_publication_qos(
                                                             publisherQos);
 }
 
+bool RtpsDiscovery::check_publication_qos(
+  DDS::DomainId_t domainId,
+  const GUID_t& partId,
+  const GUID_t& dwId,
+  const DDS::DataWriterQos& qos,
+  const DDS::PublisherQos& publisherQos)
+{
+  const ParticipantHandle ph = get_part(domainId, partId);
+  return !ph || ph->check_publication_qos(dwId, qos, publisherQos);
+}
+
 void RtpsDiscovery::update_publication_locators(
   DDS::DomainId_t domainId, const GUID_t& partId, const GUID_t& dwId,
   const DCPS::TransportLocatorSeq& transInfo)
@@ -736,6 +747,17 @@ bool RtpsDiscovery::update_subscription_qos(
   const DDS::SubscriberQos& subQos)
 {
   return get_part(domainId, partId)->update_subscription_qos(drId, qos, subQos);
+}
+
+bool RtpsDiscovery::check_subscription_qos(
+  DDS::DomainId_t domainId,
+  const GUID_t& partId,
+  const GUID_t& drId,
+  const DDS::DataReaderQos& qos,
+  const DDS::SubscriberQos& subQos)
+{
+  const ParticipantHandle ph = get_part(domainId, partId);
+  return !ph || ph->check_subscription_qos(drId, qos, subQos);
 }
 
 bool RtpsDiscovery::update_subscription_params(

@@ -1357,3 +1357,67 @@ TEST(dds_DCPS_transport_framework_TransportReassembly, Test_Fill_Overlapping_Inp
   EXPECT_EQ(0u, base);
   EXPECT_EQ(0u, gaps.result_bits);
 }
+
+TEST(dds_DCPS_transport_framework_TransportReassembly, Test_Frag_Seqs_And_Remove_Range)
+{
+  TransportReassembly tr;
+  const GUID_t pub_id = create_pub_id();
+  const GUID_t other_pub_id = create_pub_id();
+  const SequenceNumber high(ACE_INT64(1) << 62);
+  const SequenceNumber seqs[] = { 9, 5, high };
+  for (size_t i = 0; i < sizeof seqs / sizeof seqs[0]; ++i) {
+    Sample data(pub_id, seqs[i]);
+    EXPECT_FALSE(tr.reassemble(FragmentRange(1, 1), data.sample, 4));
+  }
+  Sample other(other_pub_id, 7);
+  EXPECT_FALSE(tr.reassemble(FragmentRange(1, 1), other.sample, 4));
+
+  // Small range: looked up by sequence number
+  OPENDDS_VECTOR(SequenceNumber) found = tr.frag_seqs(SequenceRange(5, 6), pub_id);
+  ASSERT_EQ(1u, found.size());
+  EXPECT_EQ(SequenceNumber(5), found[0]);
+
+  // Ranges larger than what is stored complete without visiting each sequence number
+  const SequenceRange all(0, SequenceNumber(SequenceNumber::MAX_VALUE));
+  found = tr.frag_seqs(all, pub_id);
+  ASSERT_EQ(3u, found.size());
+  EXPECT_EQ(SequenceNumber(5), found[0]);
+  EXPECT_EQ(SequenceNumber(9), found[1]);
+  EXPECT_EQ(high, found[2]);
+
+  tr.data_unavailable(SequenceRange(6, high), pub_id);
+  EXPECT_TRUE(tr.has_frags(5, pub_id));
+  EXPECT_FALSE(tr.has_frags(9, pub_id));
+  EXPECT_FALSE(tr.has_frags(high, pub_id));
+  EXPECT_TRUE(tr.has_frags(7, other_pub_id));
+
+  tr.data_unavailable(all, pub_id);
+  EXPECT_TRUE(tr.frag_seqs(all, pub_id).empty());
+  EXPECT_EQ(1u, tr.fragments_size());
+}
+
+TEST(dds_DCPS_transport_framework_TransportReassembly, Test_Gaps_Window_Advances)
+{
+  // NACK_FRAGs request at most 2048 fragments of a sample at a time, starting at the first gap.
+  TransportReassembly tr;
+  const GUID_t pub_id = create_pub_id();
+  const SequenceNumber msg_seq(3);
+  const CORBA::ULong total = 5000;
+  Sample first(pub_id, msg_seq), middle(pub_id, msg_seq), last(pub_id, msg_seq);
+  EXPECT_FALSE(tr.reassemble(FragmentRange(1, 99), first.sample, total));
+  EXPECT_FALSE(tr.reassemble(FragmentRange(101, 2999), middle.sample, total));
+  EXPECT_FALSE(tr.reassemble(FragmentRange(3001, total), last.sample, total));
+
+  CORBA::Long bitmap[64];
+  CORBA::ULong num_bits = 0;
+  EXPECT_EQ(100u, tr.get_gaps(msg_seq, pub_id, bitmap, 64, num_bits));
+  EXPECT_EQ(1u, num_bits);
+  EXPECT_NE(0, bitmap[0] & ACE_CDR::Long(0x80000000));
+
+  Sample fill(pub_id, msg_seq);
+  EXPECT_FALSE(tr.reassemble(FragmentRange(100, 100), fill.sample, total));
+  num_bits = 0;
+  EXPECT_EQ(3000u, tr.get_gaps(msg_seq, pub_id, bitmap, 64, num_bits));
+  EXPECT_EQ(1u, num_bits);
+  EXPECT_NE(0, bitmap[0] & ACE_CDR::Long(0x80000000));
+}

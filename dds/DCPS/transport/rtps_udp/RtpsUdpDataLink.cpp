@@ -643,7 +643,14 @@ RtpsUdpDataLink::associated(const GUID_t& local_id, const GUID_t& remote_id,
   const GuidConverter conv(local_id);
 
   if (!local_reliable) {
-    if (conv.isReader()) {
+#if OPENDDS_CONFIG_SECURITY
+    // Stateless messages have their own sequencing, and a spoofed writerSN
+    // must not make later ones from the same writer look old.
+    const bool filter_by_seq = local_id.entityId != RTPS::ENTITYID_P2P_BUILTIN_PARTICIPANT_STATELESS_READER;
+#else
+    const bool filter_by_seq = true;
+#endif
+    if (conv.isReader() && filter_by_seq) {
       ACE_GUARD_RETURN(ACE_Thread_Mutex, g, readers_lock_, true);
       WriterToSeqReadersMap::iterator i = writer_to_seq_best_effort_readers_.find(remote_id);
       if (i == writer_to_seq_best_effort_readers_.end()) {
@@ -1917,6 +1924,7 @@ RtpsUdpDataLink::RtpsReader::process_gap_i(const RTPS::GapSubmessage& gap,
     ACE_ERROR((LM_ERROR, "(%P|%t) RtpsUdpDataLink::RtpsReader::process_gap_i: ERROR - Incoming GAP has inverted start (%q) & base (%q) values, ignoring start value\n", start.getValue(), base.getValue()));
   }
   writer->recvd_.insert(base, gap.gapList.numBits, gap.gapList.bitmap.get_buffer());
+  writer->prune_frags();
 
   DisjointSequence gaps;
   if (start < base) {
@@ -2071,6 +2079,7 @@ RtpsUdpDataLink::RtpsReader::process_heartbeat_i(const RTPS::HeartBeatSubmessage
         writer->recvd_.insert(it->first);
       }
       link->receive_strategy()->remove_fragments(sr, writer->id_);
+      writer->prune_frags();
 
       writer->hb_last_ = std::max(writer->hb_last_, hb_last);
       gather_ack_nacks_i(writer, link, !is_final, meta_submessages, cumulative_bits_added);
@@ -2105,6 +2114,21 @@ RtpsUdpDataLink::WriterInfo::should_nack() const
     return recvd_.high() < hb_last_;
   }
   return false;
+}
+
+void RtpsUdpDataLink::WriterInfo::prune_frags()
+{
+  // HEARTBEAT_FRAG info is only kept for samples that are still missing
+  if (!recvd_.empty()) {
+    frags_.erase(frags_.begin(), frags_.upper_bound(recvd_.cumulative_ack()));
+  }
+  for (OPENDDS_MAP(SequenceNumber, RTPS::FragmentNumber_t)::iterator it = frags_.begin(); it != frags_.end();) {
+    if (recvd_.contains(it->first)) {
+      frags_.erase(it++);
+    } else {
+      ++it;
+    }
+  }
 }
 
 bool RtpsUdpDataLink::WriterInfo::sends_directed_hb() const
@@ -2298,7 +2322,7 @@ RtpsUdpDataLink::RtpsReader::should_nack_fragments(const RcHandle<RtpsUdpDataLin
     return true;
   }
 
-  if (!info->recvd_.empty()) {
+  if (!info->recvd_.empty() && info->recvd_.cumulative_ack() < info->hb_last_) {
     const SequenceRange range(info->recvd_.cumulative_ack() + 1, info->hb_last_);
     if (link->receive_strategy()->has_fragments(range, info->id_)) {
       return true;
@@ -2400,7 +2424,7 @@ RtpsUdpDataLink::RtpsReader::gather_ack_nacks_i(const WriterInfo_rch& writer,
 
     if (!recvd.empty() && hb_high > recvd.high()) {
       const SequenceNumber eff_high =
-        (hb_high <= ack_val + 255) ? hb_high : (ack_val + 255);
+        (hb_high.getValue() - ack_val <= 255) ? hb_high : (ack_val + 255);
       const SequenceNumber::Value eff_high_val = eff_high.getValue();
       // Nack the range between the received high and the effective high.
       const CORBA::ULong old_len = bitmap.length(),
@@ -2981,15 +3005,23 @@ RtpsUdpDataLink::RtpsReader::generate_nack_frags_i(MetaSubmessageVec& meta_subme
   RtpsUdpDataLink_rch link = link_.lock();
 
   // Populate frag_info with two possible sources of NackFrags:
-  // 1. sequence #s in the reception gaps that we have partially received
-  OPENDDS_VECTOR(SequenceRange) missing = wi->recvd_.missing_sequence_ranges();
-  for (size_t i = 0; i < missing.size(); ++i) {
-    link->receive_strategy()->has_fragments(missing[i], wi->id_, &frag_info);
-  }
-  // 1b. larger than the last received seq# but less than the heartbeat.lastSN
-  if (!wi->recvd_.empty() && wi->recvd_.high() < wi->hb_last_) {
-    const SequenceRange range(wi->recvd_.high() + 1, wi->hb_last_);
-    link->receive_strategy()->has_fragments(range, wi->id_, &frag_info);
+  // 1. sequence #s above the cumulative ack, up to the heartbeat.lastSN, that we have partially
+  //    received. One lookup keeps the cost bounded by the number of stored fragmented samples.
+  const SequenceNumber first = wi->recvd_.empty() ? SequenceNumber() : wi->recvd_.cumulative_ack();
+  const SequenceNumber last = wi->recvd_.empty() ? SequenceNumber() : std::max(wi->recvd_.high(), wi->hb_last_);
+  const bool step1 = !wi->recvd_.empty() && first < last;
+  if (step1) {
+    link->receive_strategy()->has_fragments(SequenceRange(first + 1, last), wi->id_, &frag_info);
+    size_t kept = 0;
+    for (size_t i = 0; i < frag_info.size(); ++i) {
+      if (!wi->recvd_.contains(frag_info[i].first)) {
+        if (kept != i) {
+          frag_info[kept] = frag_info[i];
+        }
+        ++kept;
+      }
+    }
+    frag_info.resize(kept);
   }
   for (size_t i = 0; i < frag_info.size(); ++i) {
     // If we've received a HeartbeatFrag, we know the last (available) frag #
@@ -2999,21 +3031,14 @@ RtpsUdpDataLink::RtpsReader::generate_nack_frags_i(MetaSubmessageVec& meta_subme
     }
   }
 
-  // 2. sequence #s outside the recvd_ gaps for which we have a HeartbeatFrag
-  const iter_t low = wi->frags_.lower_bound(wi->recvd_.cumulative_ack()),
-              high = wi->frags_.upper_bound(wi->recvd_.last_ack()),
-               end = wi->frags_.end();
-  for (iter_t iter = wi->frags_.begin(); iter != end; ++iter) {
-    if (iter == low) {
-      // skip over the range covered by step #1 above
-      if (high == end) {
-        break;
-      }
-      iter = high;
+  // 2. sequence #s not yet received, and not covered by step #1, for which we have a HeartbeatFrag.
+  //    frags_ holds at most 256 entries, so a linear pass is cheap.
+  for (iter_t iter = wi->frags_.begin(); iter != wi->frags_.end(); ++iter) {
+    if (wi->recvd_.contains(iter->first)) {
+      continue;
     }
-
     const SequenceRange range(iter->first, iter->first);
-    if (!link->receive_strategy()->has_fragments(range, wi->id_, &frag_info)) {
+    if (!link->receive_strategy()->has_fragments(range, wi->id_)) {
       // it was not in the recv strategy, so the entire range is "missing"
       frag_info.push_back(Frag_t(iter->first, RTPS::FragmentNumberSet()));
       RTPS::FragmentNumberSet& fnSet = frag_info.back().second;
@@ -3023,11 +3048,18 @@ RtpsUdpDataLink::RtpsReader::generate_nack_frags_i(MetaSubmessageVec& meta_subme
       for (CORBA::ULong i = 0; i < fnSet.bitmap.length(); ++i) {
         fnSet.bitmap[i] = -1;
       }
+    } else if (!(step1 && first < iter->first && iter->first <= last)) {
+      link->receive_strategy()->has_fragments(range, wi->id_, &frag_info);
     }
   }
 
   if (frag_info.empty()) {
     return;
+  }
+  // Bound each reply; the rest are requested in response to later heartbeats
+  static const size_t max_nack_frags = 256;
+  if (frag_info.size() > max_nack_frags) {
+    frag_info.resize(max_nack_frags);
   }
 
   const RTPS::NackFragSubmessage nackfrag_prototype = {
@@ -3122,13 +3154,14 @@ RtpsUdpDataLink::RtpsReader::process_heartbeat_frag_i(const RTPS::HeartBeatFragS
     return;
   }
 
-  // If seq is outside the heartbeat range or we haven't completely received
-  // it yet, send a NackFrag along with the AckNack.  The heartbeat range needs
-  // to be checked first because recvd_ contains the numbers below the
-  // heartbeat range (so that we don't NACK those).
+  // If we haven't completely received seq yet, send a NackFrag along with the AckNack.
   const SequenceNumber seq = to_opendds_seqnum(hb_frag.writerSN);
-  if (seq > writer->hb_last_ || !writer->recvd_.contains(seq)) {
-    writer->frags_[seq] = hb_frag.lastFragmentNum;
+  if (!writer->recvd_.contains(seq)) {
+    // Bound the samples tracked from HEARTBEAT_FRAG; others are left to the ACKNACK
+    static const size_t max_frags = 256;
+    if (writer->frags_.size() < max_frags || writer->frags_.count(seq)) {
+      writer->frags_[seq] = hb_frag.lastFragmentNum;
+    }
     ACE_CDR::ULong cumulative_bits_added = 0;
     gather_ack_nacks_i(writer, link, !(hb_frag.smHeader.flags & RTPS::FLAG_F), meta_submessages, cumulative_bits_added);
     if (cumulative_bits_added) {

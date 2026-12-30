@@ -10,6 +10,10 @@
 #include <dds/DCPS/debug.h>
 
 #include <dds/DCPS/security/AccessControlBuiltInImpl.h>
+#include <dds/DCPS/DCPS_Utils.h>
+#include <dds/DCPS/WildcardPattern.h>
+
+#include <cstring>
 
 OPENDDS_BEGIN_VERSIONED_NAMESPACE_DECL
 
@@ -259,6 +263,117 @@ Permissions::Grant_rch Permissions::find_grant_unfiltered(const SSL::SubjectName
 
 namespace {
   typedef std::vector<std::string>::const_iterator vsiter_t;
+
+  using DCPS::WildcardAtom;
+  using DCPS::WildcardPattern;
+
+  // The characters other than '\0' that an atom can match
+  struct CharSet {
+    ACE_UINT64 bits[4];
+  };
+
+  CharSet char_set(const WildcardAtom& atom)
+  {
+    CharSet set = {{0, 0, 0, 0}};
+    switch (atom.kind()) {
+    case WildcardAtom::CHARACTER: {
+      const unsigned char c = static_cast<unsigned char>(atom.character());
+      set.bits[c >> 6] = ACE_UINT64(1) << (c & 63);
+      break;
+    }
+    case WildcardAtom::CHARACTER_CLASS:
+      for (unsigned c = 1; c < 256; ++c) {
+        if (atom.in_class(static_cast<unsigned char>(c))) {
+          set.bits[c >> 6] |= ACE_UINT64(1) << (c & 63);
+        }
+      }
+      break;
+    default:
+      set.bits[0] = set.bits[1] = set.bits[2] = set.bits[3] = ~ACE_UINT64(0);
+      set.bits[0] &= ~ACE_UINT64(1);
+      break;
+    }
+    return set;
+  }
+
+  // A pattern parsed as DCPS partition matching parses it
+  struct Glob {
+    explicit Glob(const char* pattern)
+    {
+      WildcardPattern(pattern).swap_atoms(atoms);
+      sets.reserve(atoms.size());
+      for (size_t i = 0; i < atoms.size(); ++i) {
+        sets.push_back(char_set(atoms[i]));
+      }
+    }
+
+    WildcardPattern::Atoms atoms;
+    std::vector<CharSet> sets;
+  };
+
+  bool sets_overlap(const CharSet& a, const CharSet& b)
+  {
+    return (a.bits[0] & b.bits[0]) || (a.bits[1] & b.bits[1]) ||
+      (a.bits[2] & b.bits[2]) || (a.bits[3] & b.bits[3]);
+  }
+
+  bool is_star(const WildcardPattern::Atoms& atoms, size_t i)
+  {
+    return i < atoms.size() && atoms[i].kind() == WildcardAtom::ANY_SEQUENCE;
+  }
+
+  void visit_state(std::vector<bool>& seen, std::vector<size_t>& todo, size_t state)
+  {
+    if (!seen[state]) {
+      seen[state] = true;
+      todo.push_back(state);
+    }
+  }
+
+  // True if some string matches both patterns
+  bool globs_overlap(const Glob& a, const Glob& b)
+  {
+    const WildcardPattern::Atoms& x = a.atoms;
+    const WildcardPattern::Atoms& y = b.atoms;
+    const size_t width = y.size() + 1;
+    std::vector<bool> seen((x.size() + 1) * width);
+    std::vector<size_t> todo;
+    visit_state(seen, todo, 0);
+    while (!todo.empty()) {
+      const size_t i = todo.back() / width, j = todo.back() % width;
+      todo.pop_back();
+      if (i == x.size() && j == y.size()) {
+        return true;
+      }
+      const bool x_star = is_star(x, i), y_star = is_star(y, j);
+      if (x_star) {
+        visit_state(seen, todo, (i + 1) * width + j);
+      }
+      if (y_star) {
+        visit_state(seen, todo, i * width + j + 1);
+      }
+      // Both consume one character; '*' stays in place.
+      if (i < x.size() && j < y.size() && sets_overlap(a.sets[i], b.sets[j])) {
+        visit_state(seen, todo, (x_star ? i : i + 1) * width + (y_star ? j : j + 1));
+      }
+    }
+    return false;
+  }
+
+  // True if every string matching pattern also matches allowed: they are identical,
+  // or allowed is a prefix without special characters followed by one or more '*'.
+  bool glob_covers(const std::string& allowed, const char* pattern)
+  {
+    if (allowed == pattern) {
+      return true;
+    }
+    const size_t last = allowed.find_last_not_of('*');
+    const size_t len = last == std::string::npos ? 0 : last + 1;
+    if (len == allowed.size()) {
+      return false;
+    }
+    return allowed.find_first_of("\\*?[") == len && std::strncmp(allowed.c_str(), pattern, len) == 0;
+  }
 }
 
 bool Permissions::Action::topic_matches(const char* topic) const
@@ -274,28 +389,31 @@ bool Permissions::Action::topic_matches(const char* topic) const
 bool Permissions::Action::partitions_match(const DDS::StringSeq& entity_partitions, AllowDeny_t allow_or_deny) const
 {
   const unsigned int n_entity_names = entity_partitions.length();
-  if (partitions.empty()) {
-    if (allow_or_deny == DENY) {
-      // DDS-Security v1.1 9.4.1.3.2.3.2.4
-      // If there is no <partitions> section ... the deny action would
-      // apply independent of the partition associated with the DDS Endpoint
-      return true;
-    }
-    // DDS-Security v1.1 9.4.1.3.2.3.1.4
-    // If there is no <partitions> Section within an allow rule, then the default "empty string" partition is
-    // assumed. ... This means that the allow rule would only allow a DataWriter to publish on
-    // the "empty string" partition.
-    // DDS v1.4 2.2.3 "PARTITION"
-    // The zero-length sequence is treated as a special value equivalent to a sequence containing a single
-    // element consisting of the empty string.
-    return n_entity_names == 0 || (n_entity_names == 1 && entity_partitions[0].in()[0] == 0);
+  if (partitions.empty() && allow_or_deny == DENY) {
+    // DDS-Security v1.1 9.4.1.3.2.3.2.4
+    // If there is no <partitions> section ... the deny action would
+    // apply independent of the partition associated with the DDS Endpoint
+    return true;
   }
 
-  for (unsigned int i = 0; i < n_entity_names; ++i) {
-    bool found = false;
+  // An allow rule without <partitions> allows only the "" partition (DDS-Security v1.1 9.4.1.3.2.3.1.4),
+  // and an empty entity partition list means [""] (DDS v1.4 2.2.3).
+  const unsigned int n_names = n_entity_names ? n_entity_names : 1;
+  for (unsigned int i = 0; i < n_names; ++i) {
+    const char* const name = n_entity_names ? entity_partitions[i].in() : "";
+    // DCPS matching expands a wildcard name, so allow it only if one pattern covers it
+    // and deny it if it could overlap any pattern.
+    const bool wildcard = DCPS::is_wildcard(name);
+    const Glob name_glob(wildcard && allow_or_deny == DENY ? name : "");
+    bool found = partitions.empty() && !*name;
     for (vsiter_t perm_it = partitions.begin(); !found && perm_it != partitions.end(); ++perm_it) {
-      if (AccessControlBuiltInImpl::pattern_match(entity_partitions[i], perm_it->c_str())) {
-        found = true;
+      const char* const perm = perm_it->c_str();
+      if (!wildcard) {
+        found = AccessControlBuiltInImpl::pattern_match(name, perm);
+      } else if (allow_or_deny == ALLOW) {
+        found = glob_covers(*perm_it, name);
+      } else {
+        found = AccessControlBuiltInImpl::pattern_match(name, perm) || globs_overlap(name_glob, Glob(perm));
       }
     }
     if (allow_or_deny == ALLOW && !found) {

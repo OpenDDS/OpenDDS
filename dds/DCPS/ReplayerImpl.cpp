@@ -187,15 +187,10 @@ DDS::ReturnCode_t ReplayerImpl::set_qos (const DDS::PublisherQos &  publisher_qo
   OPENDDS_NO_OBJECT_MODEL_PROFILE_COMPATIBILITY_CHECK(publisher_qos, DDS::RETCODE_UNSUPPORTED);
 
   if (Qos_Helper::valid(publisher_qos) && Qos_Helper::consistent(publisher_qos)) {
-    if (publisher_qos_ == publisher_qos)
-      return DDS::RETCODE_OK;
-
     // for the not changeable qos, it can be changed before enable
-    if (!Qos_Helper::changeable(publisher_qos_, publisher_qos) && enabled_) {
+    if (!(publisher_qos_ == publisher_qos) &&
+        !Qos_Helper::changeable(publisher_qos_, publisher_qos) && enabled_) {
       return DDS::RETCODE_IMMUTABLE_POLICY;
-
-    } else {
-      publisher_qos_ = publisher_qos;
     }
   } else {
     return DDS::RETCODE_INCONSISTENT_POLICY;
@@ -208,23 +203,20 @@ DDS::ReturnCode_t ReplayerImpl::set_qos (const DDS::PublisherQos &  publisher_qo
   OPENDDS_NO_DURABILITY_KIND_TRANSIENT_PERSISTENT_COMPATIBILITY_CHECK(qos, DDS::RETCODE_UNSUPPORTED);
 
   if (Qos_Helper::valid(qos) && Qos_Helper::consistent(qos)) {
-    if (qos_ == qos)
+    if (qos_ == qos && publisher_qos_ == publisher_qos)
       return DDS::RETCODE_OK;
 
     if (!Qos_Helper::changeable(qos_, qos) && enabled_) {
       return DDS::RETCODE_IMMUTABLE_POLICY;
 
-    } else {
+    } else if (enabled_) {
       Discovery_rch disco = TheServiceParticipant->get_discovery(domain_id_);
-      // DDS::PublisherQos publisherQos;
-      // this->publisher_servant_->get_qos(publisherQos);
-      DDS::PublisherQos publisherQos = this->publisher_qos_;
       const bool status
         = disco->update_publication_qos(this->participant_servant_->get_domain_id(),
                                         this->participant_servant_->get_id(),
                                         this->publication_id_,
                                         qos,
-                                        publisherQos);
+                                        publisher_qos);
 
       if (!status) {
         ACE_ERROR_RETURN((LM_ERROR,
@@ -233,6 +225,7 @@ DDS::ReturnCode_t ReplayerImpl::set_qos (const DDS::PublisherQos &  publisher_qo
                          DDS::RETCODE_ERROR);
       }
     }
+    publisher_qos_ = publisher_qos;
 
     if (!(qos_ == qos)) {
       // Reset the deadline timer if the period has changed.

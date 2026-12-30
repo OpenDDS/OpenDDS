@@ -30,6 +30,9 @@
 #include "PoolAllocator.h"
 
 #include <dds/DdsDcpsTypeSupportExtC.h>
+#if OPENDDS_CONFIG_SECURITY
+#  include <dds/DdsSecurityCoreC.h>
+#endif
 
 #include <stdexcept>
 
@@ -668,8 +671,6 @@ SubscriberImpl::set_qos(
       return DDS::RETCODE_IMMUTABLE_POLICY;
 
     } else {
-      qos_ = qos;
-
       DrIdToQosMap idToQosMap;
       {
         ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex,
@@ -682,7 +683,6 @@ SubscriberImpl::set_qos(
         for (DataReaderMap::iterator iter = datareader_map_.begin();
              iter != endIter; ++iter) {
           DataReaderImpl_rch reader = iter->second;
-          reader->set_subscriber_qos (qos);
           DDS::DataReaderQos dr_qos = reader->qos_;
           GUID_t id = reader->get_guid();
           std::pair<DrIdToQosMap::iterator, bool> pair
@@ -700,10 +700,35 @@ SubscriberImpl::set_qos(
         }
       }
 
+      Discovery_rch disco = TheServiceParticipant->get_discovery(this->domain_id_);
+
+      // Check every reader before updating any, so a denied QoS has no visible effect
+      for (DrIdToQosMap::iterator i = idToQosMap.begin(); i != idToQosMap.end(); ++i) {
+        if (!disco->check_subscription_qos(domain_id_, dp_id_, i->first, i->second, qos)) {
+          if (log_level >= LogLevel::Notice) {
+            ACE_ERROR((LM_NOTICE, "(%P|%t) NOTICE: SubscriberImpl::set_qos: "
+                       "QoS not allowed for reader %C\n", LogGuid(i->first).c_str()));
+          }
+#if OPENDDS_CONFIG_SECURITY
+          return DDS::Security::RETCODE_NOT_ALLOWED_BY_SECURITY;
+#else
+          return DDS::RETCODE_ERROR;
+#endif
+        }
+      }
+
+      const DDS::SubscriberQos old_qos = qos_;
+      qos_ = qos;
+      {
+        ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
+        for (DataReaderMap::iterator i = datareader_map_.begin(); i != datareader_map_.end(); ++i) {
+          i->second->set_subscriber_qos(qos);
+        }
+      }
+
       DrIdToQosMap::iterator iter = idToQosMap.begin();
 
       while (iter != idToQosMap.end()) {
-        Discovery_rch disco = TheServiceParticipant->get_discovery(this->domain_id_);
         const bool status
           = disco->update_subscription_qos(this->domain_id_,
                                            this->dp_id_,
@@ -716,6 +741,19 @@ SubscriberImpl::set_qos(
             ACE_ERROR((LM_ERROR,
                       ACE_TEXT("(%P|%t) SubscriberImpl::set_qos, ")
                       ACE_TEXT("failed.\n")));
+          }
+          // Restore the old QoS on readers that were already updated
+          qos_ = old_qos;
+          for (DrIdToQosMap::iterator i = idToQosMap.begin(); i != iter; ++i) {
+            if (!disco->update_subscription_qos(domain_id_, dp_id_, i->first, i->second, qos_) &&
+                log_level >= LogLevel::Error) {
+              ACE_ERROR((LM_ERROR, "(%P|%t) ERROR: SubscriberImpl::set_qos: "
+                         "failed to restore QoS of reader %C\n", LogGuid(i->first).c_str()));
+            }
+          }
+          ACE_GUARD_RETURN(ACE_Recursive_Thread_Mutex, guard, si_lock_, DDS::RETCODE_ERROR);
+          for (DataReaderMap::iterator i = datareader_map_.begin(); i != datareader_map_.end(); ++i) {
+            i->second->set_subscriber_qos(qos_);
           }
           return DDS::RETCODE_ERROR;
         }

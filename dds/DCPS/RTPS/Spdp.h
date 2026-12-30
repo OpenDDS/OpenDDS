@@ -134,7 +134,8 @@ public:
   void handle_auth_request(const DDS::Security::ParticipantStatelessMessage& msg);
   void send_handshake_request(const DCPS::GUID_t& guid, DiscoveredParticipant& dp);
   void handle_handshake_message(const DDS::Security::ParticipantStatelessMessage& msg);
-  bool handle_participant_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg);
+  bool handle_participant_crypto_tokens(const DCPS::GUID_t& sender,
+                                        const DDS::Security::ParticipantVolatileMessageSecure& msg);
   DDS::OctetSeq local_participant_data_as_octets() const;
 #endif
 
@@ -300,6 +301,14 @@ public:
     return endpoint_manager().update_publication_qos(publicationId, qos, publisherQos);
   }
 
+  bool check_publication_qos(
+    const GUID_t& publicationId,
+    const DDS::DataWriterQos& qos,
+    const DDS::PublisherQos& publisherQos)
+  {
+    return endpoint_manager().check_publication_qos(publicationId, qos, publisherQos);
+  }
+
   void update_publication_locators(const GUID_t& publicationId,
                                    const DCPS::TransportLocatorSeq& transInfo)
   {
@@ -345,6 +354,14 @@ public:
     const DDS::SubscriberQos& subscriberQos)
   {
     return endpoint_manager().update_subscription_qos(subscriptionId, qos, subscriberQos);
+  }
+
+  bool check_subscription_qos(
+    const GUID_t& subscriptionId,
+    const DDS::DataReaderQos& qos,
+    const DDS::SubscriberQos& subscriberQos)
+  {
+    return endpoint_manager().check_subscription_qos(subscriptionId, qos, subscriberQos);
   }
 
   bool update_subscription_params(const GUID_t& subId, const DDS::StringSeq& params)
@@ -463,6 +480,7 @@ private:
                                            DiscoveredParticipant& dp,
                                            const DDS::Security::ParticipantStatelessMessage& msg);
   DCPS::MonotonicTimePoint schedule_handshake_resend(const DCPS::TimeDuration& time, const DCPS::GUID_t& guid);
+  bool validate_remote_access(DiscoveredParticipant& dp, DDS::Security::PermissionsHandle& permissions_handle);
   bool match_authenticated(const DCPS::GUID_t& guid, DiscoveredParticipantIter& iter);
   DDS::Security::ValidationResult_t pre_check_auth(const DiscoveredParticipantIter& iter,
                                                    DDS::Security::SecurityException& se);
@@ -697,6 +715,7 @@ private:
                  const ICE::AgentInfo& agent_info);
   void stop_ice(DCPS::WeakRcHandle<ICE::Endpoint> endpoint, DCPS::GUID_t remote, BuiltinEndpointSet_t avail,
                 DDS::Security::ExtendedBuiltinEndpointSet_t extended_avail);
+  void stop_participant_ice(DiscoveredParticipantIter iter);
 
   void purge_handshake_deadlines(DiscoveredParticipantIter iter);
   TimeQueue handshake_deadlines_;

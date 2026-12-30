@@ -307,6 +307,10 @@ using DCPS::NetworkAddress;
 namespace {
   const Encoding sedp_encoding(Encoding::KIND_XCDR1, DCPS::ENDIAN_LITTLE);
   const Encoding type_lookup_encoding(Encoding::KIND_XCDR2, DCPS::ENDIAN_NATIVE);
+#if OPENDDS_CONFIG_SECURITY
+  // The builtin plugin sends at most one token per key (two keys per endpoint).
+  const CORBA::ULong max_crypto_tokens_per_message = 8;
+#endif
 
   ParameterListConverter::RtpsDurationEncoding duration_encoding(bool use_fraction)
   {
@@ -361,6 +365,7 @@ Sedp::Sedp(const GUID_t& participant_id, Spdp& owner, ACE_Thread_Mutex& lock)
   , local_participant_manual_liveliness_sn_secure_(DCPS::SequenceNumber::SEQUENCENUMBER_UNKNOWN())
   , permissions_handle_(DDS::HANDLE_NIL)
   , crypto_handle_(DDS::HANDLE_NIL)
+  , max_pending_crypto_tokens_per_participant_(owner.config()->max_pending_crypto_tokens_per_participant())
 #endif
   , publications_writer_(make_rch<DiscoveryWriter>(
       make_id(participant_id, ENTITYID_SEDP_BUILTIN_PUBLICATIONS_WRITER), ref(*this)))
@@ -1754,6 +1759,16 @@ Sedp::disassociate(DiscoveredParticipant& participant)
       }
       get_handle_registry()->erase_remote_datawriter_crypto_handle(pos->first);
     }
+
+    for (DatareaderCryptoTokenSeqMap::iterator pos = pending_remote_reader_crypto_tokens_.lower_bound(key);
+         pos != pending_remote_reader_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, part);) {
+      pending_remote_reader_crypto_tokens_.erase(pos++);
+    }
+    for (DatawriterCryptoTokenSeqMap::iterator pos = pending_remote_writer_crypto_tokens_.lower_bound(key);
+         pos != pending_remote_writer_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, part);) {
+      pending_remote_writer_crypto_tokens_.erase(pos++);
+    }
+    pending_crypto_tokens_warned_.erase(part);
   }
 #endif
 }
@@ -2036,12 +2051,21 @@ Sedp::update_publication_qos(const GUID_t& publicationId,
   LocalPublicationIter iter = local_publications_.find(publicationId);
   if (iter != local_publications_.end()) {
     LocalPublication& pb = iter->second;
+#if OPENDDS_CONFIG_SECURITY
+    if (!local_writer_update_allowed(pb, qos, publisherQos)) {
+      return false;
+    }
+#endif
+    const DDS::DataWriterQos old_qos = pb.qos_;
+    const DDS::PublisherQos old_publisher_qos = pb.publisher_qos_;
     pb.qos_ = qos;
     pb.publisher_qos_ = publisherQos;
 
     UsedEndpoints ue;
     DCPS::SequenceNumber seq = DCPS::SequenceNumber::SEQUENCENUMBER_UNKNOWN();
     if (DDS::RETCODE_OK != write_publication_data(ue, publicationId, pb, seq)) {
+      pb.qos_ = old_qos;
+      pb.publisher_qos_ = old_publisher_qos;
       return false;
     }
     // Match/unmatch with subscriptions
@@ -2088,12 +2112,21 @@ Sedp::update_subscription_qos(const GUID_t& subscriptionId,
   LocalSubscriptionIter iter = local_subscriptions_.find(subscriptionId);
   if (iter != local_subscriptions_.end()) {
     LocalSubscription& sb = iter->second;
+#if OPENDDS_CONFIG_SECURITY
+    if (!local_reader_update_allowed(sb, qos, subscriberQos)) {
+      return false;
+    }
+#endif
+    const DDS::DataReaderQos old_qos = sb.qos_;
+    const DDS::SubscriberQos old_subscriber_qos = sb.subscriber_qos_;
     sb.qos_ = qos;
     sb.subscriber_qos_ = subscriberQos;
 
     UsedEndpoints ue;
     DCPS::SequenceNumber seq = DCPS::SequenceNumber::SEQUENCENUMBER_UNKNOWN();
     if (DDS::RETCODE_OK != write_subscription_data(ue, subscriptionId, sb, seq)) {
+      sb.qos_ = old_qos;
+      sb.subscriber_qos_ = old_subscriber_qos;
       return false;
     }
     // Match/unmatch with subscriptions
@@ -2105,6 +2138,46 @@ Sedp::update_subscription_qos(const GUID_t& subscriptionId,
     return true;
   }
   return false;
+}
+
+bool
+Sedp::check_publication_qos(const GUID_t& publicationId,
+                            const DDS::DataWriterQos& qos,
+                            const DDS::PublisherQos& publisherQos)
+{
+#if OPENDDS_CONFIG_SECURITY
+  if (!is_security_enabled()) {
+    return true;
+  }
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
+  const LocalPublicationIter iter = local_publications_.find(publicationId);
+  return iter == local_publications_.end() || local_writer_update_allowed(iter->second, qos, publisherQos);
+#else
+  ACE_UNUSED_ARG(publicationId);
+  ACE_UNUSED_ARG(qos);
+  ACE_UNUSED_ARG(publisherQos);
+  return true;
+#endif
+}
+
+bool
+Sedp::check_subscription_qos(const GUID_t& subscriptionId,
+                             const DDS::DataReaderQos& qos,
+                             const DDS::SubscriberQos& subscriberQos)
+{
+#if OPENDDS_CONFIG_SECURITY
+  if (!is_security_enabled()) {
+    return true;
+  }
+  ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
+  const LocalSubscriptionIter iter = local_subscriptions_.find(subscriptionId);
+  return iter == local_subscriptions_.end() || local_reader_update_allowed(iter->second, qos, subscriberQos);
+#else
+  ACE_UNUSED_ARG(subscriptionId);
+  ACE_UNUSED_ARG(qos);
+  ACE_UNUSED_ARG(subscriberQos);
+  return true;
+#endif
 }
 
 bool
@@ -2209,6 +2282,233 @@ Sedp::shutdown()
   config_store_->unset_section(transport_cfg_->config_prefix());
 }
 
+void Sedp::forget_discovered_publication(const GUID_t& guid)
+{
+  DiscoveredPublicationIter iter = discovered_publications_.find(guid);
+  if (iter == discovered_publications_.end()) {
+    return;
+  }
+
+  // Unmatch local subscription(s)
+  const OPENDDS_STRING topic_name = iter->second.get_topic_name();
+  TopicDetailsMap::iterator top_it = topics_.find(topic_name);
+  if (top_it != topics_.end()) {
+    top_it->second.remove_discovered_publication(guid);
+    match_endpoints(guid, top_it->second, true /*remove*/);
+    if (spdp_.shutting_down()) { return; }
+    if (top_it->second.is_dead()) {
+      purge_dead_topic(topic_name);
+    }
+    iter = discovered_publications_.find(guid);
+    if (iter == discovered_publications_.end()) {
+      return;
+    }
+  }
+  DiscoveredPublication p = iter->second;
+  discovered_publications_.erase(iter);
+  remove_from_bit(p);
+  type_lookup_service_->clear_type_info(DCPS::guid_to_bit_key(guid));
+}
+
+void Sedp::forget_discovered_subscription(const GUID_t& guid)
+{
+  DiscoveredSubscriptionIter iter = discovered_subscriptions_.find(guid);
+  if (iter == discovered_subscriptions_.end()) {
+    return;
+  }
+
+  // Unmatch local publication(s)
+  const OPENDDS_STRING topic_name = iter->second.get_topic_name();
+  TopicDetailsMap::iterator top_it = topics_.find(topic_name);
+  if (top_it != topics_.end()) {
+    top_it->second.remove_discovered_subscription(guid);
+    match_endpoints(guid, top_it->second, true /*remove*/);
+    if (spdp_.shutting_down()) { return; }
+    if (top_it->second.is_dead()) {
+      purge_dead_topic(topic_name);
+    }
+    iter = discovered_subscriptions_.find(guid);
+    if (iter == discovered_subscriptions_.end()) {
+      return;
+    }
+  }
+  DiscoveredSubscription s = iter->second;
+  discovered_subscriptions_.erase(iter);
+#if OPENDDS_CONFIG_SECURITY
+  relay_only_readers_.erase(guid);
+#endif
+  remove_from_bit(s);
+  type_lookup_service_->clear_type_info(DCPS::guid_to_bit_key(guid));
+}
+
+#if OPENDDS_CONFIG_SECURITY
+bool Sedp::check_remote_writer_access(const GUID_t& guid,
+                                      const DDS::PublicationBuiltinTopicData& pub_data,
+                                      const DDS::Security::EndpointSecurityInfo* security_info)
+{
+  const GUID_t participant_id = make_part_guid(guid);
+  const OPENDDS_STRING topic_name = pub_data.topic_name.in();
+
+  DDS::Security::SecurityException ex = {"", 0, 0};
+
+  DDS::TopicBuiltinTopicData data;
+  data.key = pub_data.key;
+  data.name = pub_data.topic_name;
+  data.type_name = pub_data.type_name;
+  data.durability = pub_data.durability;
+  data.durability_service = pub_data.durability_service;
+  data.deadline = pub_data.deadline;
+  data.latency_budget = pub_data.latency_budget;
+  data.liveliness = pub_data.liveliness;
+  data.reliability = pub_data.reliability;
+  data.lifespan = pub_data.lifespan;
+  data.destination_order = pub_data.destination_order;
+  data.ownership = pub_data.ownership;
+  data.topic_data = pub_data.topic_data;
+
+  AuthState auth_state = spdp_.lookup_participant_auth_state(participant_id);
+  if (auth_state == AUTH_STATE_AUTHENTICATED) {
+    DDS::Security::PermissionsHandle remote_permissions = spdp_.lookup_participant_permissions(participant_id);
+
+    if (participant_sec_attr_.is_access_protected &&
+        !get_access_control()->check_remote_topic(remote_permissions, spdp_.get_domain_id(), data, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_writer_access: ")
+                 ACE_TEXT("Unable to check remote topic '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+
+    DDS::Security::TopicSecurityAttributes topic_sec_attr;
+    if (!get_access_control()->get_topic_sec_attributes(remote_permissions, topic_name.data(), topic_sec_attr, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_writer_access: ")
+                 ACE_TEXT("Unable to get security attributes for remote topic '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+
+    DDS::Security::PublicationBuiltinTopicDataSecure pub_data_sec;
+    pub_data_sec.base.base = pub_data;
+
+    if (security_info != NULL) {
+      pub_data_sec.base.security_info.endpoint_security_attributes =
+        security_info->endpoint_security_attributes;
+      pub_data_sec.base.security_info.plugin_endpoint_security_attributes =
+        security_info->plugin_endpoint_security_attributes;
+    }
+
+    if (topic_sec_attr.is_write_protected &&
+        !get_access_control()->check_remote_datawriter(remote_permissions, spdp_.get_domain_id(), pub_data_sec, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_writer_access: ")
+                 ACE_TEXT("Unable to check remote datawriter '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+  } else if (auth_state != AUTH_STATE_UNAUTHENTICATED) {
+    ACE_ERROR((LM_WARNING,
+               ACE_TEXT("(%P|%t) WARNING: ")
+               ACE_TEXT("Sedp::check_remote_writer_access: ")
+               ACE_TEXT("Unsupported remote participant authentication state for discovered datawriter '%C'. ")
+               ACE_TEXT("SecurityException[%d.%d]: %C\n"),
+               topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    return false;
+  }
+
+  return true;
+}
+
+bool Sedp::check_remote_reader_access(const GUID_t& guid,
+                                      const DDS::SubscriptionBuiltinTopicData& sub_data,
+                                      const DDS::Security::EndpointSecurityInfo* security_info)
+{
+  const GUID_t participant_id = make_part_guid(guid);
+  const OPENDDS_STRING topic_name = sub_data.topic_name.in();
+
+  DDS::Security::SecurityException ex = {"", 0, 0};
+
+  DDS::TopicBuiltinTopicData data;
+  data.key = sub_data.key;
+  data.name = sub_data.topic_name;
+  data.type_name = sub_data.type_name;
+  data.durability = sub_data.durability;
+  data.deadline = sub_data.deadline;
+  data.latency_budget = sub_data.latency_budget;
+  data.liveliness = sub_data.liveliness;
+  data.reliability = sub_data.reliability;
+  data.destination_order = sub_data.destination_order;
+  data.ownership = sub_data.ownership;
+  data.topic_data = sub_data.topic_data;
+
+  AuthState auth_state = spdp_.lookup_participant_auth_state(participant_id);
+  if (auth_state == AUTH_STATE_AUTHENTICATED) {
+    DDS::Security::PermissionsHandle remote_permissions = spdp_.lookup_participant_permissions(participant_id);
+
+    if (participant_sec_attr_.is_access_protected &&
+        !get_access_control()->check_remote_topic(remote_permissions, spdp_.get_domain_id(), data, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_reader_access: ")
+                 ACE_TEXT("Unable to check remote topic '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+
+    DDS::Security::TopicSecurityAttributes topic_sec_attr;
+    if (!get_access_control()->get_topic_sec_attributes(remote_permissions, topic_name.data(), topic_sec_attr, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_reader_access: ")
+                 ACE_TEXT("Unable to get security attributes for remote topic '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+
+    DDS::Security::SubscriptionBuiltinTopicDataSecure sub_data_sec;
+    sub_data_sec.base.base = sub_data;
+
+    if (security_info != NULL) {
+      sub_data_sec.base.security_info.endpoint_security_attributes =
+        security_info->endpoint_security_attributes;
+      sub_data_sec.base.security_info.plugin_endpoint_security_attributes =
+        security_info->plugin_endpoint_security_attributes;
+    }
+
+    bool relay_only = false;
+    if (topic_sec_attr.is_read_protected &&
+        !get_access_control()->check_remote_datareader(
+          remote_permissions, spdp_.get_domain_id(), sub_data_sec, relay_only, ex)) {
+      ACE_ERROR((LM_WARNING,
+                 ACE_TEXT("(%P|%t) WARNING: ")
+                 ACE_TEXT("Sedp::check_remote_reader_access: ")
+                 ACE_TEXT("Unable to check remote datareader '%C'. SecurityException[%d.%d]: %C\n"),
+                 topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+
+    if (relay_only) {
+      relay_only_readers_.insert(guid);
+    } else {
+      relay_only_readers_.erase(guid);
+    }
+  } else if (auth_state != AUTH_STATE_UNAUTHENTICATED) {
+    ACE_ERROR((LM_WARNING,
+               ACE_TEXT("(%P|%t) WARNING: ")
+               ACE_TEXT("Sedp::check_remote_reader_access: ")
+               ACE_TEXT("Unsupported remote participant authentication state for discovered datareader '%C'. ")
+               ACE_TEXT("SecurityException[%d.%d]: %C\n"),
+               topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    return false;
+  }
+
+  return true;
+}
+#endif
+
 void Sedp::process_discovered_writer_data(DCPS::MessageId message_id,
                                           const DCPS::DiscoveredWriterData& wdata,
                                           const GUID_t& guid,
@@ -2234,6 +2534,24 @@ void Sedp::process_discovered_writer_data(DCPS::MessageId message_id,
 #if OPENDDS_CONFIG_SECURITY
     if (iter != discovered_publications_.end()) {
       DiscoveredPublication& dpub = iter->second;
+      if (security_info) {
+        dpub.security_info_ = *security_info;
+      }
+      // Permissions are rechecked whenever the QoS changes (DDS Security 1.1 8.4.2.9.10)
+      if (is_security_enabled()) {
+        DDS::PublicationBuiltinTopicData updated = dpub.writer_data_.ddsPublicationData;
+        if (checkAndAssignQos(updated, wdata.ddsPublicationData) &&
+            !check_remote_writer_access(guid, updated, &dpub.security_info_)) {
+          ACE_ERROR((LM_WARNING,
+                     ACE_TEXT("(%P|%t) WARNING: ")
+                     ACE_TEXT("Sedp::process_discovered_writer_data: ")
+                     ACE_TEXT("QoS update for remote datawriter %C not permitted, removing it\n"),
+                     DCPS::LogGuid(guid).c_str()));
+          forget_discovered_publication(guid);
+          return;
+        }
+      }
+
       if (!dpub.have_ice_agent_info_ && have_ice_agent_info) {
         dpub.have_ice_agent_info_ = have_ice_agent_info;
         dpub.ice_agent_info_ = ice_agent_info;
@@ -2258,85 +2576,16 @@ void Sedp::process_discovered_writer_data(DCPS::MessageId message_id,
 #if OPENDDS_CONFIG_SECURITY
       prepub.have_ice_agent_info_ = have_ice_agent_info;
       prepub.ice_agent_info_ = ice_agent_info;
+      if (security_info) {
+        prepub.security_info_ = *security_info;
+      }
 #endif
       topic_name = prepub.get_topic_name();
 
 #if OPENDDS_CONFIG_SECURITY
-      if (is_security_enabled()) {
-
-        DDS::Security::SecurityException ex = {"", 0, 0};
-
-        DDS::TopicBuiltinTopicData data;
-        data.key = wdata.ddsPublicationData.key;
-        data.name = wdata.ddsPublicationData.topic_name;
-        data.type_name = wdata.ddsPublicationData.type_name;
-        data.durability = wdata.ddsPublicationData.durability;
-        data.durability_service = wdata.ddsPublicationData.durability_service;
-        data.deadline = wdata.ddsPublicationData.deadline;
-        data.latency_budget = wdata.ddsPublicationData.latency_budget;
-        data.liveliness = wdata.ddsPublicationData.liveliness;
-        data.reliability = wdata.ddsPublicationData.reliability;
-        data.lifespan = wdata.ddsPublicationData.lifespan;
-        data.destination_order = wdata.ddsPublicationData.destination_order;
-        data.ownership = wdata.ddsPublicationData.ownership;
-        data.topic_data = wdata.ddsPublicationData.topic_data;
-
-        AuthState auth_state = spdp_.lookup_participant_auth_state(participant_id);
-        if (auth_state == AUTH_STATE_AUTHENTICATED) {
-
-          DDS::Security::PermissionsHandle remote_permissions = spdp_.lookup_participant_permissions(participant_id);
-
-          if (participant_sec_attr_.is_access_protected &&
-              !get_access_control()->check_remote_topic(remote_permissions, spdp_.get_domain_id(), data, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_writer_data: ")
-                         ACE_TEXT("Unable to check remote topic '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-
-          DDS::Security::TopicSecurityAttributes topic_sec_attr;
-          if (!get_access_control()->get_topic_sec_attributes(remote_permissions, topic_name.data(), topic_sec_attr, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_writer_data: ")
-                         ACE_TEXT("Unable to get security attributes for remote topic '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-
-          DDS::Security::PublicationBuiltinTopicDataSecure pub_data_sec;
-          pub_data_sec.base.base = wdata.ddsPublicationData;
-
-          if (security_info != NULL) {
-            pub_data_sec.base.security_info.endpoint_security_attributes =
-              security_info->endpoint_security_attributes;
-            pub_data_sec.base.security_info.plugin_endpoint_security_attributes =
-              security_info->plugin_endpoint_security_attributes;
-          }
-
-          if (topic_sec_attr.is_write_protected &&
-              !get_access_control()->check_remote_datawriter(remote_permissions, spdp_.get_domain_id(), pub_data_sec, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_writer_data: ")
-                         ACE_TEXT("Unable to check remote datawriter '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-        } else if (auth_state != AUTH_STATE_UNAUTHENTICATED) {
-          ACE_ERROR((LM_WARNING,
-                     ACE_TEXT("(%P|%t) WARNING: ")
-                     ACE_TEXT("Sedp::process_discovered_writer_data: ")
-                     ACE_TEXT("Unsupported remote participant authentication state for discovered datawriter '%C'. ")
-                     ACE_TEXT("SecurityException[%d.%d]: %C\n"),
-                     topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-          return;
-        }
+      if (is_security_enabled() &&
+          !check_remote_writer_access(guid, wdata.ddsPublicationData, security_info)) {
+        return;
       }
 #endif
 
@@ -2418,22 +2667,12 @@ void Sedp::process_discovered_writer_data(DCPS::MessageId message_id,
   } else if (message_id == DCPS::UNREGISTER_INSTANCE ||
              message_id == DCPS::DISPOSE_INSTANCE ||
              message_id == DCPS::DISPOSE_UNREGISTER_INSTANCE) {
+#if OPENDDS_CONFIG_SECURITY
+    pending_remote_writer_crypto_tokens_.erase(guid);
+#endif
     if (iter != discovered_publications_.end()) {
-      // Unmatch local subscription(s)
-      topic_name = iter->second.get_topic_name();
-      TopicDetailsMap::iterator top_it = topics_.find(topic_name);
-      if (top_it != topics_.end()) {
-        top_it->second.remove_discovered_publication(guid);
-        match_endpoints(guid, top_it->second, true /*remove*/);
-        if (spdp_.shutting_down()) { return; }
-        if (top_it->second.is_dead()) {
-          purge_dead_topic(topic_name);
-        }
-      }
-      DiscoveredPublication p = iter->second;
-      discovered_publications_.erase(iter);
-      remove_from_bit(p);
-      type_lookup_service_->clear_type_info(DCPS::guid_to_bit_key(guid));
+      forget_discovered_publication(guid);
+      if (spdp_.shutting_down()) { return; }
       if (DCPS::DCPS_debug_level > 3) {
         ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) Sedp::process_discovered_writer_data: ")
                    ACE_TEXT("calling match_endpoints disp/unreg\n")));
@@ -2530,6 +2769,24 @@ void Sedp::process_discovered_reader_data(DCPS::MessageId message_id,
 #if OPENDDS_CONFIG_SECURITY
     if (iter != discovered_subscriptions_.end()) {
       DiscoveredSubscription& dsub = iter->second;
+      if (security_info) {
+        dsub.security_info_ = *security_info;
+      }
+      // Permissions are rechecked whenever the QoS changes (DDS Security 1.1 8.4.2.9.11)
+      if (is_security_enabled()) {
+        DDS::SubscriptionBuiltinTopicData updated = dsub.reader_data_.ddsSubscriptionData;
+        if (checkAndAssignQos(updated, rdata.ddsSubscriptionData) &&
+            !check_remote_reader_access(guid, updated, &dsub.security_info_)) {
+          ACE_ERROR((LM_WARNING,
+                     ACE_TEXT("(%P|%t) WARNING: ")
+                     ACE_TEXT("Sedp::process_discovered_reader_data: ")
+                     ACE_TEXT("QoS update for remote datareader %C not permitted, removing it\n"),
+                     DCPS::LogGuid(guid).c_str()));
+          forget_discovered_subscription(guid);
+          return;
+        }
+      }
+
       if (!dsub.have_ice_agent_info_ && have_ice_agent_info) {
         dsub.have_ice_agent_info_ = have_ice_agent_info;
         dsub.ice_agent_info_ = ice_agent_info;
@@ -2553,92 +2810,17 @@ void Sedp::process_discovered_reader_data(DCPS::MessageId message_id,
 #if OPENDDS_CONFIG_SECURITY
       presub.have_ice_agent_info_ = have_ice_agent_info;
       presub.ice_agent_info_ = ice_agent_info;
+      if (security_info) {
+        presub.security_info_ = *security_info;
+      }
 #endif
 
       topic_name = presub.get_topic_name();
 
 #if OPENDDS_CONFIG_SECURITY
-      if (is_security_enabled()) {
-
-        DDS::Security::SecurityException ex = {"", 0, 0};
-
-        DDS::TopicBuiltinTopicData data;
-        data.key = rdata.ddsSubscriptionData.key;
-        data.name = rdata.ddsSubscriptionData.topic_name;
-        data.type_name = rdata.ddsSubscriptionData.type_name;
-        data.durability = rdata.ddsSubscriptionData.durability;
-        data.deadline = rdata.ddsSubscriptionData.deadline;
-        data.latency_budget = rdata.ddsSubscriptionData.latency_budget;
-        data.liveliness = rdata.ddsSubscriptionData.liveliness;
-        data.reliability = rdata.ddsSubscriptionData.reliability;
-        data.destination_order = rdata.ddsSubscriptionData.destination_order;
-        data.ownership = rdata.ddsSubscriptionData.ownership;
-        data.topic_data = rdata.ddsSubscriptionData.topic_data;
-
-        AuthState auth_state = spdp_.lookup_participant_auth_state(participant_id);
-        if (auth_state == AUTH_STATE_AUTHENTICATED) {
-
-          DDS::Security::PermissionsHandle remote_permissions = spdp_.lookup_participant_permissions(participant_id);
-
-          if (participant_sec_attr_.is_access_protected &&
-              !get_access_control()->check_remote_topic(remote_permissions, spdp_.get_domain_id(), data, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_reader_data: ")
-                         ACE_TEXT("Unable to check remote topic '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-
-          DDS::Security::TopicSecurityAttributes topic_sec_attr;
-          if (!get_access_control()->get_topic_sec_attributes(remote_permissions, topic_name.data(), topic_sec_attr, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_reader_data: ")
-                         ACE_TEXT("Unable to get security attributes for remote topic '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-
-          DDS::Security::SubscriptionBuiltinTopicDataSecure sub_data_sec;
-          sub_data_sec.base.base = rdata.ddsSubscriptionData;
-
-          if (security_info != NULL) {
-            sub_data_sec.base.security_info.endpoint_security_attributes =
-              security_info->endpoint_security_attributes;
-            sub_data_sec.base.security_info.plugin_endpoint_security_attributes =
-              security_info->plugin_endpoint_security_attributes;
-          }
-
-          bool relay_only = false;
-          if (topic_sec_attr.is_read_protected &&
-              !get_access_control()->check_remote_datareader(
-                                                             remote_permissions, spdp_.get_domain_id(), sub_data_sec, relay_only, ex))
-            {
-              ACE_ERROR((LM_WARNING,
-                         ACE_TEXT("(%P|%t) WARNING: ")
-                         ACE_TEXT("Sedp::process_discovered_reader_data: ")
-                         ACE_TEXT("Unable to check remote datareader '%C'. SecurityException[%d.%d]: %C\n"),
-                         topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-              return;
-            }
-
-          if (relay_only) {
-            relay_only_readers_.insert(guid);
-          } else {
-            relay_only_readers_.erase(guid);
-          }
-        } else if (auth_state != AUTH_STATE_UNAUTHENTICATED) {
-          ACE_ERROR((LM_WARNING,
-                     ACE_TEXT("(%P|%t) WARNING: ")
-                     ACE_TEXT("Sedp::process_discovered_reader_data: ")
-                     ACE_TEXT("Unsupported remote participant authentication state for discovered datareader '%C'. ")
-                     ACE_TEXT("SecurityException[%d.%d]: %C\n"),
-                     topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
-          return;
-        }
+      if (is_security_enabled() &&
+          !check_remote_reader_access(guid, rdata.ddsSubscriptionData, security_info)) {
+        return;
       }
 #endif
 
@@ -2755,30 +2937,19 @@ void Sedp::process_discovered_reader_data(DCPS::MessageId message_id,
   } else if (message_id == DCPS::UNREGISTER_INSTANCE ||
              message_id == DCPS::DISPOSE_INSTANCE ||
              message_id == DCPS::DISPOSE_UNREGISTER_INSTANCE) {
+#if OPENDDS_CONFIG_SECURITY
+    pending_remote_reader_crypto_tokens_.erase(guid);
+#endif
     if (iter != discovered_subscriptions_.end()) {
-      // Unmatch local publication(s)
-      topic_name = iter->second.get_topic_name();
-      TopicDetailsMap::iterator top_it = topics_.find(topic_name);
-      if (top_it != topics_.end()) {
-        top_it->second.remove_discovered_subscription(guid);
-        if (DCPS::DCPS_debug_level > 3) {
-          ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) Sedp::process_discovered_reader_data: ")
-                     ACE_TEXT("calling match_endpoints disp/unreg\n")));
-        }
-        if (DCPS::transport_debug.log_progress) {
-          log_progress("discovered reader data disposed", participant_id_, participant_id,
-                       spdp_.get_participant_discovered_at(participant_id), guid);
-        }
-        match_endpoints(guid, top_it->second, true /*remove*/);
-        if (top_it->second.is_dead()) {
-          purge_dead_topic(topic_name);
-        }
-        if (spdp_.shutting_down()) { return; }
+      if (DCPS::DCPS_debug_level > 3) {
+        ACE_DEBUG((LM_DEBUG, ACE_TEXT("(%P|%t) Sedp::process_discovered_reader_data: ")
+                   ACE_TEXT("calling match_endpoints disp/unreg\n")));
       }
-      DiscoveredSubscription s = iter->second;
-      discovered_subscriptions_.erase(iter);
-      remove_from_bit(s);
-      type_lookup_service_->clear_type_info(DCPS::guid_to_bit_key(guid));
+      if (DCPS::transport_debug.log_progress) {
+        log_progress("discovered reader data disposed", participant_id_, participant_id,
+                     spdp_.get_participant_discovered_at(participant_id), guid);
+      }
+      forget_discovered_subscription(guid);
     }
   }
 }
@@ -2954,7 +3125,7 @@ bool Sedp::should_drop_stateless_message(const DDS::Security::ParticipantGeneric
   return false;
 }
 
-bool Sedp::should_drop_volatile_message(const DDS::Security::ParticipantGenericMessage& msg)
+bool Sedp::should_drop_volatile_message(const GUID_t& sender, const DDS::Security::ParticipantGenericMessage& msg)
 {
   using DCPS::GUID_UNKNOWN;
 
@@ -2965,7 +3136,7 @@ bool Sedp::should_drop_volatile_message(const DDS::Security::ParticipantGenericM
   {
     ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, true);
     this_participant = participant_id_;
-    ignored = ignoring(src_endpoint);
+    ignored = ignoring(src_endpoint) || ignoring(make_id(sender, ENTITYID_PARTICIPANT));
   }
 
   if (ignored) {
@@ -3056,32 +3227,47 @@ Sedp::received_stateless_message(DCPS::MessageId /*message_id*/,
 
 void
 Sedp::received_volatile_message_secure(DCPS::MessageId /* message_id */,
+                                       const GUID_t& sender,
                                        const DDS::Security::ParticipantVolatileMessageSecure& msg)
 {
   if (spdp_.shutting_down()) {
     return;
   }
 
-  if (should_drop_volatile_message(msg)) {
+  if (should_drop_volatile_message(sender, msg)) {
+    return;
+  }
+
+  if (msg.message_data.length() > max_crypto_tokens_per_message) {
+    if (DCPS::security_debug.auth_debug) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure: "
+                 "ignoring %u tokens from %C\n", msg.message_data.length(), DCPS::LogGuid(sender).c_str()));
+    }
     return;
   }
 
   if (0 == std::strcmp(msg.message_class_id,
                        DDS::Security::GMCLASSID_SECURITY_PARTICIPANT_CRYPTO_TOKENS)) {
-    if (!spdp_.handle_participant_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_participant_crypto_tokens failed\n"));
+    if (!spdp_.handle_participant_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_participant_crypto_tokens failed\n"));
+      }
       return;
     }
   } else if (0 == std::strcmp(msg.message_class_id,
                               DDS::Security::GMCLASSID_SECURITY_DATAWRITER_CRYPTO_TOKENS)) {
-    if (!handle_datawriter_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_datawriter_crypto_tokens failed\n"));
+    if (!handle_datawriter_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_datawriter_crypto_tokens failed\n"));
+      }
       return;
     }
   } else if (0 == std::strcmp(msg.message_class_id,
                               DDS::Security::GMCLASSID_SECURITY_DATAREADER_CRYPTO_TOKENS)) {
-    if (!handle_datareader_crypto_tokens(msg)) {
-      ACE_DEBUG((LM_DEBUG, "Sedp::received_volatile_message_secure handle_datareader_crypto_tokens failed\n"));
+    if (!handle_datareader_crypto_tokens(sender, msg)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG, "(%P|%t) {auth_debug} Sedp::received_volatile_message_secure handle_datareader_crypto_tokens failed\n"));
+      }
       return;
     }
   } else {
@@ -4373,6 +4559,22 @@ static bool decode_parameter_list(
   return true;
 }
 
+#if OPENDDS_CONFIG_SECURITY
+// Secure discovery data may only describe the participant that sent it.
+static bool from_owner(const DCPS::ReceivedDataSample& sample, const GUID_t& guid)
+{
+  if (DCPS::equal_guid_prefixes(sample.header_.publication_id_, guid)) {
+    return true;
+  }
+  if (DCPS::log_level >= DCPS::LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp from_owner: "
+               "dropping data for %C from %C\n",
+               DCPS::LogGuid(guid).c_str(), DCPS::LogGuid(sample.header_.publication_id_).c_str()));
+  }
+  return false;
+}
+#endif
+
 void
 Sedp::Reader::data_received(const DCPS::ReceivedDataSample& sample)
 {
@@ -4493,6 +4695,9 @@ Sedp::LivelinessReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
+    if (!from_owner(sample, data.participantGuid)) {
+      return;
+    }
     sedp_.received_participant_message_data_secure(id, data);
 #endif
   }
@@ -4527,7 +4732,7 @@ Sedp::SecurityReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
-    sedp_.received_volatile_message_secure(id, data);
+    sedp_.received_volatile_message_secure(id, sample.header_.publication_id_, data);
   }
 #else
   ACE_UNUSED_ARG(sample);
@@ -4622,6 +4827,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
         ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp::DiscoveryReader::data_received_i: "
                    "failed to convert from ParameterList to DiscoveredPublication_SecurityWrapper\n"));
       }
+      return;
+    }
+    if (!from_owner(sample, wdata_secure.data.writerProxy.remoteWriterGuid)) {
       return;
     }
 
@@ -4721,6 +4929,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       }
       return;
     }
+    if (!from_owner(sample, rdata_secure.data.readerProxy.remoteReaderGuid)) {
+      return;
+    }
 
     rdata_secure.have_ice_agent_info = false;
     ICE::AgentInfoMap ai_map;
@@ -4772,6 +4983,9 @@ Sedp::DiscoveryReader::data_received_i(const DCPS::ReceivedDataSample& sample,
       return;
     }
     const GUID_t guid = make_part_guid(sample.header_.publication_id_);
+    if (!from_owner(sample, DCPS::make_part_guid(pdata.participantProxy.guidPrefix))) {
+      return;
+    }
     sedp_.spdp_.process_participant_ice(data, pdata, guid);
     sedp_.spdp_.handle_participant_data(id, pdata, DCPS::MonotonicTimePoint::now(), DCPS::SequenceNumber::ZERO(), DCPS::NetworkAddress(), true);
 
@@ -5842,7 +6056,8 @@ Sedp::send_datawriter_crypto_tokens(const GUID_t& local_writer,
 }
 
 bool
-Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg) {
+Sedp::handle_datawriter_crypto_tokens(const GUID_t& sender,
+                                      const DDS::Security::ParticipantVolatileMessageSecure& msg) {
   if (DCPS::security_debug.auth_debug) {
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("(%P|%t) Sedp::handle_datawriter_crypto_tokens() %C\n"),
@@ -5851,6 +6066,16 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 
   DDS::Security::SecurityException se = {"", 0, 0};
   Security::CryptoKeyExchange_var key_exchange = spdp_.get_security_config()->get_crypto_key_exchange();
+
+  if (!DCPS::equal_guid_prefixes(msg.source_endpoint_guid, sender)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING,
+        ACE_TEXT("(%P|%t) {auth_warn} Sedp::handle_datawriter_crypto_tokens: ")
+        ACE_TEXT("received tokens for remote writer %C from %C. Ignoring.\n"),
+        DCPS::LogGuid(msg.source_endpoint_guid).c_str(), DCPS::LogGuid(sender).c_str()));
+    }
+    return false;
+  }
 
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
 
@@ -5863,11 +6088,30 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
   dwcts = reinterpret_cast<const DDS::Security::DatawriterCryptoTokenSeq&>(msg.message_data);
 
   if (dwch == DDS::HANDLE_NIL) {
+    if (!spdp_.has_discovered_participant(make_id(sender, ENTITYID_PARTICIPANT))) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datawriter_crypto_tokens: ")
+          ACE_TEXT("received tokens from undiscovered participant %C. Ignoring.\n"),
+          DCPS::LogGuid(sender).c_str()));
+      }
+      return false;
+    }
     if (DCPS::security_debug.auth_debug) {
       ACE_DEBUG((LM_DEBUG,
         ACE_TEXT("(%P|%t) Sedp::handle_datawriter_crypto_tokens: ")
         ACE_TEXT("received tokens for unknown remote writer %C Caching.\n"),
         DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+    }
+
+    if (!pending_remote_writer_crypto_tokens_.count(msg.source_endpoint_guid) && pending_crypto_tokens_full(sender)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datawriter_crypto_tokens: ")
+          ACE_TEXT("too many pending tokens from %C. Ignoring tokens for %C.\n"),
+          DCPS::LogGuid(sender).c_str(), DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+      }
+      return false;
     }
 
     pending_remote_writer_crypto_tokens_[msg.source_endpoint_guid] = dwcts;
@@ -5905,7 +6149,8 @@ Sedp::handle_datawriter_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 }
 
 bool
-Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMessageSecure& msg) {
+Sedp::handle_datareader_crypto_tokens(const GUID_t& sender,
+                                      const DDS::Security::ParticipantVolatileMessageSecure& msg) {
   if (DCPS::security_debug.auth_debug) {
     ACE_DEBUG((LM_DEBUG,
                ACE_TEXT("(%P|%t) Sedp::handle_datareader_crypto_tokens() %C\n"),
@@ -5914,6 +6159,16 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
 
   DDS::Security::SecurityException se = {"", 0, 0};
   Security::CryptoKeyExchange_var key_exchange = spdp_.get_security_config()->get_crypto_key_exchange();
+
+  if (!DCPS::equal_guid_prefixes(msg.source_endpoint_guid, sender)) {
+    if (DCPS::security_debug.auth_warn) {
+      ACE_DEBUG((LM_WARNING,
+        ACE_TEXT("(%P|%t) {auth_warn} Sedp::handle_datareader_crypto_tokens: ")
+        ACE_TEXT("received tokens for remote reader %C from %C. Ignoring.\n"),
+        DCPS::LogGuid(msg.source_endpoint_guid).c_str(), DCPS::LogGuid(sender).c_str()));
+    }
+    return false;
+  }
 
   ACE_GUARD_RETURN(ACE_Thread_Mutex, g, lock_, false);
 
@@ -5926,11 +6181,30 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
   drcts = reinterpret_cast<const DDS::Security::DatareaderCryptoTokenSeq&>(msg.message_data);
 
   if (drch == DDS::HANDLE_NIL) {
+    if (!spdp_.has_discovered_participant(make_id(sender, ENTITYID_PARTICIPANT))) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datareader_crypto_tokens: ")
+          ACE_TEXT("received tokens from undiscovered participant %C. Ignoring.\n"),
+          DCPS::LogGuid(sender).c_str()));
+      }
+      return false;
+    }
     if (DCPS::security_debug.auth_debug) {
       ACE_DEBUG((LM_DEBUG,
         ACE_TEXT("(%P|%t) Sedp::handle_datareader_crypto_tokens: ")
         ACE_TEXT("received tokens for unknown remote reader %C Caching.\n"),
         DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+    }
+
+    if (!pending_remote_reader_crypto_tokens_.count(msg.source_endpoint_guid) && pending_crypto_tokens_full(sender)) {
+      if (DCPS::security_debug.auth_debug) {
+        ACE_DEBUG((LM_DEBUG,
+          ACE_TEXT("(%P|%t) {auth_debug} Sedp::handle_datareader_crypto_tokens: ")
+          ACE_TEXT("too many pending tokens from %C. Ignoring tokens for %C.\n"),
+          DCPS::LogGuid(sender).c_str(), DCPS::LogGuid(msg.source_endpoint_guid).c_str()));
+      }
+      return false;
     }
 
     pending_remote_reader_crypto_tokens_[msg.source_endpoint_guid] = drcts;
@@ -5964,6 +6238,33 @@ Sedp::handle_datareader_crypto_tokens(const DDS::Security::ParticipantVolatileMe
     process_association_records_i(iter->second);
   }
 
+  return true;
+}
+
+bool Sedp::pending_crypto_tokens_full(const GUID_t& participant)
+{
+  if (max_pending_crypto_tokens_per_participant_ == 0) {
+    return false;
+  }
+  const GUID_t key = make_unknown_guid(participant);
+  size_t count = 0;
+  for (DatareaderCryptoTokenSeqMap::const_iterator pos = pending_remote_reader_crypto_tokens_.lower_bound(key);
+       pos != pending_remote_reader_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, participant); ++pos) {
+    ++count;
+  }
+  for (DatawriterCryptoTokenSeqMap::const_iterator pos = pending_remote_writer_crypto_tokens_.lower_bound(key);
+       pos != pending_remote_writer_crypto_tokens_.end() && DCPS::equal_guid_prefixes(pos->first, participant); ++pos) {
+    ++count;
+  }
+  if (count < max_pending_crypto_tokens_per_participant_) {
+    return false;
+  }
+  const GUID_t part = make_id(participant, ENTITYID_PARTICIPANT);
+  if (pending_crypto_tokens_warned_.insert(part).second && DCPS::log_level >= DCPS::LogLevel::Warning) {
+    ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: Sedp::pending_crypto_tokens_full: "
+               "ignoring crypto tokens from %C beyond MaxPendingCryptoTokensPerParticipant (%B)\n",
+               DCPS::LogGuid(part).c_str(), max_pending_crypto_tokens_per_participant_));
+  }
   return true;
 }
 
@@ -6426,6 +6727,10 @@ void Sedp::ignore(const GUID_t& to_ignore)
 {
   // Locked prior to call from Spdp.
   ignored_guids_.insert(to_ignore);
+#if OPENDDS_CONFIG_SECURITY
+  pending_remote_writer_crypto_tokens_.erase(to_ignore);
+  pending_remote_reader_crypto_tokens_.erase(to_ignore);
+#endif
   {
     const DiscoveredPublicationIter iter =
       discovered_publications_.find(to_ignore);
@@ -6560,6 +6865,94 @@ DCPS::TopicStatus Sedp::remove_topic(const GUID_t& topicId)
   return DCPS::REMOVED;
 }
 
+#if OPENDDS_CONFIG_SECURITY
+bool Sedp::check_local_writer_access(const String& topic_name,
+                                     const DDS::DataWriterQos& qos,
+                                     const DDS::PublisherQos& publisher_qos)
+{
+  DDS::Security::SecurityException ex;
+
+  DDS::Security::TopicSecurityAttributes topic_sec_attr;
+  const DDS::Security::PermissionsHandle permh = get_permissions_handle();
+  if (!get_access_control()->get_topic_sec_attributes(permh, topic_name.data(), topic_sec_attr, ex)) {
+    ACE_ERROR((LM_ERROR,
+      ACE_TEXT("(%P|%t) ERROR: ")
+      ACE_TEXT("Sedp::check_local_writer_access: ")
+      ACE_TEXT("Unable to get security attributes for topic '%C'. SecurityException[%d.%d]: %C\n"),
+        topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    return false;
+  }
+
+  if (topic_sec_attr.is_write_protected) {
+    if (!get_access_control()->check_create_datawriter(
+          permh, get_domain_id(), topic_name.data(), qos,
+          publisher_qos.partition, DDS::Security::DataTagQosPolicy(), ex)) {
+      ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: ")
+        ACE_TEXT("Sedp::check_local_writer_access: ")
+        ACE_TEXT("Permissions check failed for local datawriter on topic '%C'. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"), topic_name.data(),
+          ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool Sedp::check_local_reader_access(const String& topic_name,
+                                     const DDS::DataReaderQos& qos,
+                                     const DDS::SubscriberQos& subscriber_qos)
+{
+  DDS::Security::SecurityException ex;
+
+  DDS::Security::TopicSecurityAttributes topic_sec_attr;
+  const DDS::Security::PermissionsHandle permh = get_permissions_handle();
+  if (!get_access_control()->get_topic_sec_attributes(permh, topic_name.data(), topic_sec_attr, ex)) {
+    ACE_ERROR((LM_ERROR,
+      ACE_TEXT("(%P|%t) ERROR: ")
+      ACE_TEXT("Sedp::check_local_reader_access: ")
+      ACE_TEXT("Unable to get security attributes for topic '%C'. ")
+      ACE_TEXT("SecurityException[%d.%d]: %C\n"),
+        topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    return false;
+  }
+
+  if (topic_sec_attr.is_read_protected) {
+    if (!get_access_control()->check_create_datareader(
+          permh, get_domain_id(), topic_name.data(), qos,
+          subscriber_qos.partition, DDS::Security::DataTagQosPolicy(), ex)) {
+      ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: ")
+        ACE_TEXT("Sedp::check_local_reader_access: ")
+        ACE_TEXT("Permissions check failed for local datareader on topic '%C'. ")
+        ACE_TEXT("Security Exception[%d.%d]: %C\n"), topic_name.data(),
+          ex.code, ex.minor_code, ex.message.in()));
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool Sedp::local_writer_update_allowed(LocalPublication& pb,
+                                       const DDS::DataWriterQos& qos,
+                                       const DDS::PublisherQos& publisher_qos)
+{
+  using DCPS::operator==;
+  // The builtin plugin's local checks only depend on the partition
+  return !is_security_enabled() || publisher_qos.partition == pb.publisher_qos_.partition ||
+    check_local_writer_access(topic_names_[pb.topic_id_], qos, publisher_qos);
+}
+
+bool Sedp::local_reader_update_allowed(LocalSubscription& sb,
+                                       const DDS::DataReaderQos& qos,
+                                       const DDS::SubscriberQos& subscriber_qos)
+{
+  using DCPS::operator==;
+  return !is_security_enabled() || subscriber_qos.partition == sb.subscriber_qos_.partition ||
+    check_local_reader_access(topic_names_[sb.topic_id_], qos, subscriber_qos);
+}
+#endif
+
 bool Sedp::add_publication(
   const GUID_t& topicId,
   DCPS::DataWriterCallbacks_rch publication,
@@ -6584,32 +6977,12 @@ bool Sedp::add_publication(
 
 #if OPENDDS_CONFIG_SECURITY
   if (is_security_enabled()) {
-    DDS::Security::SecurityException ex;
-
-    DDS::Security::TopicSecurityAttributes topic_sec_attr;
-    DDS::Security::PermissionsHandle permh = get_permissions_handle();
-    if (!get_access_control()->get_topic_sec_attributes(permh, topic_name.data(), topic_sec_attr, ex)) {
-      ACE_ERROR((LM_ERROR,
-        ACE_TEXT("(%P|%t) ERROR: ")
-        ACE_TEXT("Sedp::add_publication: ")
-        ACE_TEXT("Unable to get security attributes for topic '%C'. SecurityException[%d.%d]: %C\n"),
-          topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    if (!check_local_writer_access(topic_name, qos, publisherQos)) {
       return false;
     }
 
-    if (topic_sec_attr.is_write_protected) {
-      if (!get_access_control()->check_create_datawriter(
-            permh, get_domain_id(), topic_name.data(), qos,
-            publisherQos.partition, DDS::Security::DataTagQosPolicy(), ex)) {
-        ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: ")
-          ACE_TEXT("Sedp::add_publication: ")
-          ACE_TEXT("Permissions check failed for local datawriter on topic '%C'. ")
-          ACE_TEXT("Security Exception[%d.%d]: %C\n"), topic_name.data(),
-            ex.code, ex.minor_code, ex.message.in()));
-        return false;
-      }
-    }
-
+    DDS::Security::SecurityException ex;
+    DDS::Security::PermissionsHandle permh = get_permissions_handle();
     if (!get_access_control()->get_datawriter_sec_attributes(permh, topic_name.data(),
         publisherQos.partition, DDS::Security::DataTagQosPolicy(), pb.security_attribs_, ex)) {
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: ")
@@ -6740,33 +7113,11 @@ bool Sedp::add_subscription(
 
 #if OPENDDS_CONFIG_SECURITY
   if (is_security_enabled()) {
-    DDS::Security::SecurityException ex;
-
-    DDS::Security::TopicSecurityAttributes topic_sec_attr;
-    if (!get_access_control()->get_topic_sec_attributes(
-        get_permissions_handle(), topic_name.data(), topic_sec_attr, ex)) {
-      ACE_ERROR((LM_ERROR,
-        ACE_TEXT("(%P|%t) ERROR: ")
-        ACE_TEXT("Sedp::add_subscription: ")
-        ACE_TEXT("Unable to get security attributes for topic '%C'. ")
-        ACE_TEXT("SecurityException[%d.%d]: %C\n"),
-          topic_name.data(), ex.code, ex.minor_code, ex.message.in()));
+    if (!check_local_reader_access(topic_name, qos, subscriberQos)) {
       return false;
     }
 
-    if (topic_sec_attr.is_read_protected) {
-      if (!get_access_control()->check_create_datareader(
-        get_permissions_handle(), get_domain_id(), topic_name.data(), qos,
-        subscriberQos.partition, DDS::Security::DataTagQosPolicy(), ex)) {
-        ACE_ERROR((LM_WARNING, ACE_TEXT("(%P|%t) WARNING: ")
-          ACE_TEXT("Sedp::add_subscription: ")
-          ACE_TEXT("Permissions check failed for local datareader on topic '%C'. ")
-          ACE_TEXT("Security Exception[%d.%d]: %C\n"), topic_name.data(),
-            ex.code, ex.minor_code, ex.message.in()));
-        return false;
-      }
-    }
-
+    DDS::Security::SecurityException ex;
     if (!get_access_control()->get_datareader_sec_attributes(get_permissions_handle(), topic_name.data(),
         subscriberQos.partition, DDS::Security::DataTagQosPolicy(), sb.security_attribs_, ex)) {
       ACE_ERROR((LM_ERROR, ACE_TEXT("(%P|%t) ERROR: ")

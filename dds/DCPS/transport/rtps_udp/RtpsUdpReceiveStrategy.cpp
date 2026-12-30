@@ -757,6 +757,102 @@ RtpsUdpReceiveStrategy::deliver_sample_i(ReceivedDataSample& sample,
 }
 
 #if OPENDDS_CONFIG_SECURITY
+namespace {
+  bool secure_submessage_sender(const RTPS::Submessage& sm, EntityId_t& sender, bool& from_writer)
+  {
+    from_writer = true;
+    switch (sm._d()) {
+    case RTPS::DATA:
+      sender = sm.data_sm().writerId;
+      return true;
+    case RTPS::DATA_FRAG:
+      sender = sm.data_frag_sm().writerId;
+      return true;
+    case RTPS::GAP:
+      sender = sm.gap_sm().writerId;
+      return true;
+    case RTPS::HEARTBEAT:
+      sender = sm.heartbeat_sm().writerId;
+      return true;
+    case RTPS::HEARTBEAT_FRAG:
+      sender = sm.hb_frag_sm().writerId;
+      return true;
+    case RTPS::ACKNACK:
+      from_writer = false;
+      sender = sm.acknack_sm().readerId;
+      return true;
+    case RTPS::NACK_FRAG:
+      from_writer = false;
+      sender = sm.nack_frag_sm().readerId;
+      return true;
+    default:
+      return false;
+    }
+  }
+}
+
+bool
+RtpsUdpReceiveStrategy::decoded_with_sender_key(DDS::Security::CryptoTransform_ptr crypto,
+                                                const Security::HandleRegistry& registry,
+                                                const GuidPrefix_t& local_prefix,
+                                                const GuidPrefix_t& source_prefix,
+                                                const RTPS::Submessage& plain,
+                                                DDS::Security::SecureSubmessageCategory_t category,
+                                                DDS::Security::DatawriterCryptoHandle dwch,
+                                                DDS::Security::DatareaderCryptoHandle drch,
+                                                const DDS::OctetSeq& encoded_submsg,
+                                                const DDS::OctetSeq& plain_submsg)
+{
+  using namespace DDS::Security;
+
+  EntityId_t sender_entity = ENTITYID_UNKNOWN;
+  bool from_writer = false;
+  if (!secure_submessage_sender(plain, sender_entity, from_writer)) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::decoded_with_sender_key: "
+                 "dropping unexpected submessage kind %d from %C\n",
+                 static_cast<int>(plain._d()), LogGuid(make_id(source_prefix, ENTITYID_PARTICIPANT)).c_str()));
+    }
+    return false;
+  }
+
+  const GUID_t sender = make_id(source_prefix, sender_entity);
+  const bool local = equal_guid_prefixes(source_prefix, local_prefix);
+  NativeCryptoHandle expected = DDS::HANDLE_NIL;
+  if (from_writer) {
+    expected = local ? registry.get_local_datawriter_crypto_handle(sender)
+      : registry.get_remote_datawriter_crypto_handle(sender);
+  } else {
+    expected = local ? registry.get_local_datareader_crypto_handle(sender)
+      : registry.get_remote_datareader_crypto_handle(sender);
+  }
+
+  const bool decoded_as_writer = category == DATAWRITER_SUBMESSAGE;
+  const NativeCryptoHandle decoder = decoded_as_writer ? dwch : drch;
+  if (expected != DDS::HANDLE_NIL && from_writer == decoded_as_writer && expected == decoder) {
+    return true;
+  }
+
+  // Endpoint keys can be identical (e.g. volatile kx keys), so retry with the expected handle.
+  DDS::OctetSeq retry_submsg;
+  SecurityException ex = {"", 0, 0};
+  bool retried = false;
+  if (expected != DDS::HANDLE_NIL) {
+    retried = from_writer ?
+      crypto->decode_datawriter_submessage(retry_submsg, encoded_submsg, DDS::HANDLE_NIL, expected, ex) :
+      crypto->decode_datareader_submessage(retry_submsg, encoded_submsg, DDS::HANDLE_NIL, expected, ex);
+  }
+  if (!retried || retry_submsg != plain_submsg) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::decoded_with_sender_key: "
+                 "dropping submessage from %C not decoded by its key (expected %u, decoded by %u)\n",
+                 LogGuid(sender).c_str(), expected, decoder));
+    }
+    return false;
+  }
+  return true;
+}
+
 void
 RtpsUdpReceiveStrategy::deliver_from_secure(const RTPS::Submessage& submessage,
                                             const NetworkAddress& remote_addr)
@@ -849,6 +945,13 @@ RtpsUdpReceiveStrategy::deliver_from_secure(const RTPS::Submessage& submessage,
   }
 
   RtpsSampleHeader rsh(mb);
+  if (!rsh.valid() ||
+      !decoded_with_sender_key(crypto.in(), *link_->handle_registry(), receiver_.local_,
+                               receiver_.source_guid_prefix_, rsh.submessage_, category, dwch, drch,
+                               encoded_submsg, plain_submsg)) {
+    return;
+  }
+
   if (check_header(rsh)) {
     ReceivedDataSample plain_sample(mb);
     if (rsh.into_received_data_sample(plain_sample)) {
@@ -1078,6 +1181,17 @@ RtpsUdpReceiveStrategy::check_header(const RtpsSampleHeader& header)
   if (secure_prefix_.smHeader.submessageId) {
     return true;
   }
+
+  // An RTPS-protected message is only authenticated for the source in its header.
+  if (encoded_rtps_ && header.submessage_._d() == RTPS::INFO_SRC &&
+      !equal_guid_prefixes(header.submessage_.info_src_sm().guidPrefix, receive_transport_header_.header_.guidPrefix)) {
+    if (security_debug.encdec_warn) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) {encdec_warn} RtpsUdpReceiveStrategy::check_header: "
+                 "dropping protected message with INFO_SRC changing the source from %C\n",
+                 LogGuid(make_id(receive_transport_header_.header_.guidPrefix, ENTITYID_PARTICIPANT)).c_str()));
+    }
+    return false;
+  }
 #endif
 
   receiver_.submsg(header.submessage_);
@@ -1209,9 +1323,7 @@ void
 RtpsUdpReceiveStrategy::remove_fragments(const SequenceRange& range,
                                          const GUID_t& pub_id)
 {
-  for (SequenceNumber sn = range.first; sn <= range.second; ++sn) {
-    reassembly_.data_unavailable(sn, pub_id);
-  }
+  reassembly_.data_unavailable(range, pub_id);
 }
 
 void
@@ -1225,22 +1337,24 @@ RtpsUdpReceiveStrategy::has_fragments(const SequenceRange& range,
                                       const GUID_t& pub_id,
                                       FragmentInfo* frag_info)
 {
-  for (SequenceNumber sn = range.first; sn <= range.second; ++sn) {
+  const OPENDDS_VECTOR(SequenceNumber) seqs = reassembly_.frag_seqs(range, pub_id);
+  for (size_t s = 0; s < seqs.size(); ++s) {
+    const SequenceNumber& sn = seqs[s];
     ACE_UINT32 total_frags = 0;
     if (reassembly_.has_frags(sn, pub_id, total_frags)) {
       if (frag_info) {
         if (total_frags > 256) {
+          // Request at most 8 NACK_FRAGs (2048 fragments) per sample at a time.
+          static const CORBA::ULong max_words = 64;
           static const CORBA::Long empty_buffer[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-          OPENDDS_VECTOR(CORBA::Long) buffer(total_frags + 31 / 32, 0);
+          OPENDDS_VECTOR(CORBA::Long) buffer(std::min(total_frags / 32 + 1, max_words), 0);
           ACE_UINT32 numBits = 0;
-          size_t idx = 0;
           const ACE_UINT32 base = reassembly_.get_gaps(sn, pub_id, &buffer[0], static_cast<CORBA::ULong>(buffer.size()), numBits);
-          const CORBA::ULong end = base + numBits;
-          for (CORBA::ULong i = base; i <= end; i += 256) {
-            const CORBA::ULong remain = end - i;
-            const CORBA::ULong len = std::min(remain, static_cast<CORBA::ULong>(256));
+          for (CORBA::ULong offset = 0; offset < numBits; offset += 256) {
+            const CORBA::ULong len = std::min(numBits - offset, static_cast<CORBA::ULong>(256));
             const CORBA::ULong len32 = (len + 31) / 32;
             const CORBA::ULong len8 = len32 * 4;
+            const size_t idx = offset / 32;
             if (std::memcmp(&buffer[idx], &empty_buffer[0], len8) != 0) {
               std::pair<SequenceNumber, RTPS::FragmentNumberSet> p;
               p.first = sn;
@@ -1248,11 +1362,10 @@ RtpsUdpReceiveStrategy::has_fragments(const SequenceRange& range,
               frag_info->push_back(p);
               RTPS::FragmentNumberSet& missing_frags = frag_info->back().second;
               missing_frags.numBits = len;
-              missing_frags.bitmapBase.value = i;
+              missing_frags.bitmapBase.value = base + offset;
               missing_frags.bitmap.length(len32);
               std::memcpy(missing_frags.bitmap.get_buffer(), &buffer[idx], len8);
             }
-            idx += 8;
           }
         } else {
           std::pair<SequenceNumber, RTPS::FragmentNumberSet> p;

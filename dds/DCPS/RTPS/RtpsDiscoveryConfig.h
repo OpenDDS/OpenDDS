@@ -64,6 +64,9 @@ public:
 
   size_t max_participants_in_authentication() const;
   void max_participants_in_authentication(size_t m);
+
+  size_t max_pending_crypto_tokens_per_participant() const;
+  void max_pending_crypto_tokens_per_participant(size_t m);
 #endif
 
   DCPS::TimeDuration lease_extension() const;

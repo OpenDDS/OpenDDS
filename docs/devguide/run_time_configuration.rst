@@ -1636,6 +1636,15 @@ Those properties, along with options specific to OpenDDS's RTPS discovery implem
     This setting is only available when OpenDDS is compiled with :ref:`dds_security` enabled.
     Limits the number of peer participants that can be concurrently in the process of authenticating -- that is, not yet completed authentication.
 
+  .. prop:: MaxPendingCryptoTokensPerParticipant=<n>
+    :default: ``1024`` (``0`` means no limit)
+
+    This setting is only available when OpenDDS is compiled with :ref:`dds_security` enabled.
+    Limits the number of remote endpoints per peer participant whose datawriter or datareader crypto tokens are kept while waiting for those endpoints to be discovered.
+    Tokens for more endpoints than this from the same peer are ignored, and a warning is logged the first time this happens for that peer.
+    Those endpoints will not communicate until the peer participant is authenticated again, for example after it is rediscovered.
+    Increase this for peer participants with many protected endpoints that match local endpoints.
+
   .. prop:: SedpReceivePreallocatedMessageBlocks=<n>
     :default: ``0`` (use :prop:`[transport]receive_preallocated_message_blocks`'s default)
 

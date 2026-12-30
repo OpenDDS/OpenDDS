@@ -42,6 +42,7 @@ tests/security/attributes/run_test.pl Partitions_Subset
 tests/security/attributes/run_test.pl secure-part-user-data: !NO_BUILT_IN_TOPICS
 tests/security/attributes/run_test.pl unsecure-part-user-data: !NO_BUILT_IN_TOPICS
 tests/security/TopicWithoutPermissions/run_test.pl
+tests/security/PermissionsQosRecheck/run_test.pl
 tests/security/SingleParticipantWithSecurity/run_test.pl: !DDS_NO_OWNERSHIP_PROFILE
 
 tests/DCPS/RtpsRelay/Smoke/run_test.pl: !DCPS_MIN CXX11 RTPS !NO_BUILT_IN_TOPICS !OPENDDS_SAFETY_PROFILE RAPIDJSON
@@ -74,4 +75,5 @@ tests/DCPS/XTypes/run_test.pl --secure
 
 tests/security/ConcurrentAuthLimit/run_test.pl
 tests/security/ConcurrentAuthLimit/run_test.pl no_limit
+tests/security/PendingCryptoTokens/run_test.pl
 tests/security/CheckInstance/run_test.pl: !DDS_NO_CONTENT_SUBSCRIPTION

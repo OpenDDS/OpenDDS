@@ -807,6 +807,217 @@ TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_datareader_Parti
   ASSERT_STREQ("", ex.message);
 }
 
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_DefaultNotGranted)
+{
+  static const DDS::Security::DomainId_t domain_id = 0;
+  static const char topic_name[] = "Square";
+
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::perm_two_partitions_p7s_);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // The grant allows only "foo" and "bar", so the default partition is denied.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datareader(permissions_handle, domain_id, topic_name,
+    DDS::DataReaderQos(), partition, DDS::Security::DataTags(), ex));
+
+  partition.name.length(1);
+  partition.name[0] = "";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+
+  partition.name.length(2);
+  partition.name[1] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, topic_name,
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_NoPartitionsInRule)
+{
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::perm_topic_p7s_);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // The allow rule for Triangle has no <partitions>, so it allows only the "" partition.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(2);
+  partition.name[0] = "";
+  partition.name[1] = "";
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(1);
+  partition.name[0] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, 0, "Triangle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_DefaultRules)
+{
+  static const DDS::Security::DomainId_t domain_id = 0;
+
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  Property_t perm;
+  perm.name = DDS::Security::Properties::AccessPermissions;
+  perm.value = "file:../security/permissions/permissions_test_participant_01_Partitions_DefaultRules_signed.p7s";
+  perm.propagate = false;
+  add_or_replace_property(perm);
+
+  ::DDS::Security::SecurityException ex;
+  ::DDS::Security::PermissionsHandle permissions_handle =
+    get_inst().validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+
+  // A deny rule for partition "*" also covers the default partition.
+  ::DDS::PartitionQosPolicy partition;
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Square",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datareader(permissions_handle, domain_id, "Square",
+    DDS::DataReaderQos(), partition, DDS::Security::DataTags(), ex));
+
+  // An empty <partition> allows the default partition and nothing else.
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(2);
+  partition.name[0] = "";
+  partition.name[1] = "";
+  EXPECT_TRUE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name[1] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  partition.name.length(1);
+  partition.name[0] = "foo";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Square",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+
+  // Allowing only the default partition doesn't cover "*".
+  partition.name[0] = "*";
+  EXPECT_FALSE(get_inst().check_create_datawriter(permissions_handle, domain_id, "Circle",
+    DDS::DataWriterQos(), partition, DDS::Security::DataTags(), ex));
+}
+
+namespace {
+  const char perm_wildcards_file[] =
+    "../security/permissions/permissions_test_participant_01_Partitions_Wildcards_signed.p7s";
+
+  DDS::PartitionQosPolicy partitions(const char* n1, const char* n2 = 0)
+  {
+    DDS::PartitionQosPolicy partition;
+    partition.name.length(n2 ? 2 : 1);
+    partition.name[0] = n1;
+    if (n2) {
+      partition.name[1] = n2;
+    }
+    return partition;
+  }
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_create_Partitions_Wildcards)
+{
+  set_up_service_participant();
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  Property_t perm;
+  perm.name = DDS::Security::Properties::AccessPermissions;
+  perm.value = (std::string("file:") + perm_wildcards_file).c_str();
+  perm.propagate = false;
+  add_or_replace_property(perm);
+
+  ::DDS::Security::SecurityException ex;
+  DDS::Security::AccessControl& ac = get_inst();
+  const ::DDS::Security::PermissionsHandle h =
+    ac.validate_local_permissions(auth_plugin_.get(), 1, 0, domain_participant_qos_, ex);
+  const DDS::DataReaderQos rqos = DDS::DataReaderQos();
+  const DDS::DataWriterQos wqos = DDS::DataWriterQos();
+  const DDS::Security::DataTags tags;
+
+  // Square is denied in "secret" and allowed in "*".
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("secret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("secre*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("s?cret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("[s]ecret"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("foo", "*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datawriter(h, 0, "Square", wqos, partitions("*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("foo"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("x*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Square", rqos, partitions("fo\\*"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datawriter(h, 0, "Square", wqos, partitions("x*"), tags, ex));
+
+  // Circle is allowed in "fo?", which doesn't cover "fo*".
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("foo"), tags, ex));
+  EXPECT_TRUE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("fo?"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("fo*"), tags, ex));
+  EXPECT_FALSE(ac.check_create_datareader(h, 0, "Circle", rqos, partitions("*"), tags, ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_remote_Partitions_Wildcards)
+{
+  ::DDS::Security::AuthenticatedPeerCredentialToken remote_apc_token;
+  ::DDS::Security::PermissionsToken remote_perm_token;
+  ::DDS::Security::SecurityException ex;
+
+  remote_perm_token.class_id = Expected_Permissions_Token_Class_Id;
+  remote_perm_token.properties.length(1);
+  remote_perm_token.properties[0].name = "dds.perm.ca.sn";
+  remote_perm_token.properties[0].value = remote_subject_name;
+
+  const std::string id(get_file_contents(mock_1_cert_file));
+  const std::string pf(get_file_contents(perm_wildcards_file));
+
+  remote_apc_token.class_id = Expected_Permissions_Cred_Token_Class_Id;
+  remote_apc_token.binary_properties.length(2);
+  remote_apc_token.binary_properties[0].name = "c.id";
+  remote_apc_token.binary_properties[0].value.length(static_cast<CORBA::ULong>(id.size()));
+  memcpy(remote_apc_token.binary_properties[0].value.get_buffer(), id.c_str(), id.size());
+  remote_apc_token.binary_properties[0].propagate = true;
+  remote_apc_token.binary_properties[1].name = "c.perm";
+  remote_apc_token.binary_properties[1].value.length(static_cast<CORBA::ULong>(pf.size()));
+  memcpy(remote_apc_token.binary_properties[1].value.get_buffer(), pf.c_str(), pf.size());
+  remote_apc_token.binary_properties[1].propagate = true;
+  add_or_replace_property(dds_DCPS_security_AccessControlBuiltInImpl::gov_6_p7s_);
+  get_inst().validate_local_permissions(auth_plugin_.get(), 1, 1, domain_participant_qos_, ex);
+
+  const ::DDS::Security::PermissionsHandle handle = get_inst().validate_remote_permissions(
+    auth_plugin_.get(), 1, 2, remote_perm_token, remote_apc_token, ex);
+
+  ::DDS::Security::SubscriptionBuiltinTopicDataSecure sub;
+  bool relay_only = true;
+  sub.base.base.topic_name = "Square";
+  sub.base.base.partition = partitions("*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("secre*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("x*");
+  EXPECT_TRUE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+
+  sub.base.base.topic_name = "Circle";
+  sub.base.base.partition = partitions("fo*");
+  EXPECT_FALSE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+  sub.base.base.partition = partitions("foo");
+  EXPECT_TRUE(get_inst().check_remote_datareader(handle, 0, sub, relay_only, ex));
+
+  ::DDS::Security::PublicationBuiltinTopicDataSecure pub;
+  pub.base.base.topic_name = "Square";
+  pub.base.base.partition = partitions("s?cret");
+  EXPECT_FALSE(get_inst().check_remote_datawriter(handle, 0, pub, ex));
+  pub.base.base.partition = partitions("x*");
+  EXPECT_TRUE(get_inst().check_remote_datawriter(handle, 0, pub, ex));
+}
+
 //TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, check_permissions_timer_Success)
 //{
 //
@@ -1658,6 +1869,194 @@ TEST_F(dds_DCPS_security_AccessControlBuiltInImpl, return_datareader_sec_attribu
   ::DDS::Security::EndpointSecurityAttributes attributes;
   ::DDS::Security::SecurityException ex;
   EXPECT_TRUE(get_inst().return_datareader_sec_attributes(attributes, ex));
+}
+
+namespace {
+  // Domain 3: ProtectedTopic is protected, then a catch-all topic rule is open.
+  // Domain 4: ProtectedTopic is protected and no rule matches other topics.
+  // Then a domain rule for 3-4 with join and topic access control disabled.
+  const char* const gov_first_match_p7s =
+    "file:../security/governance/governance_FirstMatch_signed.p7s";
+  const char* const perm_topic_level_p7s_file =
+    "../security/permissions/permissions_test_participant_01_TopicLevel_signed.p7s";
+}
+
+class dds_DCPS_security_AccessControlBuiltInImpl_FirstMatch
+  : public dds_DCPS_security_AccessControlBuiltInImpl {
+public:
+  DDS::Security::PermissionsHandle validate_local(DDS::Security::DomainId_t domain_id)
+  {
+    set_up_service_participant();
+    Property_t gov;
+    gov.name = DDS::Security::Properties::AccessGovernance;
+    gov.value = gov_first_match_p7s;
+    gov.propagate = false;
+    add_or_replace_property(gov);
+    add_or_replace_property(perm_topic_p7s_);
+    DDS::Security::SecurityException ex;
+    return get_inst().validate_local_permissions(auth_plugin_.get(), 1, domain_id, domain_participant_qos_, ex);
+  }
+
+  DDS::Security::PermissionsHandle validate_remote()
+  {
+    DDS::Security::PermissionsToken remote_perm_token;
+    remote_perm_token.class_id = Expected_Permissions_Token_Class_Id;
+    remote_perm_token.properties.length(1);
+    remote_perm_token.properties[0].name = "dds.perm.ca.sn";
+    remote_perm_token.properties[0].value = remote_subject_name;
+
+    const std::string id(get_file_contents(mock_1_cert_file));
+    const std::string pf(get_file_contents(perm_topic_level_p7s_file));
+    DDS::Security::AuthenticatedPeerCredentialToken remote_apc_token;
+    remote_apc_token.class_id = Expected_Permissions_Cred_Token_Class_Id;
+    remote_apc_token.binary_properties.length(2);
+    remote_apc_token.binary_properties[0].name = "c.id";
+    remote_apc_token.binary_properties[0].value.length(static_cast<CORBA::ULong>(id.size()));
+    memcpy(remote_apc_token.binary_properties[0].value.get_buffer(), id.c_str(), id.size());
+    remote_apc_token.binary_properties[0].propagate = true;
+    remote_apc_token.binary_properties[1].name = "c.perm";
+    remote_apc_token.binary_properties[1].value.length(static_cast<CORBA::ULong>(pf.size()));
+    memcpy(remote_apc_token.binary_properties[1].value.get_buffer(), pf.c_str(), pf.size());
+    remote_apc_token.binary_properties[1].propagate = true;
+
+    DDS::Security::SecurityException ex;
+    return get_inst().validate_remote_permissions(auth_plugin_.get(), 1, 2, remote_perm_token, remote_apc_token, ex);
+  }
+
+  static bool no_topic_rule(const DDS::Security::SecurityException& ex)
+  {
+    return std::string(ex.message.in()).find("No matching domain/topic in governance") != std::string::npos;
+  }
+
+  bool create_writer(DDS::Security::PermissionsHandle h, DDS::Security::DomainId_t domain_id, const char* topic)
+  {
+    DDS::DataWriterQos qos;
+    DDS::PartitionQosPolicy partition;
+    DDS::Security::DataTags data_tag;
+    DDS::Security::SecurityException ex;
+    return get_inst().check_create_datawriter(h, domain_id, topic, qos, partition, data_tag, ex);
+  }
+
+  bool create_reader(DDS::Security::PermissionsHandle h, DDS::Security::DomainId_t domain_id, const char* topic)
+  {
+    DDS::DataReaderQos qos;
+    DDS::PartitionQosPolicy partition;
+    DDS::Security::DataTags data_tag;
+    DDS::Security::SecurityException ex;
+    return get_inst().check_create_datareader(h, domain_id, topic, qos, partition, data_tag, ex);
+  }
+};
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl_FirstMatch, local_checks_use_first_topic_rule)
+{
+  const DDS::Security::PermissionsHandle h = validate_local(3);
+  ASSERT_NE(DDS::HANDLE_NIL, h);
+
+  // The permissions don't grant ProtectedTopic, so the later open "*" rule must not admit it.
+  EXPECT_FALSE(create_writer(h, 3, "ProtectedTopic"));
+  EXPECT_FALSE(create_reader(h, 3, "ProtectedTopic"));
+  DDS::TopicQos topic_qos;
+  DDS::Security::SecurityException ex;
+  EXPECT_FALSE(get_inst().check_create_topic(h, 3, "ProtectedTopic", topic_qos, ex));
+
+  EXPECT_TRUE(create_writer(h, 3, "OpenTopic"));
+  EXPECT_TRUE(create_reader(h, 3, "OpenTopic"));
+  EXPECT_TRUE(get_inst().check_create_topic(h, 3, "OpenTopic", topic_qos, ex));
+
+  DDS::Security::TopicSecurityAttributes attributes;
+  EXPECT_TRUE(get_inst().get_topic_sec_attributes(h, "ProtectedTopic", attributes, ex));
+  EXPECT_TRUE(attributes.is_read_protected);
+  EXPECT_TRUE(attributes.is_write_protected);
+
+  // The open "*" topic rule allows creating the participant.
+  DDS::DomainParticipantQos participant_qos;
+  EXPECT_TRUE(get_inst().check_create_participant(h, 3, participant_qos, ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl_FirstMatch, local_checks_use_first_domain_rule)
+{
+  const DDS::Security::PermissionsHandle h = validate_local(4);
+  ASSERT_NE(DDS::HANDLE_NIL, h);
+
+  EXPECT_FALSE(create_writer(h, 4, "ProtectedTopic"));
+  EXPECT_FALSE(create_reader(h, 4, "ProtectedTopic"));
+
+  // No topic rule in the first domain rule matches, so the later open rule doesn't apply either:
+  // the permissions deny domain 4, and there are no security attributes for the topic.
+  EXPECT_FALSE(create_writer(h, 4, "OtherTopic"));
+  EXPECT_FALSE(create_reader(h, 4, "OtherTopic"));
+  DDS::Security::SecurityException ex;
+  DDS::Security::TopicSecurityAttributes topic_attributes;
+  EXPECT_FALSE(get_inst().get_topic_sec_attributes(h, "OtherTopic", topic_attributes, ex));
+  EXPECT_TRUE(no_topic_rule(ex));
+  DDS::Security::EndpointSecurityAttributes endpoint_attributes;
+  DDS::PartitionQosPolicy partition;
+  DDS::Security::DataTagQosPolicy data_tag;
+  ex = DDS::Security::SecurityException();
+  EXPECT_FALSE(get_inst().get_datawriter_sec_attributes(h, "OtherTopic", partition, data_tag, endpoint_attributes, ex));
+  EXPECT_TRUE(no_topic_rule(ex));
+
+  // Join access control is enabled and the only topic rule is protected.
+  DDS::DomainParticipantQos participant_qos;
+  EXPECT_FALSE(get_inst().check_create_participant(h, 4, participant_qos, ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl_FirstMatch, remote_checks_use_first_rules)
+{
+  ASSERT_NE(DDS::HANDLE_NIL, validate_local(3));
+  const DDS::Security::PermissionsHandle remote = validate_remote();
+  ASSERT_NE(DDS::HANDLE_NIL, remote);
+  DDS::Security::SecurityException ex;
+
+  DDS::Security::PublicationBuiltinTopicDataSecure publication_data;
+  publication_data.base.base.topic_name = "ProtectedTopic";
+  EXPECT_FALSE(get_inst().check_remote_datawriter(remote, 3, publication_data, ex));
+  publication_data.base.base.topic_name = "OpenTopic";
+  EXPECT_TRUE(get_inst().check_remote_datawriter(remote, 3, publication_data, ex));
+
+  DDS::Security::SubscriptionBuiltinTopicDataSecure subscription_data;
+  CORBA::Boolean relay_only = false;
+  subscription_data.base.base.topic_name = "ProtectedTopic";
+  EXPECT_FALSE(get_inst().check_remote_datareader(remote, 3, subscription_data, relay_only, ex));
+  subscription_data.base.base.topic_name = "OpenTopic";
+  EXPECT_TRUE(get_inst().check_remote_datareader(remote, 3, subscription_data, relay_only, ex));
+
+  DDS::TopicBuiltinTopicData topic_data;
+  topic_data.name = "ProtectedTopic";
+  EXPECT_FALSE(get_inst().check_remote_topic(remote, 3, topic_data, ex));
+  topic_data.name = "OpenTopic";
+  EXPECT_TRUE(get_inst().check_remote_topic(remote, 3, topic_data, ex));
+
+  // Join access control is enabled by the first domain rule and the permissions don't grant domain 3.
+  DDS::Security::ParticipantBuiltinTopicDataSecure participant_data;
+  participant_data.base.permissions_token.class_id = Expected_Permissions_Token_Class_Id;
+  EXPECT_FALSE(get_inst().check_remote_participant(remote, 3, participant_data, ex));
+}
+
+TEST_F(dds_DCPS_security_AccessControlBuiltInImpl_FirstMatch, remote_checks_use_first_domain_rule)
+{
+  ASSERT_NE(DDS::HANDLE_NIL, validate_local(4));
+  const DDS::Security::PermissionsHandle remote = validate_remote();
+  ASSERT_NE(DDS::HANDLE_NIL, remote);
+  DDS::Security::SecurityException ex;
+
+  DDS::Security::PublicationBuiltinTopicDataSecure publication_data;
+  publication_data.base.base.topic_name = "OtherTopic";
+  EXPECT_FALSE(get_inst().check_remote_datawriter(remote, 4, publication_data, ex));
+
+  DDS::Security::SubscriptionBuiltinTopicDataSecure subscription_data;
+  CORBA::Boolean relay_only = false;
+  subscription_data.base.base.topic_name = "OtherTopic";
+  EXPECT_FALSE(get_inst().check_remote_datareader(remote, 4, subscription_data, relay_only, ex));
+
+  DDS::TopicBuiltinTopicData topic_data;
+  topic_data.name = "OtherTopic";
+  EXPECT_FALSE(get_inst().check_remote_topic(remote, 4, topic_data, ex));
+
+  // The later domain rule disables join access control, but only the first one applies.
+  DDS::Security::ParticipantBuiltinTopicDataSecure participant_data;
+  participant_data.base.permissions_token.class_id = Expected_Permissions_Token_Class_Id;
+  EXPECT_FALSE(get_inst().check_remote_participant(remote, 4, participant_data, ex));
 }
 
 #endif
