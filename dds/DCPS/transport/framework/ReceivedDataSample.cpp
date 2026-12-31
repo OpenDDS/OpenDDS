@@ -179,28 +179,33 @@ ReceivedDataSample::get_fragment_range(FragmentNumber start_frag, FragmentNumber
 {
   ReceivedDataSample result;
   result.header_ = header_;
+  result.fragment_size_ = fragment_size_;
 
   const size_t fsize = static_cast<size_t>(fragment_size_);
   const size_t start_offset = static_cast<size_t>(start_frag) * fsize;
-  const size_t end_offset = end_frag == INVALID_FRAGMENT ? std::numeric_limits<size_t>::max() : static_cast<size_t>(end_frag + 1) * fsize - 1;
+  // One past the last byte of end_frag, so it can be compared to an offset.
+  const size_t end_offset = end_frag == INVALID_FRAGMENT ? std::numeric_limits<size_t>::max() : (static_cast<size_t>(end_frag) + 1) * fsize;
+
+  if (start_offset >= end_offset) {
+    return result;
+  }
 
   size_t current_offset = 0;
 
-  bool default_push = false;
+  bool started = false;
 
   for (OPENDDS_VECTOR(MessageBlock)::iterator it = blocks_.begin(); current_offset < end_offset && it != blocks_.end(); ++it) {
     const size_t len = it->len();
-    if (default_push) {
+    if (started || start_offset < current_offset + len) {
       result.blocks_.push_back(*it);
+      if (!started && current_offset < start_offset) {
+        result.blocks_.back().read(start_offset - current_offset);
+      }
+      // The requested range can end in the block it starts in, so bound them all.
       if (end_offset < current_offset + len) {
         result.blocks_.back().write(end_offset - current_offset - len); // this should be negative
       }
-    } else if (start_offset < current_offset + len) {
-      default_push = true;
-      result.blocks_.push_back(*it);
-      if (current_offset < start_offset) {
-        result.blocks_.back().read(start_offset - current_offset);
-      }
+      started = true;
     }
     current_offset += len;
   }

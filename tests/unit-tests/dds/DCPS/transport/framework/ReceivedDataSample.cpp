@@ -247,3 +247,75 @@ TEST(dds_DCPS_transport_framework_ReceivedDataSample, truncateEmpty)
   EXPECT_TRUE(rds.truncate(0));
   EXPECT_FALSE(rds.has_data());
 }
+
+namespace {
+  // The payload of a sample that was filled by fill(), so byte i of the whole
+  // payload is char(i), checked starting at the given offset into it.
+  bool check_range(const ReceivedDataSample& rds, size_t expected_length, size_t offset)
+  {
+    if (rds.data_length() != expected_length) {
+      return false;
+    }
+    for (size_t i = 0; i < expected_length; ++i) {
+      if (rds.peek(i) != static_cast<unsigned char>(offset + i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+TEST(dds_DCPS_transport_framework_ReceivedDataSample, fragmentRange)
+{
+  char buffer[1000];
+  fill(buffer);
+  ACE_Message_Block mb(buffer, sizeof buffer);
+  mb.wr_ptr(sizeof buffer);
+
+  ReceivedDataSample rds(mb);
+  rds.fragment_size_ = 100;
+
+  ReceivedDataSample head(rds.get_fragment_range(0, 4));
+  EXPECT_EQ(100u, head.fragment_size_);
+  EXPECT_TRUE(check_range(head, 500, 0));
+  ReceivedDataSample tail(rds.get_fragment_range(5));
+  EXPECT_TRUE(check_range(tail, 500, 500));
+  ReceivedDataSample middle(rds.get_fragment_range(3, 6));
+  EXPECT_TRUE(check_range(middle, 400, 300));
+  ReceivedDataSample all(rds.get_fragment_range(0, 9));
+  EXPECT_TRUE(check_range(all, sizeof buffer, 0));
+  ReceivedDataSample rest(rds.get_fragment_range(0));
+  EXPECT_TRUE(check_range(rest, sizeof buffer, 0));
+  ReceivedDataSample none(rds.get_fragment_range(5, 2));
+  EXPECT_FALSE(none.has_data());
+}
+
+TEST(dds_DCPS_transport_framework_ReceivedDataSample, fragmentRangeChain)
+{
+  char buffer[1000];
+  fill(buffer);
+  ACE_Message_Block mb1(buffer, 300);
+  mb1.wr_ptr(300);
+  ACE_Message_Block mb2(buffer + 300, sizeof buffer - 300);
+  mb2.wr_ptr(sizeof buffer - 300);
+  mb1.cont(&mb2);
+
+  ReceivedDataSample rds(mb1);
+  rds.fragment_size_ = 100;
+
+  // The range ends in the second block
+  ReceivedDataSample head(rds.get_fragment_range(0, 4));
+  EXPECT_TRUE(check_range(head, 500, 0));
+  // The range ends on the block boundary
+  ReceivedDataSample first(rds.get_fragment_range(0, 2));
+  EXPECT_TRUE(check_range(first, 300, 0));
+  // The range starts and ends in the second block
+  ReceivedDataSample late(rds.get_fragment_range(4, 5));
+  EXPECT_TRUE(check_range(late, 200, 400));
+  ReceivedDataSample tail(rds.get_fragment_range(4));
+  EXPECT_TRUE(check_range(tail, 600, 400));
+
+  // fragment_size_ is carried over, so a piece can be split again
+  ReceivedDataSample again(head.get_fragment_range(2));
+  EXPECT_TRUE(check_range(again, 300, 200));
+}
