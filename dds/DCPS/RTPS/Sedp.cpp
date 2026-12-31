@@ -4448,6 +4448,15 @@ bool Sedp::TypeLookupReplyReader::process_get_dependencies_reply(
       "seq %q\n", seq_num.getValue()));
   }
 
+  if (reply._cxx_return.getTypeDependencies()._d() != DDS::RETCODE_OK) {
+    if (DCPS::DCPS_debug_level) {
+      ACE_DEBUG((LM_DEBUG, "(%P|%t) Sedp::TypeLookupReplyReader::process_get_dependencies_reply: "
+                 "received reply with return code %C\n",
+                 DCPS::retcode_to_string(reply._cxx_return.getTypeDependencies()._d())));
+    }
+    return false;
+  }
+
   if (reply._cxx_return.getTypeDependencies().result().continuation_point.length() != 0 &&
       reply._cxx_return.getTypeDependencies().result().dependent_typeids.length() == 0) {
     if (DCPS::DCPS_debug_level) {
