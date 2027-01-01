@@ -143,9 +143,27 @@ MulticastSession::syn_received(const Message_Block_Ptr& control)
   MulticastPeer local_peer;
   GUID_t remote_writer;
   GUID_t local_reader;
-  serializer >> local_peer; // sent as remote_peer
-  serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&remote_writer), sizeof(remote_writer));
-  serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&local_reader), sizeof(local_reader));
+  if (!(serializer >> local_peer)) { // sent as remote_peer
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::syn_received: "
+        "failed to deserialize local peer\n"));
+    }
+    return;
+  }
+  if (!serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&remote_writer), sizeof(remote_writer))) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::syn_received: "
+        "failed to deserialize remote writer\n"));
+    }
+    return;
+  }
+  if (!serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&local_reader), sizeof(local_reader))) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::syn_received: "
+        "failed to deserialize local reader\n"));
+    }
+    return;
+  }
 
   // Ignore sample if not destined for us:
   if (local_peer != this->link_->local_peer()) return;
@@ -270,9 +288,29 @@ MulticastSession::synack_received(const Message_Block_Ptr& control)
   MulticastPeer local_peer;
   GUID_t remote_reader;
   GUID_t local_writer;
-  serializer >> local_peer; // sent as remote_peer
-  serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&remote_reader), sizeof(remote_reader));
-  serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&local_writer), sizeof(local_writer));
+  if (!(serializer >> local_peer)) { // sent as remote_peer
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::synack_received: "
+        "failed to deserialize local peer\n"));
+    }
+    return;
+  }
+  // MulticastDataLink::syn_received_no_session() sends a SYNACK without the IDs.
+  if (serializer.length() == 0) return;
+  if (!serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&remote_reader), sizeof(remote_reader))) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::synack_received: "
+        "failed to deserialize remote reader\n"));
+    }
+    return;
+  }
+  if (!serializer.read_octet_array(reinterpret_cast<ACE_CDR::Octet*>(&local_writer), sizeof(local_writer))) {
+    if (log_level >= LogLevel::Warning) {
+      ACE_ERROR((LM_WARNING, "(%P|%t) WARNING: MulticastSession::synack_received: "
+        "failed to deserialize local writer\n"));
+    }
+    return;
+  }
 
   // Ignore sample if not destined for us:
   if (local_peer != this->link_->local_peer()) return;
